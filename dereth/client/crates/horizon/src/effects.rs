@@ -1,6 +1,8 @@
 //! The two effects the player may turn on: code rain behind the character and the pack, and text
 //! that glitches as it comes into view.
 
+use dereth_ui_kit::art::Typeface;
+
 use crate::art::Family;
 use crate::draw::Rect;
 use crate::ui::paint::{Painter, TextStyle};
@@ -81,8 +83,18 @@ impl LogoutRain {
     }
 }
 
-/// The characters that fall.
-const FALLING: &[u8] = b"0123456789ABCDEFGHJKLMNPQRSTUVWXYZ#$%&*+=<>:;?";
+/// The glyphs that fall, built by `tools/typefaces/rain.py`: half-width katakana and numbers,
+/// mirrored.
+static GLYPHS: Typeface = Typeface::new(
+    "rain",
+    &[
+        ("fonts.json", include_bytes!("../typefaces/rain/fonts.json")),
+        ("font-0.png", include_bytes!("../typefaces/rain/font-0.png")),
+    ],
+);
+
+/// How many glyphs there are, each named by a character counting from `!`.
+const FALLING: u8 = 73;
 
 fn mix(v: u32) -> u32 {
     let v = v.wrapping_mul(0x9E37_79B1);
@@ -97,8 +109,12 @@ pub fn code_rain(p: &mut Painter<'_>, area: Rect, time: f64, strength: f32) {
     if area.w < cell_w || area.h < cell_h {
         return;
     }
-    // Its own size, whatever size the player has text.
-    let points = 12.0 / p.art.text_size();
+    // Its own glyphs at its own size, whatever font and size the player has text, and never
+    // glitched: each changes by itself.
+    let (typeface, size, glitch) = (p.art.typeface(), p.art.text_size(), p.art.glitch());
+    p.art.set_text(Some(&GLYPHS), size);
+    p.art.set_glitch(1.0);
+    let points = 13.0 / size;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (columns, rows) = ((area.w / cell_w) as u32, (area.h / cell_h).ceil() as u32);
     p.list.push_clip(area);
@@ -118,9 +134,10 @@ pub fn code_rain(p: &mut Painter<'_>, area: Rect, time: f64, strength: f32) {
             // Each place changes its character now and then, out of step with its neighbors.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let turn = (time * 3.0 + f64::from(mix(own ^ row) % 100) / 100.0) as u32;
-            let which = mix(own ^ mix(row) ^ turn) as usize % FALLING.len();
+            #[allow(clippy::cast_possible_truncation)]
+            let which = (mix(own ^ mix(row) ^ turn) % u32::from(FALLING)) as u8;
             let mut letter = [0; 4];
-            let letter = char::from(FALLING[which]).encode_utf8(&mut letter);
+            let letter = char::from(b'!' + which).encode_utf8(&mut letter);
             #[allow(clippy::cast_precision_loss)]
             let fade = 1.0 - behind as f32 / length as f32;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -140,6 +157,8 @@ pub fn code_rain(p: &mut Painter<'_>, area: Rect, time: f64, strength: f32) {
         }
     }
     p.list.pop_clip();
+    p.art.set_text(typeface, size);
+    p.art.set_glitch(glitch);
 }
 
 #[cfg(test)]
@@ -187,6 +206,28 @@ mod tests {
         assert!((resolved(true, 2.0, 2.0)).abs() < f32::EPSILON);
         assert!((resolved(true, 2.0, 9.0) - 1.0).abs() < f32::EPSILON);
         assert!((resolved(false, 2.0, 2.0) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_rain_has_every_glyph_it_names_and_leaves_the_text_as_it_found_it() {
+        let art = art();
+        art.set_text(crate::typeface::Font::Readable.typeface(), 1.15);
+        art.set_glitch(0.5);
+        drawn(&art, |p| {
+            code_rain(p, Rect::new(0.0, 0.0, 100.0, 100.0), 1.0, 1.0);
+        });
+        assert!((art.text_size() - 1.15).abs() < f32::EPSILON);
+        assert!((art.glitch() - 0.5).abs() < f32::EPSILON);
+        assert!(art.typeface().is_some_and(|t| std::ptr::eq(
+            t,
+            crate::typeface::Font::Readable.typeface().expect("its own")
+        )));
+        art.set_text(Some(&GLYPHS), 1.0);
+        let face = art.font(Family::Body, 13.0).expect("a face");
+        for which in 0..FALLING {
+            let glyph = face.font.glyph(char::from(b'!' + which)).expect("a glyph");
+            assert!(art.font_page(&face, glyph.page).is_some());
+        }
     }
 
     #[test]

@@ -583,6 +583,12 @@ impl Art {
             .store(size.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The typeface chosen in place of the art's own fonts, if one is.
+    #[must_use]
+    pub fn typeface(&self) -> Option<&'static Typeface> {
+        self.typeface.lock().ok().and_then(|t| *t)
+    }
+
     /// How large text is drawn, against the size asked for.
     #[must_use]
     pub fn text_size(&self) -> f32 {
