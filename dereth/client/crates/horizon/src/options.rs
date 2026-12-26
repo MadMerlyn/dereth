@@ -35,6 +35,9 @@ pub enum StartScreen {
 pub struct HorizonOptions {
     /// The skin the interface is drawn with ([`crate::skin`]); `None` for the client's own art.
     pub skin: Option<String>,
+    /// The font the player chose, and how large text is against the interface's own size.
+    pub font: crate::typeface::Font,
+    pub text_size: f32,
     /// The interface scale the player chose, 0.5 to 3; `None` until they choose one, which draws
     /// the interface at the largest scale the window offers up to 200% ([`crate::scale`]). A
     /// choice the window does not offer is kept, and drawn at once the window offers it.
@@ -82,6 +85,8 @@ impl Default for HorizonOptions {
     fn default() -> Self {
         Self {
             skin: None,
+            font: crate::typeface::Font::Default,
+            text_size: 1.0,
             scale: None,
             screen: StartScreen::default(),
             open: Vec::new(),
@@ -300,6 +305,10 @@ impl HorizonOptions {
             match key.trim().to_ascii_lowercase().as_str() {
                 "skin" => o.skin = crate::skin::is_name(value).then(|| value.to_owned()),
                 "scale" => o.scale = parse_scale(value),
+                "font" => o.font = crate::typeface::Font::parse(value).unwrap_or_default(),
+                "text-size" => {
+                    o.text_size = crate::typeface::parse_text_size(value).unwrap_or(1.0);
+                }
                 "movement" => {
                     if let Some(m) = parse_movement(value) {
                         o.orbit.movement = m;
@@ -398,6 +407,8 @@ smooth-movement={}
             self.smooth_animation,
             self.smooth_movement,
         );
+        let _ = writeln!(text, "font={}", self.font.word());
+        let _ = writeln!(text, "text-size={}", self.text_size);
         if let Some(skin) = &self.skin {
             let _ = writeln!(text, "skin={skin}");
         }

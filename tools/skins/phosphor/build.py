@@ -329,7 +329,7 @@ class Skin:
             sheets.append(sheet)
             for i, sheet in enumerate(sheets):
                 sheet.save(out / f"atlas-{scale}-{i}.png")
-        (out / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
+        (out / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n", newline="\n")
 
     # ---- the colors ----
 
@@ -388,7 +388,7 @@ class Skin:
                     gauges["#" + h] = "#" + RED
         gauges["#080A0C"] = hexed(self.c["dim"])
         (out / "skin.json").write_text(json.dumps(
-            {"blocks": {"width": 9, "gap": 3}, "text": text, "grounds": grounds, "gauges": gauges}, indent=1) + "\n")
+            {"blocks": {"width": 9, "gap": 3}, "text": text, "grounds": grounds, "gauges": gauges}, indent=1) + "\n", newline="\n")
 
 
 # ---- the fonts ----
@@ -459,7 +459,7 @@ class Fonts:
         self.table["pages"] = len(self.pages)
         for i, page in enumerate(self.pages):
             page.save(self.out / f"font-{i}.png")
-        (self.out / "fonts.json").write_text(json.dumps(self.table, separators=(",", ":")) + "\n")
+        (self.out / "fonts.json").write_text(json.dumps(self.table, separators=(",", ":")) + "\n", newline="\n")
 
 
 def main():
@@ -490,4 +490,5 @@ def main():
             shutil.copy(file, root / name)
 
 
-main()
+if __name__ == "__main__":
+    main()

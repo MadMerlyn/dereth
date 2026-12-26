@@ -87,6 +87,10 @@ cannot be read, is the client's own, and the log says why.
   interface asks for (`"#EEE1C5": "#C9FFE0"`), and `blocks` (`width` and `gap`, in layout units)
   draws the gauges as rows of blocks. Items' and spells' icons are never recolored.
 
+**Settings > Client** also has **Text Size** (85% to 130%) and **Font**: `Default` (the skin's, or
+the client's), `Terminal` (the Phosphor faces) or `Readable` (Atkinson Hyperlegible, built by
+`tools/typefaces/build.py`). A chosen font is drawn over a skin's.
+
 The repository's `skins` folder has three, built by `tools/skins/phosphor/build.py`. To see a skin
 without the game: `cargo run -p dereth-horizon --example skin_preview -- out.png skins/Phosphor`.
 

@@ -1424,6 +1424,16 @@ impl HorizonFrontEnd {
             match name.as_str() {
                 // `auto` lets the window choose again.
                 "scale" => options.scale = value.parse::<f32>().ok().map(|s| s.clamp(0.5, 3.0)),
+                "font" => {
+                    if let Some(font) = crate::typeface::Font::parse(value) {
+                        options.font = font;
+                    }
+                }
+                "text-size" => {
+                    if let Some(size) = crate::typeface::parse_text_size(value) {
+                        options.text_size = size;
+                    }
+                }
                 "movement" => {
                     if let Some(m) = crate::options::parse_movement(value) {
                         options.orbit.movement = m;

@@ -266,14 +266,20 @@ impl Painter<'_> {
     /// The face for `style`, at the size nearest its points times the scale.
     #[must_use]
     pub fn face(&self, style: &TextStyle) -> Option<Arc<Face>> {
-        self.art.font(style.family, style.points * self.scale)
+        self.art.font(style.family, self.text_pixels(style))
+    }
+
+    /// The size `style`'s text is drawn at, in screen pixels: its points at the layout's scale,
+    /// as large as the player has text.
+    fn text_pixels(&self, style: &TextStyle) -> f32 {
+        style.points * self.scale * self.art.text_size()
     }
 
     /// How much wider than its own pixels the face is drawn, to land on `style.points`: not at
     /// all when its glyphs were drawn within half a pixel of the size asked for, so the text is
     /// drawn texel for texel; scaled only where the font has no size that near.
     fn glyph_scale(&self, face: &Face, style: &TextStyle) -> f32 {
-        let wanted = style.points * self.scale;
+        let wanted = self.text_pixels(style);
         if face.font.point_size <= 0.0 {
             return 1.0;
         }
@@ -288,7 +294,7 @@ impl Painter<'_> {
     /// The extra space after every glyph of `style`, in screen pixels: whole pixels when the
     /// glyphs are drawn unscaled, so they stay on whole pixels.
     fn tracking_px(&self, style: &TextStyle, k: f32) -> f32 {
-        let t = style.tracking * self.scale;
+        let t = style.tracking * self.scale * self.art.text_size();
         if (k - 1.0).abs() < f32::EPSILON {
             t.round()
         } else {
@@ -314,7 +320,7 @@ impl Painter<'_> {
     #[must_use]
     pub fn line_height(&self, style: &TextStyle) -> f32 {
         let Some(face) = self.face(style) else {
-            return style.points * self.scale * 1.4;
+            return self.text_pixels(style) * 1.4;
         };
         #[allow(clippy::cast_precision_loss)]
         let h = face.font.line_height as f32;

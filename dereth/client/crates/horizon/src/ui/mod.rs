@@ -262,6 +262,7 @@ impl HorizonUi {
 
         let scale = self.layout_scale(screen);
         let art = Arc::clone(&self.art);
+        art.set_text(self.options.font.typeface(), self.options.text_size);
         let mut p = paint::Painter {
             list,
             art: &art,
@@ -457,6 +458,8 @@ impl HorizonUi {
                 ctx.input.occluders = hud_occluders;
                 self.windows.spell_tab = self.hud.spell_tab();
                 self.windows.options_page.scale = self.options.scale;
+                self.windows.options_page.font = self.options.font;
+                self.windows.options_page.text_size = self.options.text_size;
                 self.windows.options_page.window = screen;
                 self.windows.options_page.orbit = self.options.orbit;
                 self.windows.options_page.pad = self.options.pad;

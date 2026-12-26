@@ -42,4 +42,5 @@ pub mod scale;
 pub mod skin;
 pub mod state;
 pub mod strings;
+pub mod typeface;
 pub mod ui;

@@ -58,6 +58,10 @@ pub const KEY_SLOTS: usize = 3;
 /// The caption of the interface scale's row, on the Client page under the interface choice.
 const SCALE_CAPTION: &str = "Interface Scale";
 
+/// The captions of the text size's and the font's rows, under the interface scale.
+const TEXT_SIZE_CAPTION: &str = "Text Size";
+const FONT_CAPTION: &str = "Font";
+
 /// The interface scale's first choice: the largest scale the window offers, up to 200%.
 pub const AUTOMATIC_SCALE: &str = "Auto";
 
@@ -107,6 +111,9 @@ pub struct OptionsState {
     key_group: usize,
     /// The interface scale the player chose; `None` for the automatic one.
     pub scale: Option<f32>,
+    /// The font and the text size as they stand.
+    pub font: crate::typeface::Font,
+    pub text_size: f32,
     /// The window's size in pixels, which says which scales are offered.
     pub window: (f32, f32),
     /// The camera's movement scheme and pointer directions as they stand.
@@ -398,6 +405,8 @@ Press Escape to leave it as it is.",
                         }
                     }
                     Line::Scale
+                    | Line::TextSize
+                    | Line::Font
                     | Line::ScaleNote
                     | Line::Smooth(_)
                     | Line::Renderer
@@ -641,6 +650,49 @@ Press Escape to leave it as it is.",
                                 .and_then(|i| steps.get(i))
                                 .map_or_else(|| "auto".to_owned(), |s| format!("{s:.2}"));
                             out.settings.push(("scale".into(), value));
+                        }
+                    }
+                    Line::TextSize => {
+                        p.text_in(
+                            &label,
+                            Rect::new(list.x + 16.0 * k, y, list.w * 0.5, row_h),
+                            Align::Left,
+                            TEXT_SIZE_CAPTION,
+                        );
+                        let control =
+                            Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
+                        self.mark(TEXT_SIZE_CAPTION, control);
+                        let sizes = crate::typeface::TEXT_SIZES;
+                        let labels: Vec<String> =
+                            sizes.iter().map(|s| crate::scale::label(*s)).collect();
+                        let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+                        let at = sizes
+                            .iter()
+                            .position(|s| (s - self.options_page.text_size).abs() < 0.01);
+                        if let Some(size) =
+                            kit::radios(p, ctx, control, &names, at).and_then(|i| sizes.get(i))
+                        {
+                            out.settings
+                                .push(("text-size".into(), format!("{size:.2}")));
+                        }
+                    }
+                    Line::Font => {
+                        p.text_in(
+                            &label,
+                            Rect::new(list.x + 16.0 * k, y, list.w * 0.5, row_h),
+                            Align::Left,
+                            FONT_CAPTION,
+                        );
+                        let control =
+                            Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
+                        self.mark(FONT_CAPTION, control);
+                        let fonts = crate::typeface::Font::ALL;
+                        let names: Vec<&str> = fonts.iter().map(|f| f.label()).collect();
+                        let at = fonts.iter().position(|f| *f == self.options_page.font);
+                        if let Some(font) =
+                            kit::radios(p, ctx, control, &names, at).and_then(|i| fonts.get(i))
+                        {
+                            out.settings.push(("font".into(), font.word().into()));
                         }
                     }
                     Line::ScaleNote => {
@@ -1223,6 +1275,10 @@ enum Line {
     Row(&'static Row),
     /// This interface's scale, under the interface choice.
     Scale,
+    /// How large text is, under the scale.
+    TextSize,
+    /// The font text is drawn in.
+    Font,
     /// Under the scale, which scales a larger window would offer, or why the one chosen is not
     /// the one drawn.
     ScaleNote,
@@ -1361,7 +1417,7 @@ fn sheet_lines(page: PageId, state: &GameState) -> Vec<Line> {
             out.push(Line::Row(row));
             if matches!(row.value, Value::Menu(n) if n == dereth_client_contract::options::interface::INTERFACE)
             {
-                out.push(Line::Scale);
+                out.extend([Line::Scale, Line::TextSize, Line::Font]);
             }
             if let Some(text) = line_under(row, state) {
                 out.push(Line::Under(text));

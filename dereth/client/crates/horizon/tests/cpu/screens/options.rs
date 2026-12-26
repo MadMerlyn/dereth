@@ -675,6 +675,32 @@ fn the_interface_follows_its_window_frame_by_frame_and_a_choice_waits_for_one_th
 }
 
 #[test]
+fn the_client_page_sets_the_text_size_and_the_font_under_the_interface_scale() {
+    store::init();
+    let state = in_world();
+    let mut h = options_on("Client", &state);
+    scroll_to(&mut h, &state, "Font");
+    let size = control(&h, "Text Size");
+    let font = control(&h, "Font");
+    assert!(font.y > size.y, "{font:?} against {size:?}");
+    // Four sizes and three fonts, each mark at the left of its share of the row.
+    let out = click_at(
+        &mut h,
+        &state,
+        size.x + size.w * 3.0 / 4.0 + 9.0,
+        size.y + size.h / 2.0,
+    );
+    assert_eq!(out.settings, [("text-size".to_owned(), "1.30".to_owned())]);
+    let out = click_at(
+        &mut h,
+        &state,
+        font.x + font.w * 2.0 / 3.0 + 9.0,
+        font.y + font.h / 2.0,
+    );
+    assert_eq!(out.settings, [("font".to_owned(), "readable".to_owned())]);
+}
+
+#[test]
 fn smooth_movement_is_this_interface_s_own_box_under_smooth_animation_and_on_until_unticked() {
     store::init();
     let state = in_world();

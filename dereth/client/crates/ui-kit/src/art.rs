@@ -267,10 +267,49 @@ impl Family {
     }
 }
 
+/// A set of fonts the client carries that a player may choose in place of the art's own: a font
+/// table and its glyph pages, each by the name the art's own files have.
+#[derive(Debug)]
+pub struct Typeface {
+    name: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
+    table: std::sync::OnceLock<Option<Arc<crate::pieces::FontTable>>>,
+}
+
+impl Typeface {
+    /// The typeface `name`, which tells it from every other, in `files`.
+    #[must_use]
+    pub const fn new(name: &'static str, files: &'static [(&'static str, &'static [u8])]) -> Self {
+        Self {
+            name,
+            files,
+            table: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&'static [u8]> {
+        self.files.iter().find(|f| f.0 == name).map(|f| f.1)
+    }
+
+    fn table(&self) -> Option<Arc<crate::pieces::FontTable>> {
+        self.table
+            .get_or_init(|| {
+                let bytes = self.get(crate::pieces::FONTS)?;
+                crate::pieces::FontTable::parse(bytes)
+                    .map(Arc::new)
+                    .map_err(|e| tracing::warn!("{}: {e}", self.name))
+                    .ok()
+            })
+            .clone()
+    }
+}
+
 /// A loaded font: its table and the picture of each glyph page it draws from.
 #[derive(Debug)]
 pub struct Face {
     pub font: Font,
+    /// The typeface its pages are read from, when it is not the art's own.
+    typeface: Option<&'static Typeface>,
     /// Each page's picture.
     pages: Mutex<HashMap<u16, Option<TexId>>>,
 }
@@ -281,6 +320,7 @@ impl Face {
     pub fn new(font: Font) -> Self {
         Self {
             font,
+            typeface: None,
             pages: Mutex::new(HashMap::new()),
         }
     }
@@ -396,7 +436,8 @@ fn pack(pieces: &GivenPieces) -> (Image, Packed) {
 struct Inner {
     by_path: HashMap<String, Option<TexRef>>,
     images: Vec<Option<Pixels>>,
-    fonts: HashMap<(Family, u32), Option<Arc<Face>>>,
+    /// Faces made, by typeface (empty for the art's own), family and size.
+    fonts: HashMap<(&'static str, Family, u32), Option<Arc<Face>>>,
     /// Pictures let go since the overlay last asked: their uploads go with them.
     forgotten: Vec<TexId>,
 }
@@ -422,6 +463,10 @@ pub struct Art {
     palette: crate::palette::Palette,
     /// What the skin changes besides its pictures and fonts, read the first time it is asked for.
     skin: std::sync::OnceLock<crate::skin::Skin>,
+    /// The typeface chosen in place of the art's own fonts.
+    typeface: Mutex<Option<&'static Typeface>>,
+    /// How large text is drawn, against the size asked for: an `f32`'s bits.
+    text_size: std::sync::atomic::AtomicU32,
 }
 
 impl std::fmt::Debug for Art {
@@ -505,6 +550,8 @@ impl Art {
             packed: std::sync::OnceLock::new(),
             palette: crate::palette::Palette::default(),
             skin: std::sync::OnceLock::new(),
+            typeface: Mutex::new(None),
+            text_size: std::sync::atomic::AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 
@@ -522,6 +569,21 @@ impl Art {
                 })
                 .unwrap_or_default()
         })
+    }
+
+    /// Draw text in `typeface` (`None`: the art's own fonts), `size` times as large as asked.
+    pub fn set_text(&self, typeface: Option<&'static Typeface>, size: f32) {
+        if let Ok(mut chosen) = self.typeface.lock() {
+            *chosen = typeface;
+        }
+        self.text_size
+            .store(size.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How large text is drawn, against the size asked for.
+    #[must_use]
+    pub fn text_size(&self) -> f32 {
+        f32::from_bits(self.text_size.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The given pieces packed into one picture, made the first time it is asked for.
@@ -817,16 +879,23 @@ impl Art {
     /// size whatever is asked: its face answers as the size asked for, so it is never scaled.
     #[must_use]
     pub fn font(&self, family: Family, points: f32) -> Option<Arc<Face>> {
-        let Some(table) = self.own_fonts() else {
-            return self.given_face(family, points);
+        let chosen = self.typeface.lock().ok().and_then(|t| *t);
+        let (typeface, table) = match chosen.and_then(|t| Some((t, t.table()?))) {
+            Some((t, table)) => (Some(t), table),
+            None => match self.own_fonts() {
+                Some(table) => (None, table),
+                None => return self.given_face(family, points),
+            },
         };
         let (size, factor) = table.nearest(family.file_stem(), points)?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let key = (family, size.size as u32);
+        let key = (typeface.map_or("", |t| t.name), family, size.size as u32);
         if let Some(hit) = self.inner.lock().ok()?.fonts.get(&key) {
             return hit.clone();
         }
-        let face = Some(Arc::new(Face::new(size.font(factor))));
+        let mut face = Face::new(size.font(factor));
+        face.typeface = typeface;
+        let face = Some(Arc::new(face));
         self.inner.lock().ok()?.fonts.insert(key, face.clone());
         face
     }
@@ -836,7 +905,7 @@ impl Art {
         let given = self.given_font.as_ref()?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // LINT-OK: a text size in pixels, a few hundred at most, kept to a 64th.
-        let key = (family, (points * 64.0).round().max(0.0) as u32);
+        let key = ("", family, (points * 64.0).round().max(0.0) as u32);
         if let Some(hit) = self.inner.lock().ok()?.fonts.get(&key) {
             return hit.clone();
         }
@@ -854,20 +923,27 @@ impl Art {
         if let Some(hit) = face.pages.lock().ok()?.get(&page) {
             return *hit;
         }
-        let key = format!("pieces-font:{page}");
+        let key = format!(
+            "pieces-font:{}:{page}",
+            face.typeface.map_or("", |t| t.name)
+        );
         let cached = self.inner.lock().ok()?.by_path.get(&key).copied();
         let id = match cached {
             Some(t) => t.map(|t| t.id),
             None => {
+                let mask = |bytes: Option<&[u8]>| {
+                    bytes
+                        .and_then(|b| crate::pieces::decode_mask(b).ok())
+                        .map(|m| Pixels::White(Arc::new(m)))
+                };
+                let path = crate::pieces::font_page_path(page);
                 let pixels = match (&self.own, &self.given_font) {
+                    _ if face.typeface.is_some() => mask(face.typeface.and_then(|t| t.get(&path))),
                     (None, Some(given)) => given
                         .pages
                         .get(usize::from(page))
                         .map(|p| Pixels::Colour(Arc::clone(p))),
-                    _ => self
-                        .read(&crate::pieces::font_page_path(page))
-                        .and_then(|b| crate::pieces::decode_mask(b).ok())
-                        .map(|m| Pixels::White(Arc::new(m))),
+                    _ => mask(self.read(&path)),
                 };
                 let tex = pixels.map(|pixels| {
                     let (width, height) = (pixels.width(), pixels.height());
