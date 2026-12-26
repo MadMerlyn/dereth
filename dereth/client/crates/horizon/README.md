@@ -93,7 +93,8 @@ the client's), `Terminal` (the Phosphor faces) or `Readable` (Atkinson Hyperlegi
 
 **Code Rain** drops green code behind your character (the Character window and character select)
 and your pack. **Text Glitch** scrambles text for a moment as a window or screen appears, but not
-chat. Both are off until ticked.
+chat. **Logout Rain** covers the screen with the code while you log out. All three are off until
+ticked.
 
 The repository's `skins` folder has three, built by `tools/skins/phosphor/build.py`. To see a skin
 without the game: `cargo run -p dereth-horizon --example skin_preview -- out.png skins/Phosphor`.

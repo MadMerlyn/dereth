@@ -291,6 +291,12 @@ impl<'a, S: Shell> UiContext<'a, S> {
         self.app.teleport.anim.state != dereth_client_contract::teleport::TeleportAnimState::Off
     }
 
+    /// Whether a logoff has been asked for and the world has not yet begun to fold away.
+    #[must_use]
+    pub fn log_off_pending(&self) -> bool {
+        self.app.teleport.log_off_pending()
+    }
+
     /// The screen sizes the display offers.
     #[must_use]
     pub fn display_modes(&self) -> Vec<(u32, u32)> {

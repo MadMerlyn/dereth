@@ -64,7 +64,7 @@ const FONT_CAPTION: &str = "Font";
 
 /// The boxes under the font: each one's caption, what it does, for its tooltip, and the setting
 /// it writes.
-const EFFECT_BOXES: [(&str, &str, &str); 2] = [
+const EFFECT_BOXES: [(&str, &str, &str); 3] = [
     (
         "Code Rain",
         "Green code falls behind your character and your pack.",
@@ -74,6 +74,11 @@ const EFFECT_BOXES: [(&str, &str, &str); 2] = [
         "Text Glitch",
         "Text scrambles for a moment as a window or screen appears. Chat is left alone.",
         "text-glitch",
+    ),
+    (
+        "Logout Rain",
+        "Green code falls over the whole screen while you log out.",
+        "logout-rain",
     ),
 ];
 
@@ -129,9 +134,10 @@ pub struct OptionsState {
     /// The font and the text size as they stand.
     pub font: crate::typeface::Font,
     pub text_size: f32,
-    /// Whether the two effects are on.
+    /// Whether each effect is on.
     pub code_rain: bool,
     pub text_glitch: bool,
+    pub logout_rain: bool,
     /// The window's size in pixels, which says which scales are offered.
     pub window: (f32, f32),
     /// The camera's movement scheme and pointer directions as they stand.
@@ -722,7 +728,7 @@ Press Escape to leave it as it is.",
                             Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
                         self.mark(caption, control);
                         let page = &self.options_page;
-                        let on = [page.code_rain, page.text_glitch][n];
+                        let on = [page.code_rain, page.text_glitch, page.logout_rain][n];
                         if let Some(on) = kit::checkbox(p, ctx, control, on) {
                             out.settings.push((setting.into(), on.to_string()));
                         }
@@ -1314,7 +1320,7 @@ enum Line {
     TextSize,
     /// The font text is drawn in.
     Font,
-    /// One of the two effects' boxes, by its place in [`EFFECT_BOXES`].
+    /// One of the effects' boxes, by its place in [`EFFECT_BOXES`].
     Effect(usize),
     /// Under the scale, which scales a larger window would offer, or why the one chosen is not
     /// the one drawn.

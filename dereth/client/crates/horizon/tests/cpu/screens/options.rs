@@ -704,7 +704,11 @@ fn the_client_page_sets_the_text_size_and_the_font_under_the_interface_scale() {
 fn code_rain_and_text_glitch_are_off_until_ticked_on_the_client_page() {
     store::init();
     let state = in_world();
-    for (caption, setting) in [("Code Rain", "code-rain"), ("Text Glitch", "text-glitch")] {
+    for (caption, setting) in [
+        ("Code Rain", "code-rain"),
+        ("Text Glitch", "text-glitch"),
+        ("Logout Rain", "logout-rain"),
+    ] {
         let mut h = options_on("Client", &state);
         scroll_to(&mut h, &state, caption);
         let r = control(&h, caption);

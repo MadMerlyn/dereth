@@ -20,6 +20,67 @@ pub fn resolved(on: bool, since: f64, now: f64) -> f32 {
     at
 }
 
+/// How long the logout's rain takes to build, and to fade once the world is gone.
+const LOGOUT_BUILD_SECONDS: f64 = 1.5;
+const LOGOUT_FADE_SECONDS: f64 = 1.0;
+/// The longest the rain stays for a logoff that never leaves the world: past a player killer's
+/// wait and the fold that follows it.
+const LOGOUT_LONGEST_SECONDS: f64 = 60.0;
+
+/// The rain over the whole screen for one logout.
+#[derive(Debug, Clone, Copy)]
+pub struct LogoutRain {
+    since: f64,
+    /// When the world was left.
+    left: Option<f64>,
+}
+
+impl LogoutRain {
+    /// `rain` as it stands at `now`: started by a logoff under way (`logging_off`) in the world,
+    /// kept while the world folds away, and faded out once the world is left.
+    #[must_use]
+    pub fn follow(rain: Option<Self>, logging_off: bool, in_world: bool, now: f64) -> Option<Self> {
+        if logging_off && in_world {
+            return Some(match rain {
+                Some(r) if r.left.is_none() => r,
+                _ => Self {
+                    since: now,
+                    left: None,
+                },
+            });
+        }
+        let mut rain = rain?;
+        if in_world {
+            return (rain.left.is_none() && now - rain.since < LOGOUT_LONGEST_SECONDS)
+                .then_some(rain);
+        }
+        let left = *rain.left.get_or_insert(now);
+        (now - left < LOGOUT_FADE_SECONDS).then_some(rain)
+    }
+
+    /// How strongly it is drawn at `now`, 0 to 1.
+    #[must_use]
+    pub fn strength(&self, now: f64) -> f32 {
+        let built = ((now - self.since) / LOGOUT_BUILD_SECONDS).clamp(0.0, 1.0);
+        let faded = self.left.map_or(0.0, |left| {
+            ((now - left) / LOGOUT_FADE_SECONDS).clamp(0.0, 1.0)
+        });
+        #[allow(clippy::cast_possible_truncation)]
+        let strength = (built * (1.0 - faded)) as f32;
+        strength
+    }
+
+    /// Darken the screen and drop the rain over all of it.
+    pub fn draw(&self, p: &mut Painter<'_>, now: f64) {
+        let strength = self.strength(now);
+        let screen = Rect::new(0.0, 0.0, p.screen.0, p.screen.1);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let shade = (210.0 * strength) as u32;
+        p.fill(screen, shade << 24);
+        code_rain(p, screen, now, strength);
+    }
+}
+
 /// The characters that fall.
 const FALLING: &[u8] = b"0123456789ABCDEFGHJKLMNPQRSTUVWXYZ#$%&*+=<>:;?";
 
@@ -126,6 +187,23 @@ mod tests {
         assert!((resolved(true, 2.0, 2.0)).abs() < f32::EPSILON);
         assert!((resolved(true, 2.0, 9.0) - 1.0).abs() < f32::EPSILON);
         assert!((resolved(false, 2.0, 2.0) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_logout_rain_builds_stays_through_the_fold_and_fades_once_the_world_is_left() {
+        let follow = LogoutRain::follow;
+        assert!(follow(None, false, true, 1.0).is_none());
+        let rain = follow(None, true, true, 10.0).expect("started");
+        assert!(rain.strength(10.0) < 0.01);
+        assert!((rain.strength(12.0) - 1.0).abs() < f32::EPSILON);
+        // The request's flag drops as the world starts to fold.
+        let rain = follow(Some(rain), false, true, 14.0).expect("kept");
+        let rain = follow(Some(rain), false, false, 16.0).expect("fading");
+        assert!((rain.strength(16.5) - 0.5).abs() < 0.01);
+        assert!(follow(Some(rain), false, false, 17.5).is_none());
+        // One that never leaves the world does not rain for good.
+        let stuck = follow(None, true, true, 0.0);
+        assert!(follow(stuck, false, true, 90.0).is_none());
     }
 
     #[test]

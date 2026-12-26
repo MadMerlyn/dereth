@@ -42,6 +42,8 @@ pub struct HorizonOptions {
     pub code_rain: bool,
     /// Whether text glitches as it comes into view.
     pub text_glitch: bool,
+    /// Whether code rain covers the screen while logging out.
+    pub logout_rain: bool,
     /// The interface scale the player chose, 0.5 to 3; `None` until they choose one, which draws
     /// the interface at the largest scale the window offers up to 200% ([`crate::scale`]). A
     /// choice the window does not offer is kept, and drawn at once the window offers it.
@@ -93,6 +95,7 @@ impl Default for HorizonOptions {
             text_size: 1.0,
             code_rain: false,
             text_glitch: false,
+            logout_rain: false,
             scale: None,
             screen: StartScreen::default(),
             open: Vec::new(),
@@ -313,6 +316,7 @@ impl HorizonOptions {
                 "scale" => o.scale = parse_scale(value),
                 "code-rain" => o.code_rain = parse_switch(value),
                 "text-glitch" => o.text_glitch = parse_switch(value),
+                "logout-rain" => o.logout_rain = parse_switch(value),
                 "font" => o.font = crate::typeface::Font::parse(value).unwrap_or_default(),
                 "text-size" => {
                     o.text_size = crate::typeface::parse_text_size(value).unwrap_or(1.0);
@@ -418,6 +422,7 @@ smooth-movement={}
         let _ = writeln!(text, "font={}", self.font.word());
         let _ = writeln!(text, "code-rain={}", self.code_rain);
         let _ = writeln!(text, "text-glitch={}", self.text_glitch);
+        let _ = writeln!(text, "logout-rain={}", self.logout_rain);
         let _ = writeln!(text, "text-size={}", self.text_size);
         if let Some(skin) = &self.skin {
             let _ = writeln!(text, "skin={skin}");

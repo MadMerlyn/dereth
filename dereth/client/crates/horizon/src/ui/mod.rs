@@ -166,6 +166,8 @@ pub struct HorizonUi {
     /// When the world came up, and how many of the scripted lines have been sent.
     /// The screen last drawn and when it came into view.
     shown: Option<(Screen, f64)>,
+    /// The rain of a logout under way.
+    logout_rain: Option<crate::effects::LogoutRain>,
     in_world_since: Option<f64>,
     said: usize,
     /// What the player has in hand.
@@ -207,6 +209,7 @@ impl HorizonUi {
             text_focus: false,
             preview_shown: false,
             shown: None,
+            logout_rain: None,
             in_world_since: None,
             said: 0,
             drag: None,
@@ -481,6 +484,7 @@ impl HorizonUi {
                 self.windows.options_page.text_size = self.options.text_size;
                 self.windows.options_page.code_rain = self.options.code_rain;
                 self.windows.options_page.text_glitch = self.options.text_glitch;
+                self.windows.options_page.logout_rain = self.options.logout_rain;
                 self.windows.options_page.window = screen;
                 self.windows.options_page.orbit = self.options.orbit;
                 self.windows.options_page.pad = self.options.pad;
@@ -577,6 +581,23 @@ impl HorizonUi {
         }
         if held_escape {
             ctx.input.keys.push(dereth_ui_kit::input::vk::ESCAPE);
+        }
+        // Over the HUD and the windows, and under the plugin host's own dialogs.
+        let in_world = self.screen == Screen::Game;
+        self.logout_rain = self
+            .options
+            .logout_rain
+            .then(|| {
+                crate::effects::LogoutRain::follow(
+                    self.logout_rain,
+                    state.logging_off,
+                    in_world,
+                    self.time,
+                )
+            })
+            .flatten();
+        if let Some(rain) = self.logout_rain {
+            rain.draw(&mut p, self.time);
         }
         let seat = &mut self.windows.plugins;
         seat.host.windows(&mut p, &mut ctx.kit, &seat.frame.views);

@@ -794,6 +794,7 @@ impl HorizonFrontEnd {
         }
         self.focus_enabled = state.chat_focus.enabled;
         state.teleporting = cx.teleporting();
+        state.logging_off = cx.log_off_pending();
         {
             let places: std::collections::BTreeMap<_, _> =
                 crate::state::nameplate_candidates(&state)
@@ -1462,6 +1463,7 @@ impl HorizonFrontEnd {
                 "minimap-rotates" => options.minimap_rotates = value == "true",
                 "code-rain" => options.code_rain = value == "true",
                 "text-glitch" => options.text_glitch = value == "true",
+                "logout-rain" => options.logout_rain = value == "true",
                 "smooth-animation" => options.smooth_animation = value == "true",
                 "smooth-movement" => options.smooth_movement = value == "true",
                 "mouse-turn" | "key-turn" | "tilt-min" | "tilt-max" | "camera-height"

@@ -484,6 +484,8 @@ pub struct GameState {
     pub entering: bool,
     /// The world is hidden for a log-in or a portal, and the tunnel's swirl is showing.
     pub teleporting: bool,
+    /// A logoff is under way and the world has not yet begun to fold away.
+    pub logging_off: bool,
     /// The session has ended; [`Self::failure`] says why.
     pub disconnected: bool,
 

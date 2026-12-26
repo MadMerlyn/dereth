@@ -17,7 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: keys you rebind to the game's own no longer change back the next time you play.
 - Horizon: the Key Bindings page can take the modern interface's keys.
 - Horizon: new Text Size and Font settings on the Client page.
-- Horizon: optional Code Rain and Text Glitch effects.
+- Horizon: optional Code Rain, Text Glitch and Logout Rain effects.
 - Horizon can wear a skin: put its folder in `skins` beside your settings and name it in `horizon.txt`.
 
 ## 0.5.10 (2026-12-24)
