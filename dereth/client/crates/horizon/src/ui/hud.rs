@@ -611,7 +611,12 @@ impl Hud {
         element!("status", self.status_row(p, ctx, state));
         element!("target", self.target_bar(p, ctx, state));
         element!("party", self.party_list(p, ctx, state, out));
-        element!("chat", self.log.frame(p, ctx, state, out));
+        element!("chat", {
+            let glitch = p.art.glitch();
+            p.art.set_glitch(1.0);
+            self.log.frame(p, ctx, state, out);
+            p.art.set_glitch(glitch);
+        });
         self.log.dock = self.layout.map_rect("chat", self.log.dock, p.scale);
         element!("parameter", self.parameter_bar(p, ctx, state));
         element!("stance", self.stance_gauge(p, ctx, state, out));

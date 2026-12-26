@@ -1460,6 +1460,8 @@ impl HorizonFrontEnd {
                     }
                 }
                 "minimap-rotates" => options.minimap_rotates = value == "true",
+                "code-rain" => options.code_rain = value == "true",
+                "text-glitch" => options.text_glitch = value == "true",
                 "smooth-animation" => options.smooth_animation = value == "true",
                 "smooth-movement" => options.smooth_movement = value == "true",
                 "mouse-turn" | "key-turn" | "tilt-min" | "tilt-max" | "camera-height"

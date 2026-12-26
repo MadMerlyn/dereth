@@ -29,6 +29,7 @@
 pub mod art;
 pub mod dialogs;
 pub mod draw;
+pub mod effects;
 pub mod font;
 pub mod looks;
 pub mod options;

@@ -62,6 +62,21 @@ const SCALE_CAPTION: &str = "Interface Scale";
 const TEXT_SIZE_CAPTION: &str = "Text Size";
 const FONT_CAPTION: &str = "Font";
 
+/// The boxes under the font: each one's caption, what it does, for its tooltip, and the setting
+/// it writes.
+const EFFECT_BOXES: [(&str, &str, &str); 2] = [
+    (
+        "Code Rain",
+        "Green code falls behind your character and your pack.",
+        "code-rain",
+    ),
+    (
+        "Text Glitch",
+        "Text scrambles for a moment as a window or screen appears. Chat is left alone.",
+        "text-glitch",
+    ),
+];
+
 /// The interface scale's first choice: the largest scale the window offers, up to 200%.
 pub const AUTOMATIC_SCALE: &str = "Auto";
 
@@ -114,6 +129,9 @@ pub struct OptionsState {
     /// The font and the text size as they stand.
     pub font: crate::typeface::Font,
     pub text_size: f32,
+    /// Whether the two effects are on.
+    pub code_rain: bool,
+    pub text_glitch: bool,
     /// The window's size in pixels, which says which scales are offered.
     pub window: (f32, f32),
     /// The camera's movement scheme and pointer directions as they stand.
@@ -407,6 +425,7 @@ Press Escape to leave it as it is.",
                     Line::Scale
                     | Line::TextSize
                     | Line::Font
+                    | Line::Effect(_)
                     | Line::ScaleNote
                     | Line::Smooth(_)
                     | Line::Renderer
@@ -693,6 +712,22 @@ Press Escape to leave it as it is.",
                             kit::radios(p, ctx, control, &names, at).and_then(|i| fonts.get(i))
                         {
                             out.settings.push(("font".into(), font.word().into()));
+                        }
+                    }
+                    &Line::Effect(n) => {
+                        let (caption, note, setting) = EFFECT_BOXES[n];
+                        let at = Rect::new(list.x + 16.0 * k, y, list.w * 0.5, row_h);
+                        p.text_in(&label, at, Align::Left, caption);
+                        let control =
+                            Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
+                        self.mark(caption, control);
+                        let page = &self.options_page;
+                        let on = [page.code_rain, page.text_glitch][n];
+                        if let Some(on) = kit::checkbox(p, ctx, control, on) {
+                            out.settings.push((setting.into(), on.to_string()));
+                        }
+                        if at.intersect(&list).is_some_and(|at| ctx.over(&at)) {
+                            self.tip = Some((caption.to_owned(), vec![note.to_owned()]));
                         }
                     }
                     Line::ScaleNote => {
@@ -1279,6 +1314,8 @@ enum Line {
     TextSize,
     /// The font text is drawn in.
     Font,
+    /// One of the two effects' boxes, by its place in [`EFFECT_BOXES`].
+    Effect(usize),
     /// Under the scale, which scales a larger window would offer, or why the one chosen is not
     /// the one drawn.
     ScaleNote,
@@ -1418,6 +1455,7 @@ fn sheet_lines(page: PageId, state: &GameState) -> Vec<Line> {
             if matches!(row.value, Value::Menu(n) if n == dereth_client_contract::options::interface::INTERFACE)
             {
                 out.extend([Line::Scale, Line::TextSize, Line::Font]);
+                out.extend((0..EFFECT_BOXES.len()).map(Line::Effect));
             }
             if let Some(text) = line_under(row, state) {
                 out.push(Line::Under(text));

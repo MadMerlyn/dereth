@@ -701,6 +701,19 @@ fn the_client_page_sets_the_text_size_and_the_font_under_the_interface_scale() {
 }
 
 #[test]
+fn code_rain_and_text_glitch_are_off_until_ticked_on_the_client_page() {
+    store::init();
+    let state = in_world();
+    for (caption, setting) in [("Code Rain", "code-rain"), ("Text Glitch", "text-glitch")] {
+        let mut h = options_on("Client", &state);
+        scroll_to(&mut h, &state, caption);
+        let r = control(&h, caption);
+        let out = click_at(&mut h, &state, r.x + 10.0, r.y + r.h / 2.0);
+        assert_eq!(out.settings, [(setting.to_owned(), "true".to_owned())]);
+    }
+}
+
+#[test]
 fn smooth_movement_is_this_interface_s_own_box_under_smooth_animation_and_on_until_unticked() {
     store::init();
     let state = in_world();

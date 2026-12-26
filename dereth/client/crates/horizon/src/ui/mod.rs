@@ -164,6 +164,8 @@ pub struct HorizonUi {
     pub text_focus: bool,
     preview_shown: bool,
     /// When the world came up, and how many of the scripted lines have been sent.
+    /// The screen last drawn and when it came into view.
+    shown: Option<(Screen, f64)>,
     in_world_since: Option<f64>,
     said: usize,
     /// What the player has in hand.
@@ -204,6 +206,7 @@ impl HorizonUi {
             radar: None,
             text_focus: false,
             preview_shown: false,
+            shown: None,
             in_world_since: None,
             said: 0,
             drag: None,
@@ -327,8 +330,21 @@ impl HorizonUi {
             self.screen = Screen::Lobby;
         }
         self.radar = None;
+        // Text glitches in as a screen comes into view: the ones before the world, and the HUD
+        // on entering it.
+        let since = match &self.shown {
+            Some((screen, since)) if *screen == self.screen => *since,
+            _ => {
+                self.shown = Some((self.screen.clone(), self.time));
+                self.time
+            }
+        };
+        let resolved = crate::effects::resolved(self.options.text_glitch, since, self.time);
+        self.windows.code_rain = self.options.code_rain;
+        self.windows.text_glitch = self.options.text_glitch;
         match self.screen {
             Screen::Lobby | Screen::Entering | Screen::Creation => {
+                p.art.set_glitch(resolved);
                 // The plugin windows over the screen stand over its controls; their HUDs do not.
                 let occluders = std::mem::replace(
                     &mut ctx.input.occluders,
@@ -343,6 +359,7 @@ impl HorizonUi {
                     &self.options,
                     &mut out,
                 );
+                p.art.set_glitch(1.0);
                 ctx.input.occluders = occluders;
                 let game: Vec<crate::draw::Rect> = ctx.input.nav.targets
                     [from.min(ctx.input.nav.targets.len())..]
@@ -415,8 +432,10 @@ impl HorizonUi {
                     .pad_world(&mut ctx, state, &mut self.windows, &mut out);
                 self.hud
                     .game_keys(&mut ctx, state, &mut self.windows, &mut out);
+                p.art.set_glitch(resolved);
                 self.hud
                     .frame(&mut p, &mut ctx, state, &mut self.windows, &mut out);
+                p.art.set_glitch(1.0);
                 self.radar = self
                     .hud
                     .layout
@@ -460,6 +479,8 @@ impl HorizonUi {
                 self.windows.options_page.scale = self.options.scale;
                 self.windows.options_page.font = self.options.font;
                 self.windows.options_page.text_size = self.options.text_size;
+                self.windows.options_page.code_rain = self.options.code_rain;
+                self.windows.options_page.text_glitch = self.options.text_glitch;
                 self.windows.options_page.window = screen;
                 self.windows.options_page.orbit = self.options.orbit;
                 self.windows.options_page.pad = self.options.pad;

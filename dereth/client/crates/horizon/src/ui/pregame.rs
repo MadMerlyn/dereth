@@ -179,7 +179,7 @@ impl Pregame {
         }
         self.doll = None;
         match screen {
-            Screen::Lobby => self.lobby(screen, p, ctx, state, out),
+            Screen::Lobby => self.lobby(screen, p, ctx, state, options.code_rain, out),
             Screen::Entering => self.entering(p, ctx, state),
             Screen::Creation => self.creating(screen, p, ctx, state, out),
             Screen::Game => {}
@@ -494,6 +494,7 @@ impl Pregame {
         p: &mut Painter<'_>,
         ctx: &mut Ctx<'_>,
         state: &GameState,
+        code_rain: bool,
         out: &mut Outcome,
     ) {
         let k = p.scale;
@@ -531,6 +532,9 @@ impl Pregame {
         // along the top and the foot included.
         if let Some(c) = state.characters.get(self.selected) {
             if state.known_looks.contains(&c.id) {
+                if code_rain {
+                    crate::effects::code_rain(p, layout.doll, ctx.time, 0.55);
+                }
                 self.doll = Some((layout.doll, p.list.mark()));
             }
         }

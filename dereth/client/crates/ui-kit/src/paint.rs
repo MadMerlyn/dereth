@@ -57,6 +57,30 @@ impl TextStyle {
     }
 }
 
+/// The letters a glitching one shows in its place.
+const GLITCHES: &[u8] = b"#$%&*+=<>?/\\|0123456789";
+
+/// When letter `i`, `ch`, of a line resolves (0 to 1), and until then the letter shown for it and
+/// how far to the side, in the face's pixels, as the text stands `resolved` of the way. The same
+/// for the same three, so an edge drawn in passes stays on its letter.
+fn glitch_of(i: usize, ch: char, resolved: f32) -> (f32, (char, f32)) {
+    let mix = |v: u32| {
+        let v = v.wrapping_mul(0x9E37_79B1);
+        v ^ (v >> 15)
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let step = (resolved.clamp(0.0, 1.0) * 12.0) as u32;
+    #[allow(clippy::cast_possible_truncation)]
+    let own = mix(u32::from(ch) ^ mix(i as u32));
+    let now = mix(own.wrapping_add(step));
+    #[allow(clippy::cast_precision_loss)]
+    let when = 0.25 + 0.7 * ((own % 1000) as f32 / 1000.0);
+    let shown = char::from(GLITCHES[now as usize % GLITCHES.len()]);
+    #[allow(clippy::cast_precision_loss)]
+    let shake = ((now >> 8) % 5) as f32 - 2.0;
+    (when, (shown, shake))
+}
+
 /// The painter: a draw list, the art it draws from and the layout scale.
 #[derive(Debug)]
 pub struct Painter<'a> {
@@ -362,7 +386,8 @@ impl Painter<'_> {
         let place = |v: f32| if native { crate::draw::whole(v) } else { v };
         let mut pen = x;
         let mut prev = None;
-        for ch in text.chars() {
+        let resolved = self.art.glitch();
+        for (i, ch) in text.chars().enumerate() {
             let Some(g) = face.font.glyph(ch).or_else(|| face.font.glyph('?')) else {
                 continue;
             };
@@ -370,6 +395,18 @@ impl Painter<'_> {
                 #[allow(clippy::cast_precision_loss)]
                 let kern = face.font.kern(p, ch) as f32;
                 pen += kern * k;
+            }
+            // While the text glitches, a letter not yet resolved is another, shaken sideways; the
+            // pen still moves as the written letter moves it.
+            let mut shake = 0.0;
+            let written = g;
+            let mut g = g;
+            if resolved < 1.0 && written.w > 0 {
+                let (when, which) = glitch_of(i, ch, resolved);
+                if resolved < when {
+                    g = face.font.glyph(which.0).unwrap_or(written);
+                    shake = which.1 * k;
+                }
             }
             if g.w > 0 && g.h > 0 {
                 if let Some(tex) = self.art.font_page(face, g.page) {
@@ -386,7 +423,7 @@ impl Painter<'_> {
                         pen + f32::from(g.x_offset) * k
                     };
                     let dst = Rect::new(
-                        place(left),
+                        place(left + shake),
                         place(y + f32::from(g.y_offset) * k),
                         f32::from(g.w) * k,
                         f32::from(g.h) * k,
@@ -395,7 +432,7 @@ impl Painter<'_> {
                 }
             }
             #[allow(clippy::cast_precision_loss)]
-            let adv = g.advance() as f32;
+            let adv = written.advance() as f32;
             pen += adv * k + tracking;
             prev = Some(ch);
         }

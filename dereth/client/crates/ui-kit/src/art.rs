@@ -467,6 +467,8 @@ pub struct Art {
     typeface: Mutex<Option<&'static Typeface>>,
     /// How large text is drawn, against the size asked for: an `f32`'s bits.
     text_size: std::sync::atomic::AtomicU32,
+    /// How far text being drawn has resolved out of its glitch, an `f32`'s bits: 1 is whole.
+    glitch: std::sync::atomic::AtomicU32,
 }
 
 impl std::fmt::Debug for Art {
@@ -552,6 +554,7 @@ impl Art {
             skin: std::sync::OnceLock::new(),
             typeface: Mutex::new(None),
             text_size: std::sync::atomic::AtomicU32::new(1.0_f32.to_bits()),
+            glitch: std::sync::atomic::AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 
@@ -584,6 +587,19 @@ impl Art {
     #[must_use]
     pub fn text_size(&self) -> f32 {
         f32::from_bits(self.text_size.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Draw the text that follows scrambled, `resolved` of the way (0 to 1) to reading as it is
+    /// written. Its place and width are the written text's throughout.
+    pub fn set_glitch(&self, resolved: f32) {
+        self.glitch
+            .store(resolved.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How far text being drawn has resolved; 1 when it is drawn as written.
+    #[must_use]
+    pub fn glitch(&self) -> f32 {
+        f32::from_bits(self.glitch.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The given pieces packed into one picture, made the first time it is asked for.

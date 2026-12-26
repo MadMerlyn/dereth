@@ -348,6 +348,10 @@ pub struct Windows {
     /// Where the Character window shows the paper doll this frame, and how many quads of the
     /// draw list are under it.
     pub doll: Option<(Rect, usize)>,
+    /// Whether code rain falls behind the character and the pack.
+    pub code_rain: bool,
+    /// Whether a window's text glitches as it opens.
+    pub text_glitch: bool,
     /// The settings the Options window offers.
     pub options: Vec<OptionRow>,
     /// The character's own options, the server keeps: each section's heading and its switches,
@@ -898,6 +902,11 @@ impl Windows {
                 },
                 _ => size,
             };
+            p.art.set_glitch(crate::effects::resolved(
+                self.text_glitch,
+                s.opened_at,
+                ctx.time,
+            ));
             let win = kit::window(p, ctx, &mut s, &title, size, (pos.0 * k, pos.1 * k));
             if pinned.is_some() {
                 s.pos = left;
@@ -963,6 +972,7 @@ impl Windows {
                 WindowId::Burden => self.burden(p, ctx, state, body),
                 WindowId::Plugin(n) => self.plugin_window(p, ctx, n, body),
             }
+            p.art.set_glitch(1.0);
         }
         ctx.input.occluders.clear();
         self.pad_item_boxes(p, ctx, state, out);
@@ -1089,6 +1099,9 @@ impl Windows {
             rows * step - gap,
         );
         kit::figure_ground(p, figure);
+        if self.code_rain {
+            crate::effects::code_rain(p, kit::figure_inside(p, figure), ctx.time, 0.8);
+        }
         // The doll stands on the window, under whatever is drawn over it, and is seen only
         // inside the frame's bars.
         self.doll = Some((kit::figure_inside(p, figure), p.list.mark()));
@@ -1331,6 +1344,9 @@ impl Windows {
                 .collect();
         if self.inventory_bag >= packs.len() {
             self.inventory_bag = 0;
+        }
+        if self.code_rain {
+            crate::effects::code_rain(p, body, ctx.time, 0.28);
         }
         let slot = 44.0 * k;
         let gap = 6.0 * k;
