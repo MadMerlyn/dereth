@@ -144,7 +144,7 @@ fn draw(out: &mut [u8], art: &Art, quad: &Quad) {
     );
     let mut reach = d;
     if quad.turn != 0.0 {
-        let r = d.w.hypot(d.h) / 2.0;
+        let r = dereth_primitives::num::math::hypotf(d.w, d.h) / 2.0;
         reach = Rect::new(d.x + d.w / 2.0 - r, d.y + d.h / 2.0 - r, 2.0 * r, 2.0 * r);
     }
     let Some(area) = reach
@@ -160,7 +160,7 @@ fn draw(out: &mut [u8], art: &Art, quad: &Quad) {
         quad.colour >> 24,
     ]
     .map(|c| c as f32 / 255.0);
-    let (sin, cos) = quad.turn.sin_cos();
+    let (sin, cos) = dereth_primitives::num::math::sin_cosf(quad.turn);
     let (sx, sy) = (quad.src.w / d.w, quad.src.h / d.h);
     for y in area.y.round() as u32..area.bottom().round() as u32 {
         for x in area.x.round() as u32..area.right().round() as u32 {
