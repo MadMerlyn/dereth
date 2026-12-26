@@ -197,6 +197,10 @@ impl HorizonKeys {
                 }
                 self.save(input);
             }
+            KeyRequest::ModernKeys => {
+                input.use_modern_keys_in_horizon();
+                self.save(input);
+            }
             KeyRequest::MouseTurningKeys => {
                 for (k, (action, wheel)) in MOUSE_TURNING_KEYS.into_iter().enumerate() {
                     let control = ControlChord::new(

@@ -973,13 +973,17 @@ Press Escape to leave it as it is.",
         if self.button(p, ctx, defaults, "Restore Defaults", !capturing) {
             out.key_requests.push(KeyRequest::RestoreDefaults);
         }
+        let modern = defaults.offset(defaults.w + 8.0 * k, 0.0);
+        if self.button(p, ctx, modern, "Use Modern Keys", !capturing) {
+            out.key_requests.push(KeyRequest::ModernKeys);
+        }
         if let Some(why) = &view.refused {
             p.text_in(
                 &dim,
                 Rect::new(
-                    defaults.right() + 12.0 * k,
+                    modern.right() + 12.0 * k,
                     defaults.y,
-                    area.w - 220.0 * k,
+                    area.w - 408.0 * k,
                     defaults.h,
                 ),
                 Align::Left,

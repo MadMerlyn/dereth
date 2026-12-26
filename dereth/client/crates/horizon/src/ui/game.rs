@@ -744,6 +744,8 @@ pub enum KeyRequest {
     Clear { map: u32, action: u32, slot: usize },
     /// Every row back to its shipped keys.
     RestoreDefaults,
+    /// The modern interface's keys for every action it has a key for.
+    ModernKeys,
     /// The mouse-turning settings' keys: the wheel zooms the camera.
     MouseTurningKeys,
 }

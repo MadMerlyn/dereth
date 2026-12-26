@@ -13,6 +13,14 @@ pub const HORIZON_SLUG: &str = "horizon";
 /// The Horizon interface's key map file, beside the others.
 pub const HORIZON_KEYMAP_FILE: &str = "dereth-horizon.keymap";
 
+/// The file beside it that says which layout its keys were last brought up to: a key map with none,
+/// or an earlier one, still holds bindings the player never chose, and one brought up to
+/// [`LAYOUT`] holds only the player's.
+pub const HORIZON_LAYOUT_FILE: &str = "dereth-horizon.keymap.layout";
+
+/// The layout as it is now, counted up whenever [`HORIZON_KEYS`] changes a key.
+const LAYOUT: u32 = 1;
+
 /// Shift, as a key's modifier mask: the first of the key map's meta keys, the word's top bit.
 pub const SHIFT: u32 = 0x8000_0000;
 
@@ -344,6 +352,49 @@ pub fn drop_needless_frees(map: &mut MasterInputMap, defaults: &MasterInputMap) 
     }
 }
 
+/// The Horizon layout with the modern interface's keys: every action of `actions` (a key page's
+/// rows, each by its map) that `modern` has a key for takes those keys and gives up its own, and a
+/// key so taken leaves whatever else the layout gave it. An action the modern interface has no key
+/// for keeps the layout's. The keys the interface answers itself ([`HORIZON_OWN_KEYS`]) stay its
+/// own.
+#[must_use]
+pub fn with_modern_keys(
+    defaults: &MasterInputMap,
+    modern: &MasterInputMap,
+    actions: &[(dereth_input::InputMapId, ActionId)],
+) -> MasterInputMap {
+    let own: Vec<_> = HORIZON_OWN_KEYS
+        .iter()
+        .filter_map(|scan| dereth_input::scheme::keyboard_key(modern, *scan, 0))
+        .collect();
+    let taken: Vec<_> = actions
+        .iter()
+        .flat_map(|(id, action)| {
+            let keys = modern
+                .section(*id)
+                .map(|s| s.keys_for_action(*action))
+                .unwrap_or_default();
+            keys.into_iter().map(|key| (*id, *action, key))
+        })
+        .filter(|(_, _, key)| !own.iter().any(|o| o.is_exactly_equal(key)))
+        .collect();
+    let mut map = defaults.clone();
+    for section in &mut map.sections {
+        let id = section.input_map_id;
+        if is_page_map(id) {
+            section.retain(|key, action| {
+                !taken
+                    .iter()
+                    .any(|(m, a, k)| k.is_exactly_equal(key) || (*m == id && *a == action))
+            });
+        }
+    }
+    for (id, action, key) in taken {
+        map.create_input_map(id).add_mapping(key, action);
+    }
+    map
+}
+
 /// What `key` does in `map`: each input map it is bound in and the action, in order.
 fn bound_to(map: &MasterInputMap, key: &dereth_input::ControlChord) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = dereth_input::scheme::keyboard_bindings(map)
@@ -396,6 +447,36 @@ pub fn bring_up_to_date(
     }
 }
 
+/// The Horizon key map in `file`, the layout alone when there is none. One brought up to the layout
+/// as it is now is the player's whole choice and is read as it was written. An earlier one is
+/// read over the layout and brought up to it, once: what that takes is told from the player's own
+/// keys by its being the game's, and a player may well choose the game's keys.
+fn load_saved(
+    file: Option<&str>,
+    brought_up_to: u32,
+    template: &MasterInputMap,
+    shipped: &[&MasterInputMap],
+    defaults: &MasterInputMap,
+    actions: &dereth_input::ActionMap,
+) -> MasterInputMap {
+    if brought_up_to >= LAYOUT {
+        let whole = file
+            .and_then(|text| MasterInputMap::from_keymap_text(text).ok())
+            .filter(|map| !map.sections.is_empty());
+        if let Some(map) = whole {
+            return map;
+        }
+    }
+    let mut map = dereth_input::InputManager::load_over_defaults(file, &[defaults], Some(actions));
+    if file.is_some() {
+        mend_shift(&mut map);
+        bring_up_to_date(&mut map, template, shipped, defaults);
+        drop_inherited(&mut map, shipped, defaults);
+        drop_needless_frees(&mut map, defaults);
+    }
+    map
+}
+
 /// The Horizon interface's key map: its file read over its default layout.
 #[derive(Debug, Clone)]
 pub struct HorizonKeymap {
@@ -433,23 +514,26 @@ impl InputShell {
             let file = path
                 .as_ref()
                 .and_then(|p| dereth_client_runtime::platform::files::read_to_string(p).ok());
-            let mut map = dereth_input::InputManager::load_over_defaults(
+            let layout = path.as_ref().map(|p| p.with_file_name(HORIZON_LAYOUT_FILE));
+            let brought_up_to = layout
+                .as_ref()
+                .and_then(|p| dereth_client_runtime::platform::files::read_to_string(p).ok())
+                .and_then(|text| text.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            let shipped: Vec<&MasterInputMap> = self
+                .manager
+                .shipped_maps
+                .as_ref()
+                .map(|m| vec![&m.0, &m.1])
+                .unwrap_or_default();
+            let map = load_saved(
                 file.as_deref(),
-                &[&defaults],
-                Some(&self.manager.action_map),
+                brought_up_to,
+                self.modern_map(),
+                &shipped,
+                &defaults,
+                &self.manager.action_map,
             );
-            if file.is_some() {
-                mend_shift(&mut map);
-                let shipped: Vec<&MasterInputMap> = self
-                    .manager
-                    .shipped_maps
-                    .as_ref()
-                    .map(|m| vec![&m.0, &m.1])
-                    .unwrap_or_default();
-                bring_up_to_date(&mut map, self.modern_map(), &shipped, &defaults);
-                drop_inherited(&mut map, &shipped, &defaults);
-                drop_needless_frees(&mut map, &defaults);
-            }
             self.horizon = Some(HorizonKeymap {
                 map,
                 defaults,
@@ -522,6 +606,10 @@ impl InputShell {
             return Ok(false);
         };
         dereth_client_runtime::platform::files::write(&path, horizon.map.to_keymap_text())?;
+        dereth_client_runtime::platform::files::write(
+            &path.with_file_name(HORIZON_LAYOUT_FILE),
+            format!("{LAYOUT}\n"),
+        )?;
         Ok(true)
     }
 
@@ -532,6 +620,20 @@ impl InputShell {
             self.manager.keymap = defaults.clone();
         }
         self.horizon_keymap().map = defaults;
+    }
+
+    /// The Horizon interface's layout with the modern interface's keys, as the player has them
+    /// there, in use ([`with_modern_keys`]).
+    pub fn use_modern_keys_in_horizon(&mut self) {
+        let actions: Vec<_> = dereth_input::presentation::horizon_page_rows()
+            .map(|r| (r.map, r.action()))
+            .collect();
+        let defaults = self.horizon_keymap().defaults.clone();
+        let map = with_modern_keys(&defaults, self.modern_map(), &actions);
+        if self.horizon_active {
+            self.manager.keymap = map.clone();
+        }
+        self.horizon_keymap().map = map;
     }
 
     /// The keys the Horizon layout gives `action` in `map`.
@@ -552,6 +654,113 @@ impl InputShell {
 mod tests {
     //! Behaviour: none (the Horizon interface's own key layout)
     use super::*;
+
+    /// A key map of a keyboard, `keys` bound in it: a scan code, a map and an action.
+    fn keyboard(keys: &[(u16, dereth_input::InputMapId, ActionId)]) -> MasterInputMap {
+        let mut map = MasterInputMap::default();
+        map.devices = vec![dereth_input::keymap::DeviceKeyMapEntry {
+            device_type: dereth_input::spec::DeviceType::Keyboard,
+            guid: dereth_input::keymap::GUID_SYS_KEYBOARD,
+        }];
+        for (scan, id, action) in keys {
+            map.create_input_map(*id).add_mapping(key(*scan), *action);
+        }
+        map
+    }
+
+    fn key(scan: u16) -> dereth_input::ControlChord {
+        dereth_input::ControlChord::new(
+            dereth_input::spec::ControlCode::new(
+                0,
+                dereth_input::spec::SubControlIndex::None,
+                scan,
+            ),
+            0,
+            dereth_input::spec::activation::CLICK,
+        )
+    }
+
+    /// The map and number of the action called `name`, as a key page lists it.
+    fn row(name: &str) -> (dereth_input::InputMapId, ActionId) {
+        let row = dereth_input::presentation::horizon_page_rows()
+            .find(|r| r.action_name == name)
+            .expect(name);
+        (row.map, row.action())
+    }
+
+    fn does(map: &MasterInputMap, scan: u16) -> Vec<u32> {
+        bound_to(map, &key(scan)).iter().map(|(_, a)| *a).collect()
+    }
+
+    const G: u16 = 0x22;
+    const R: u16 = 0x13;
+    const E: u16 = 0x12;
+
+    /// G examines and R runs on in the layout; in the game, E examines and R uses.
+    fn maps() -> (MasterInputMap, MasterInputMap) {
+        let (at, does) = (|n| row(n).0, |n| row(n).1);
+        let layout = keyboard(&[
+            (G, at("SelectionExamine"), does("SelectionExamine")),
+            (R, at("MovementRunLock"), does("MovementRunLock")),
+        ]);
+        let game = keyboard(&[
+            (R, at("USE"), does("USE")),
+            (E, at("SelectionExamine"), does("SelectionExamine")),
+        ]);
+        (layout, game)
+    }
+
+    #[test]
+    fn the_game_s_keys_chosen_by_the_player_are_still_theirs_on_the_next_run() {
+        let (layout, game) = maps();
+        let mut chosen = layout.clone();
+        for section in &mut chosen.sections {
+            section.unbind_by_key(&key(R));
+        }
+        let (map, uses) = row("USE");
+        chosen.create_input_map(map).add_mapping(key(R), uses);
+        let text = chosen.to_keymap_text();
+        let load = |brought_up_to| {
+            load_saved(
+                Some(&text),
+                brought_up_to,
+                &game,
+                &[&game],
+                &layout,
+                &dereth_input::ActionMap::default(),
+            )
+        };
+        assert_eq!(does(&load(LAYOUT), R), [uses.0]);
+        // A map from before the layout was noted is still brought up to it.
+        assert!(!does(&load(0), R).contains(&uses.0));
+    }
+
+    #[test]
+    fn the_modern_keys_take_the_layout_s_place_and_what_they_lack_stays() {
+        let (layout, game) = maps();
+        let actions: Vec<_> = dereth_input::presentation::horizon_page_rows()
+            .map(|r| (r.map, r.action()))
+            .collect();
+        let map = with_modern_keys(&layout, &game, &actions);
+        assert_eq!(does(&map, R), [row("USE").1 .0]);
+        assert_eq!(does(&map, E), [row("SelectionExamine").1 .0]);
+        assert!(does(&map, G).is_empty(), "examining moved to its own key");
+        // Saved and read again, no key of the layout comes back.
+        let again = load_saved(
+            Some(&map.to_keymap_text()),
+            LAYOUT,
+            &game,
+            &[&game],
+            &layout,
+            &dereth_input::ActionMap::default(),
+        );
+        for scan in [R, E, G] {
+            assert_eq!(does(&again, scan), does(&map, scan), "{scan:#x}");
+        }
+        // With no key of its own in the modern interface, an action keeps the layout's.
+        let map = with_modern_keys(&layout, &keyboard(&[]), &actions);
+        assert_eq!(does(&map, G), [row("SelectionExamine").1 .0]);
+    }
 
     #[test]
     fn the_layout_leaves_the_game_s_spell_keys_as_they_are() {
