@@ -2255,6 +2255,7 @@ mod tests {
             changed: false,
         };
         let view = KeyBindingsView {
+            function_keys: [false; 9],
             rows: vec![row(0x1000_0064, "Page Up"), row(0x1000_0063, "Insert")],
             capture: None,
             refused: None,

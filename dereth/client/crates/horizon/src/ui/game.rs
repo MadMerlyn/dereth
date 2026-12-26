@@ -721,6 +721,8 @@ pub struct KeyCapture {
 /// The key bindings, for the key bindings page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyBindingsView {
+    /// Which of F1 to F9 the player has given something to do, which then do that alone.
+    pub function_keys: [bool; 9],
     pub rows: Vec<KeyRow>,
     /// The key being captured, while one is.
     pub capture: Option<KeyCapture>,

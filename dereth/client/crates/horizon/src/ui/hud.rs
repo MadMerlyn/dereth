@@ -313,12 +313,16 @@ impl Hud {
             }
         }
         // The keys the interface keeps for itself, while nothing is being typed: F1 to F9 select
-        // the fellowship's members in turn, T puts the keyboard in the stack splitter's number,
+        // the fellowship's members in turn where they are bound to nothing else, T puts the keyboard in the stack splitter's number,
         // and Escape with nothing open lets go of the selection, and with nothing selected either
         // asks to log out. None of them while the HUD is being laid out.
         let typing = self.log.typing() || self.other_text_focus;
         if !typing && !windows.is_open(WindowId::Layout) {
+            let bound = state.key_bindings.as_ref().map(|k| k.function_keys);
             for n in 0..9u8 {
+                if bound.is_some_and(|keys| keys[usize::from(n)]) {
+                    continue;
+                }
                 if ctx.input.take_key(0x70 + usize::from(n)) {
                     if let Some(id) = fellow_in_reach(state, usize::from(n)) {
                         out.requests.push(UiRequest::Select(id));

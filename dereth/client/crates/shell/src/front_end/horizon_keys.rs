@@ -377,6 +377,7 @@ impl HorizonKeys {
             question: c.question.clone(),
         });
         Some(KeyBindingsView {
+            function_keys: crate::input::horizon_scheme::function_keys(&input.manager.keymap),
             rows,
             capture,
             refused: self.refused.clone(),

@@ -453,6 +453,7 @@ fn the_client_page_s_render_scale_changes_the_share_drawn_at_once() {
 fn keys_state() -> GameState {
     let mut state = in_world();
     state.key_bindings = Some(KeyBindingsView {
+        function_keys: [false; 9],
         rows: vec![KeyRow {
             map: 3,
             action: 0x10,

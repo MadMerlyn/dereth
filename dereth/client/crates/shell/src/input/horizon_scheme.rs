@@ -352,21 +352,31 @@ pub fn drop_needless_frees(map: &mut MasterInputMap, defaults: &MasterInputMap) 
     }
 }
 
-/// The Horizon layout with the modern interface's keys: every action of `actions` (a key page's
-/// rows, each by its map) that `modern` has a key for takes those keys and gives up its own, and a
-/// key so taken leaves whatever else the layout gave it. An action the modern interface has no key
-/// for keeps the layout's. The keys the interface answers itself ([`HORIZON_OWN_KEYS`]) stay its
-/// own.
+/// The one of [`HORIZON_OWN_KEYS`] no binding takes: T, the stack splitter's here and in the game.
+const SPLITTER_KEY: u16 = 0x14;
+
+/// Which of F1 to F9 do something in `map`.
+#[must_use]
+pub fn function_keys(map: &MasterInputMap) -> [bool; 9] {
+    std::array::from_fn(|n| {
+        u16::try_from(n)
+            .ok()
+            .and_then(|n| dereth_input::scheme::keyboard_key(map, 0x3B + n, 0))
+            .is_some_and(|key| !bound_to(map, &key).is_empty())
+    })
+}
+
+/// The Horizon layout with the modern interface's keys: every action of `actions` (each by its
+/// map) that `modern` has a key for takes those keys and gives up its own, and a key so taken
+/// leaves whatever else the layout gave it. An action the modern interface has no key for keeps
+/// the layout's, or that key with Shift where it was taken, so nothing is left without one.
 #[must_use]
 pub fn with_modern_keys(
     defaults: &MasterInputMap,
     modern: &MasterInputMap,
     actions: &[(dereth_input::InputMapId, ActionId)],
 ) -> MasterInputMap {
-    let own: Vec<_> = HORIZON_OWN_KEYS
-        .iter()
-        .filter_map(|scan| dereth_input::scheme::keyboard_key(modern, *scan, 0))
-        .collect();
+    let splitter = dereth_input::scheme::keyboard_key(modern, SPLITTER_KEY, 0);
     let taken: Vec<_> = actions
         .iter()
         .flat_map(|(id, action)| {
@@ -376,7 +386,7 @@ pub fn with_modern_keys(
                 .unwrap_or_default();
             keys.into_iter().map(|key| (*id, *action, key))
         })
-        .filter(|(_, _, key)| !own.iter().any(|o| o.is_exactly_equal(key)))
+        .filter(|(_, _, key)| splitter.is_none_or(|s| !s.is_exactly_equal(key)))
         .collect();
     let mut map = defaults.clone();
     for section in &mut map.sections {
@@ -391,6 +401,18 @@ pub fn with_modern_keys(
     }
     for (id, action, key) in taken {
         map.create_input_map(id).add_mapping(key, action);
+    }
+    for (id, key, action) in dereth_input::scheme::keyboard_bindings(defaults) {
+        let left = map
+            .section(id)
+            .is_some_and(|s| !s.keys_for_action(action).is_empty());
+        if left || !is_page_map(id) || key.meta_mode != 0 {
+            continue;
+        }
+        let shifted = dereth_input::ControlChord::new(key.control, SHIFT, key.activation);
+        if bound_to(&map, &shifted).is_empty() {
+            map.create_input_map(id).add_mapping(shifted, action);
+        }
     }
     map
 }
@@ -625,9 +647,17 @@ impl InputShell {
     /// The Horizon interface's layout with the modern interface's keys, as the player has them
     /// there, in use ([`with_modern_keys`]).
     pub fn use_modern_keys_in_horizon(&mut self) {
-        let actions: Vec<_> = dereth_input::presentation::horizon_page_rows()
+        // What the key page lists, and the game's other panel keys, which open the windows that
+        // carry those panels here.
+        let panels = dereth_input::presentation::ROWS
+            .iter()
+            .filter(|r| dereth_horizon::ui::hud::window_for_action(r.action().0).is_some());
+        let mut actions: Vec<_> = dereth_input::presentation::horizon_page_rows()
+            .chain(panels)
             .map(|r| (r.map, r.action()))
             .collect();
+        actions.sort_unstable_by_key(|(map, action)| (map.0, action.0));
+        actions.dedup();
         let defaults = self.horizon_keymap().defaults.clone();
         let map = with_modern_keys(&defaults, self.modern_map(), &actions);
         if self.horizon_active {
@@ -757,6 +787,24 @@ mod tests {
         for scan in [R, E, G] {
             assert_eq!(does(&again, scan), does(&map, scan), "{scan:#x}");
         }
+        // A window whose key is taken, with none of its own in the modern interface, moves to
+        // Shift; a function key opens its panel and is no longer the fellowship's.
+        const J: u16 = 0x24;
+        const F5: u16 = 0x3F;
+        let (ui, journal) = row("ToggleJournalPanel");
+        let (emotes, wave) = row("Wave");
+        let (_, spellbook) = row("ToggleSpellbookPanel");
+        let map = with_modern_keys(
+            &keyboard(&[(J, ui, journal)]),
+            &keyboard(&[(J, emotes, wave), (F5, ui, spellbook)]),
+            &actions,
+        );
+        let shifted = dereth_input::ControlChord::new(key(J).control, SHIFT, key(J).activation);
+        assert_eq!(does(&map, J), [wave.0]);
+        assert_eq!(bound_to(&map, &shifted), [(ui.0, journal.0)]);
+        assert_eq!(does(&map, F5), [spellbook.0]);
+        let bound = function_keys(&map);
+        assert!(bound[4] && !bound[0] && bound.iter().filter(|b| **b).count() == 1);
         // With no key of its own in the modern interface, an action keeps the layout's.
         let map = with_modern_keys(&layout, &keyboard(&[]), &actions);
         assert_eq!(does(&map, G), [row("SelectionExamine").1 .0]);
