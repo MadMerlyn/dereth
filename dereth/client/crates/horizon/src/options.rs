@@ -33,6 +33,8 @@ pub enum StartScreen {
 /// The interface's settings, and how a run starts it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HorizonOptions {
+    /// The skin the interface is drawn with ([`crate::skin`]); `None` for the client's own art.
+    pub skin: Option<String>,
     /// The interface scale the player chose, 0.5 to 3; `None` until they choose one, which draws
     /// the interface at the largest scale the window offers up to 200% ([`crate::scale`]). A
     /// choice the window does not offer is kept, and drawn at once the window offers it.
@@ -79,6 +81,7 @@ impl Default for HorizonOptions {
     /// gamepad mode the left stick moves where the camera looks (the pad's own setting).
     fn default() -> Self {
         Self {
+            skin: None,
             scale: None,
             screen: StartScreen::default(),
             open: Vec::new(),
@@ -295,6 +298,7 @@ impl HorizonOptions {
             };
             let value = value.trim();
             match key.trim().to_ascii_lowercase().as_str() {
+                "skin" => o.skin = crate::skin::is_name(value).then(|| value.to_owned()),
                 "scale" => o.scale = parse_scale(value),
                 "movement" => {
                     if let Some(m) = parse_movement(value) {
@@ -394,6 +398,9 @@ smooth-movement={}
             self.smooth_animation,
             self.smooth_movement,
         );
+        if let Some(skin) = &self.skin {
+            let _ = writeln!(text, "skin={skin}");
+        }
         for slot in 0..DEFAULT_TAB_NAMES.len() {
             let _ = writeln!(
                 text,

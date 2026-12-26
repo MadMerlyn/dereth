@@ -44,7 +44,7 @@ impl HorizonFace {
 /// its settings file. Not yet while the art is loading, and refused, with the host's reason, when
 /// the host cannot get it.
 pub(super) fn build_horizon<H: Host>(cx: &mut Cx<'_, H>) -> Result<HorizonFrontEnd, Refusal> {
-    let pieces = match H::horizon_art() {
+    let mut pieces = match H::horizon_art() {
         HorizonArt::Ready(pieces) => pieces,
         HorizonArt::Loading => return Err(Refusal::HorizonArtLoading),
         HorizonArt::Unavailable(why) => return Err(Refusal::HorizonArt(why)),
@@ -58,6 +58,16 @@ pub(super) fn build_horizon<H: Host>(cx: &mut Cx<'_, H>) -> Result<HorizonFrontE
         .as_deref()
         .map(dereth_horizon::options::HorizonOptions::load)
         .unwrap_or_default();
+    // The player's skin, over the client's own art; what of it cannot be used is the client's.
+    if let Some(dir) = options.skin.as_deref().and_then(|name| {
+        dereth_horizon::skin::folder(settings.as_deref().and_then(std::path::Path::parent)?, name)
+    }) {
+        let (art, left_out) = dereth_horizon::skin::over(&pieces, &dir);
+        for why in left_out {
+            tracing::warn!("the skin: {why}");
+        }
+        pieces = std::sync::Arc::new(art);
+    }
     // `--enter-world`: the screens log in (`-u`, else the first), or make the character `-r`
     // names first; then each `--say` line is said in the world.
     let config = cx.config();

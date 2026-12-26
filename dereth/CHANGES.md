@@ -14,6 +14,10 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: keys you rebind to the game's own no longer change back the next time you play.
+- Horizon: the Key Bindings page can take the modern interface's keys.
+- Horizon can wear a skin: put its folder in `skins` beside your settings and name it in `horizon.txt`.
+
 ## 0.5.10 (2026-12-24)
 
 - AC1999: fixed attributes, health, stamina and mana showing too high.

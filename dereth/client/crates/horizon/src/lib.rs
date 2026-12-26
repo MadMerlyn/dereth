@@ -39,6 +39,7 @@ pub mod retail_ui;
 pub mod ring;
 pub mod runtime;
 pub mod scale;
+pub mod skin;
 pub mod state;
 pub mod strings;
 pub mod ui;

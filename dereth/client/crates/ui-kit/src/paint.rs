@@ -251,7 +251,7 @@ impl Painter<'_> {
     }
 
     pub fn fill(&mut self, dst: Rect, colour: Argb) {
-        let c = self.a(colour);
+        let c = self.a(self.art.skin().ground(colour));
         self.list.fill(dst, c);
     }
 
@@ -350,7 +350,7 @@ impl Painter<'_> {
         text: &str,
         colour: Argb,
     ) -> f32 {
-        let colour = self.a(colour);
+        let colour = self.a(self.art.skin().text(colour));
         // Unscaled glyphs are put on whole pixels, each texel on one pixel.
         let native = (k - 1.0).abs() < f32::EPSILON;
         let place = |v: f32| if native { crate::draw::whole(v) } else { v };

@@ -420,6 +420,8 @@ pub struct Art {
     packed: std::sync::OnceLock<Option<(TexId, Arc<Packed>)>>,
     /// How the widgets draw where the skin has no piece.
     palette: crate::palette::Palette,
+    /// What the skin changes besides its pictures and fonts, read the first time it is asked for.
+    skin: std::sync::OnceLock<crate::skin::Skin>,
 }
 
 impl std::fmt::Debug for Art {
@@ -502,7 +504,24 @@ impl Art {
             given_pieces: None,
             packed: std::sync::OnceLock::new(),
             palette: crate::palette::Palette::default(),
+            skin: std::sync::OnceLock::new(),
         }
+    }
+
+    /// What the skin changes besides its pictures and fonts; nothing when it has no file for it,
+    /// or one that does not read.
+    #[must_use]
+    pub fn skin(&self) -> &crate::skin::Skin {
+        self.skin.get_or_init(|| {
+            self.read(crate::skin::SKIN)
+                .map(crate::skin::Skin::parse)
+                .transpose()
+                .unwrap_or_else(|e| {
+                    tracing::warn!("{e}");
+                    None
+                })
+                .unwrap_or_default()
+        })
     }
 
     /// The given pieces packed into one picture, made the first time it is asked for.

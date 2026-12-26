@@ -74,6 +74,22 @@ the default, picks the largest step the window offers, up to 200%: 100% at 1080p
 and 200% on a 4K monitor. A chosen step the window doesn't offer is kept, and Auto's is used until
 the window offers it again.
 
+## Skins
+
+A skin is a folder in the `skins` folder beside the preferences, chosen by a `skin=<folder's name>`
+line in `horizon.txt`, read when the client starts. It holds any of these; what it lacks, or what
+cannot be read, is the client's own, and the log says why.
+
+- `manifest.json` and its atlases: the pieces. Without a manifest, an atlas is laid out as the
+  client's is.
+- `fonts.json` and its glyph pages.
+- `skin.json`: `text`, `grounds` and `gauges` each give a color to draw in place of one the
+  interface asks for (`"#EEE1C5": "#C9FFE0"`), and `blocks` (`width` and `gap`, in layout units)
+  draws the gauges as rows of blocks. Items' and spells' icons are never recolored.
+
+The repository's `skins` folder has three, built by `tools/skins/phosphor/build.py`. To see a skin
+without the game: `cargo run -p dereth-horizon --example skin_preview -- out.png skins/Phosphor`.
+
 ## Its art
 
 Horizon draws its own art: pieces packed into atlases at several scales, with a manifest that

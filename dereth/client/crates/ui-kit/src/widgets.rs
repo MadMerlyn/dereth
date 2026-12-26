@@ -265,8 +265,8 @@ pub fn figure_inside(p: &Painter<'_>, r: Rect) -> Rect {
 /// A ground for a figure to stand on over `r`: a grey that darkens downward, in a panel's own
 /// frame (a fine bronze rule without the own art).
 pub fn figure_ground(p: &mut Painter<'_>, r: Rect) {
-    const TOP: (f32, f32, f32) = (92.0, 96.0, 102.0);
-    const BOTTOM: (f32, f32, f32) = (24.0, 26.0, 30.0);
+    const TOP: Argb = 0xFF5C_6066;
+    const BOTTOM: Argb = 0xFF18_1A1E;
     let k = p.scale;
     let own = p.art.has_piece("window.tl");
     // Halfway under the frame's bars, so no gap shows between the grey and the frame.
@@ -294,20 +294,23 @@ pub fn figure_ground(p: &mut Painter<'_>, r: Rect) {
     let bands = ((inner.h / 2.0).ceil().max(1.0) as u32).min(512);
     #[allow(clippy::cast_precision_loss)]
     let band_h = inner.h / bands as f32;
-    let channel = |a: f32, b: f32, t: f32| -> u32 {
+    let skin = p.art.skin();
+    let (top, bottom) = (skin.ground(TOP), skin.ground(BOTTOM));
+    let channel = |shift: u32, t: f32| -> u32 {
+        #[allow(clippy::cast_precision_loss)]
+        let of = |c: Argb| ((c >> shift) & 0xFF) as f32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let v = (a + (b - a) * t).round().clamp(0.0, 255.0) as u32;
-        v
+        let v = (of(top) + (of(bottom) - of(top)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u32;
+        v << shift
     };
     for i in 0..bands {
         #[allow(clippy::cast_precision_loss)]
         let t = (i as f32 + 0.5) / bands as f32;
         // Eased, so the light holds through the upper half where the face is.
         let t = t * t;
-        let colour = 0xFF00_0000
-            | (channel(TOP.0, BOTTOM.0, t) << 16)
-            | (channel(TOP.1, BOTTOM.1, t) << 8)
-            | channel(TOP.2, BOTTOM.2, t);
+        let colour = 0xFF00_0000 | channel(16, t) | channel(8, t) | channel(0, t);
         #[allow(clippy::cast_precision_loss)]
         let y = inner.y + i as f32 * band_h;
         // The last band ends on the ground's edge; the others reach a hair under the next.
@@ -1280,18 +1283,44 @@ pub fn own_gauge_layers(p: &mut Painter<'_>, r: Rect, layers: &[(f32, Argb)]) ->
         r.w - (channel[0] + channel[2]) * kk,
         r.h - (channel[1] + channel[3]) * kk,
     );
-    p.fill(inner, 0xAA08_0A0C);
+    let empty = p.art.skin().gauge(0xAA08_0A0C);
+    for block in blocks(p, inner, inner) {
+        p.fill(block, empty);
+    }
     let fk = inner.h / strip.h.max(1.0);
     if let Some(strip) = p.art.piece("gauge.fill", fk) {
         for (fill, colour) in layers {
             let fill = fill.clamp(0.0, 1.0);
             if fill > 0.0 {
                 let shown = Rect::new(inner.x, inner.y, inner.w * fill, inner.h);
-                p.tiled(&strip, shown, fk, *colour);
+                let colour = p.art.skin().gauge(*colour);
+                for block in blocks(p, inner, shown) {
+                    p.tiled(&strip, block, fk, colour);
+                }
             }
         }
     }
     p.halves("gauge.frame", r, WHITE)
+}
+
+/// What of `shown`, the filled part of a gauge's channel `inner`, is drawn: all of it, or the part
+/// of it in each of the blocks a skin draws its gauges as, on whole pixels so every block is as
+/// wide as the next.
+fn blocks(p: &Painter<'_>, inner: Rect, shown: Rect) -> Vec<Rect> {
+    let Some(b) = p.art.skin().blocks() else {
+        return vec![shown];
+    };
+    let width = (b.width * p.scale).round().max(1.0);
+    let step = width + (b.gap * p.scale).round().max(1.0);
+    let mut out = Vec::new();
+    let mut x = crate::draw::whole(inner.x);
+    while x < shown.right() {
+        if let Some(block) = Rect::new(x, inner.y, width, inner.h).intersect(&shown) {
+            out.push(block);
+        }
+        x += step;
+    }
+    out
 }
 
 /// A check box: a small dark box with a cream tick. The new state when it is clicked.

@@ -37,6 +37,7 @@ pub mod palette;
 pub mod pieces;
 pub mod resample;
 pub mod selection;
+pub mod skin;
 pub mod trail;
 pub mod widgets;
 
