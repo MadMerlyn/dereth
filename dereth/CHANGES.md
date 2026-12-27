@@ -21,6 +21,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: the vendor window has a Max button for the quantity.
 - Horizon: right-click a shortcut to examine it, and lock the hotbars with the padlock beside them.\n- Horizon: clicking a spell or shortcut on a moved or resized hotbar no longer takes it off.
 - Tank refills mana while buffing before it is too low to cast Stamina to Mana.
+- Tank: armor buffs are cast once on the character instead of on each piece worn.
 - Horizon can wear a skin: put its folder in `skins` beside your settings and name it in `horizon.txt`.
 
 ## 0.5.10 (2026-12-24)

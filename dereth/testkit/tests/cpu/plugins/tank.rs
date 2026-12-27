@@ -26,6 +26,7 @@ dereth_testkit::scenarios! {
     scenario_the_tank_picks_its_target_by_turning_or_range_and_the_players_selection => the_tank_picks_its_target_by_turning_or_range_and_the_players_selection ["plugins.samples.the-tank-picks-its-target-by-turning-or-range-and-the-players-selection"],
     scenario_the_tank_debuffs_each_monster_first_with_its_extra_vuln_and_recasts_before_they_end => the_tank_debuffs_each_monster_first_with_its_extra_vuln_and_recasts_before_they_end ["plugins.samples.the-tank-debuffs-each-monster-first-with-its-extra-vuln-and-recasts-before-they-end"],
     scenario_the_tank_times_an_item_buff_by_the_characters_age => the_tank_times_an_item_buff_by_the_characters_age ["plugins.samples.the-tank-times-an-item-buff-by-the-characters-age"],
+    scenario_the_tank_buffs_the_armor_worn_with_one_cast_on_the_character => the_tank_buffs_the_armor_worn_with_one_cast_on_the_character ["plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character"],
     scenario_the_tank_pauses_and_resumes_its_run_where_it_was => the_tank_pauses_and_resumes_its_run_where_it_was ["plugins.samples.the-tank-pauses-and-resumes-its-run-where-it-was"],
     scenario_the_tank_tries_a_corpse_that_will_not_open_again_then_leaves_it => the_tank_tries_a_corpse_that_will_not_open_again_then_leaves_it ["plugins.samples.the-tank-tries-a-corpse-that-will-not-open-again-then-leaves-it"],
     scenario_the_tank_runs_a_reversed_route_backwards_and_stops_navigating_far_off_it => the_tank_runs_a_reversed_route_backwards_and_stops_navigating_far_off_it ["plugins.samples.the-tank-runs-a-reversed-route-backwards-and-stops-navigating-far-off-it"],
@@ -1059,6 +1060,52 @@ fn the_tank_times_an_item_buff_by_the_characters_age() {
     run.advance(8.0);
     assert_eq!(sent_count(&run, &cast), 2, "{:#?}", run.console(TANK));
     note_asserted("plugins.samples.the-tank-times-an-item-buff-by-the-characters-age");
+}
+
+/// Where two or more pieces of armor want the same item buff, one cast on the character does them
+/// all; where that shows nothing on them, each piece is cast on instead.
+///
+/// Behaviour: plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character
+fn the_tank_buffs_the_armor_worn_with_one_cast_on_the_character() {
+    const COAT: u32 = 0x8000_00C0;
+    const GLOVES: u32 = 0x8000_00C1;
+    for lands in [true, false] {
+        let piece = |id, name, locations| ScriptedObject {
+            locations: Some(locations),
+            bitfield: bitfield::ATTACKABLE,
+            worn: true,
+            ..held(id, name, item_type::ARMOR)
+        };
+        let mut run = tank_in(
+            PluginRun::new().with_item_spells(&[(51, "Impenetrability I")]),
+            &SharedFiles::default(),
+            vec![
+                piece(COAT, "Coat", 0x0000_0200),
+                piece(GLOVES, "Gauntlets", 0x0000_0020),
+                wand(),
+            ],
+        );
+        run.casts_land(lands);
+        for line in [
+            "/tank set EnableNav false",
+            "/tank set BuffSpells Nothing",
+            "/tank set BuffItems true",
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        run.advance(20.0);
+        let me = sent_count(&run, &format!("cast 51 {SCRIPTED_PLAYER:#x}"));
+        let each = sent_count(&run, &format!("cast 51 {COAT:#x}"))
+            + sent_count(&run, &format!("cast 51 {GLOVES:#x}"));
+        if lands {
+            assert_eq!((me, each), (1, 0), "{:#?}", run.console(TANK));
+        } else {
+            assert_eq!(me, 2, "{:#?}", run.console(TANK));
+            assert!(each > 0, "{:#?}", run.console(TANK));
+        }
+    }
+    note_asserted("plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character");
 }
 
 /// The number of attacks the run's tally counts, as `/tank status` tells it.

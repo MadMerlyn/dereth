@@ -412,14 +412,31 @@ local function item_entry(lasts)
 	return { time = os.time(), lasts = lasts }
 end
 
--- The next item buff that wants casting: `{ family, spell, item }` (`base` as `next_self`
--- takes it).
+-- Set once a cast on the character has not reached the armour worn (a world that does not pass it
+-- on): each piece is cast on from then on.
+local per_piece = false
+
+-- The next item buff that wants casting: `{ family, spell, item }`, or `{ family, spell, pieces }`
+-- where two or more pieces of armour want it and one cast on the character does them all
+-- (`base` as `next_self` takes it).
 function B.next_item(margin, base)
 	if not S.get("BuffItems") then
 		return nil
 	end
 	local log = item_log()
 	local me = game.player.id
+	-- The armour worn, and whether a cast on the character may reach it: not where the player
+	-- lists a worn piece as one never to buff.
+	local armor, together = {}, not per_piece
+	for _, it in ipairs(game.inventory.items()) do
+		if it.wielder == me and it.class == "Armor" then
+			if S.listed("NoBuffItems", it.name) then
+				together = false
+			else
+				table.insert(armor, it)
+			end
+		end
+	end
 	local function check(item, fams)
 		for _, f in ipairs(fams) do
 			local s = not S.listed("ExcludedBuffs", f) and in_profile(f, "Banes")
@@ -452,6 +469,22 @@ function B.next_item(margin, base)
 			end
 			local w = fams and check(it, fams)
 			if w ~= nil then
+				local all = "self:" .. w.family
+				if fams == B.ARMOR and together and (skipped[all] == nil or os.clock() >= skipped[all]) then
+					local pieces, wanting = {}, 0
+					for _, piece in ipairs(armor) do
+						if check(piece, { w.family }) then
+							wanting = wanting + 1
+						end
+						local sk = skipped[tostring(piece.id) .. ":" .. w.family]
+						if sk == nil or os.clock() >= sk then
+							table.insert(pieces, piece)
+						end
+					end
+					if wanting >= 2 then
+						return { family = w.family, spell = w.spell, pieces = pieces, key = all, margin = w.margin }
+					end
+				end
 				return w
 			end
 		end
@@ -509,9 +542,29 @@ local function item_levels(item)
 	return out
 end
 
--- Whether the step's effect shows on its target, at its level or above.
+-- The key a piece of armour's buff is logged under.
+local function piece_key(piece, family)
+	return tostring(piece.id) .. ":" .. family
+end
+
+-- Whether the step's effect shows on its target, at its level or above. A cast on the character
+-- is done once every piece shows it, or some do and the rest have had their time; `st.shown`
+-- holds those that do.
 local function confirmed(st)
 	local cat = spells.category_of(st.family)
+	if st.pieces ~= nil then
+		if not st.ended_well then
+			return false
+		end
+		st.shown = {}
+		for _, piece in ipairs(st.pieces) do
+			local lv = cat and item_levels(piece)[cat]
+			if lv ~= nil and lv >= (st.spell.level or 0) then
+				table.insert(st.shown, piece)
+			end
+		end
+		return #st.shown == #st.pieces or (#st.shown > 0 and os.clock() >= (st.wait_until or 0))
+	end
 	if st.item ~= nil then
 		-- Only an appraisal after a cast that ended well tells: one from before shows what was.
 		if not st.ended_well then
@@ -536,7 +589,7 @@ local function confirmed(st)
 end
 
 local function label(st)
-	return st.spell.name .. (st.item and (" on " .. st.item.name) or "")
+	return st.spell.name .. (st.item and (" on " .. st.item.name) or st.pieces and " on the armor worn" or "")
 end
 
 -- The step in hand, carried on: done (its effect shows), waiting, or to be cast again. Answers
@@ -547,6 +600,23 @@ local function carry_on()
 		return nil
 	end
 	if st.cast_at ~= nil and confirmed(st) then
+		if st.pieces ~= nil then
+			local log = item_log()
+			for _, piece in ipairs(st.shown) do
+				local key = piece_key(piece, st.family)
+				log[key] = item_entry(spells.duration(st.spell.id))
+				if B.force ~= nil then
+					B.force.done[key] = true
+				end
+			end
+			store.character.tank_item_buffs = log
+			if B.force ~= nil then
+				B.force.cast = B.force.cast + 1
+			end
+			B.note("buff: %s confirmed on %d of %d pieces", label(st), #st.shown, #st.pieces)
+			B.step = nil
+			return nil
+		end
 		if st.item ~= nil then
 			local log = item_log()
 			log[st.key] = item_entry(spells.duration(st.spell.id))
@@ -570,6 +640,13 @@ local function carry_on()
 	end
 	if st.cast_at ~= nil and st.ended_well then
 		-- Cast, ended well, and still nothing on the target: cast again.
+		st.dry = (st.dry or 0) + 1
+		if st.pieces ~= nil and st.dry >= 2 then
+			per_piece = true
+			B.note("buff: %s: no effect showed; casting on each piece instead", label(st))
+			B.step = nil
+			return nil
+		end
 		B.note("buff: %s: no effect showed; casting it again", label(st))
 		st.ended_well = false
 	end
@@ -738,8 +815,8 @@ end
 -- Cast the step's spell. Answers whether the cast ended well, and the line to log.
 function B.cast(w)
 	last_look = nil
-	local target = w.item and w.item.id or nil
-	if w.item == nil then
+	local target = w.item and w.item.id or w.pieces and game.player.id or nil
+	if w.item == nil and w.pieces == nil then
 		w.before = left(w.family, effect_index(game.player.enchantments or {}))
 	end
 	local ok, why = pawait(magic.cast(w.spell.id, target))
@@ -757,6 +834,10 @@ function B.cast(w)
 			-- The item's appraisal shows its enchantments.
 			act.appraise(w.item.id)
 		end
+		for _, piece in ipairs(w.pieces or {}) do
+			B.cast_times[piece_key(piece, w.family)] = os.clock()
+			act.appraise(piece.id)
+		end
 		return true, string.format("%s (level %d%s%s)", label(w), w.spell.level or 0,
 			w.upgrade and (", up from " .. w.upgrade) or "",
 			skill and (string.format(", %s %d", spells.SCHOOL_SKILL[w.spell.school] or "skill", skill)) or "")
@@ -768,6 +849,11 @@ function B.cast(w)
 	if code == 0x0401 and not full then
 		mana_wait = os.clock() + 10
 		return false, string.format("%s: too little mana", label(w))
+	end
+	if w.pieces ~= nil and (code == 0x03FF or string.find(tostring(why), "refused by the client", 1, true)) then
+		per_piece = true
+		B.step = nil
+		return false, string.format("%s: not cast (%s); casting on each piece instead", label(w), tostring(why))
 	end
 	if code ~= nil and HOPELESS[code] then
 		skipped[w.key] = os.clock() + 600

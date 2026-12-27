@@ -6471,6 +6471,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character",
+        says: "Where two or more pieces of armor want the same item buff, the Tank casts it once \
+               on the character, which does every piece; where that shows nothing on them, it \
+               casts on each piece instead.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-ARMOR-SELF"),
+        station: "dereth-testkit::cpu::plugins::tank::scenario_the_tank_buffs_the_armor_worn_with_one_cast_on_the_character",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-times-an-item-buff-by-the-characters-age",
         says: "The Tank times an item buff by the character's age (seconds played), as VTank \
                does, against its spell's duration: it is recast once the character has played \

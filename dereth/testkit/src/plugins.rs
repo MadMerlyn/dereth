@@ -4656,6 +4656,19 @@ impl PluginRun {
                                     }),
                                 ));
                                 failed = true;
+                            } else if self.casts_land
+                                && target == s.player
+                                && self
+                                    .item_spells
+                                    .iter()
+                                    .any(|(id, name)| *id == spell && !name.starts_with("Aura of"))
+                            {
+                                // An item spell on the character reaches each piece of armor worn.
+                                for o in s.objects.iter().filter(|o| {
+                                    o.worn && o.obj_type == dereth_rules::weenie::item_type::ARMOR
+                                }) {
+                                    on_items.push((o.id, spell));
+                                }
                             } else if self.casts_land && target == s.player {
                                 let category = self
                                     .hud
