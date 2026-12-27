@@ -158,6 +158,26 @@ impl Windows {
             if let Some(it) = item {
                 if state.targeting {
                     out.requests.push(UiRequest::ExecuteTargetItem(it.id));
+                } else if ctx.input.shift
+                    && !ctx.input.alt
+                    && !ctx.input.ctrl
+                    && (state.trade.is_some() || state.shop.is_some())
+                    && super::pad_items::can_mark(state, it)
+                {
+                    // Shift and a click put a thing on the trade's offer or the vendor's sell
+                    // list, as a drag there does; one already on a list stays as it is.
+                    if !it.offered {
+                        if let Some(trade) = &state.trade {
+                            out.requests.push(UiRequest::TradeAddItem {
+                                item: it.id,
+                                position: u32::try_from(trade.self_rows.len()).unwrap_or(0),
+                            });
+                        } else {
+                            self.vendor_tab = 1;
+                            out.requests
+                                .push(UiRequest::VendorAddToSell { item: it.id });
+                        }
+                    }
                 } else if (ctx.input.alt || ctx.input.ctrl) && super::pad_items::can_mark(state, it)
                 {
                     // Alt and a click mark a thing to sell, Ctrl and a click to keep; either

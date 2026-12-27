@@ -451,3 +451,28 @@ fn a_mark_key_marks_the_thing_under_the_pointer() {
         "{requests:?}"
     );
 }
+
+#[test]
+fn a_shift_click_offers_a_thing_in_the_open_trade() {
+    let (mut h, mut state) = open(&[WindowId::Inventory]);
+    state.trade = Some(dereth_client_contract::view::TradeView {
+        open: true,
+        ..Default::default()
+    });
+    h.frame(&state);
+    h.frame(&state);
+    let (x, y) = centre(zone(&h, slot(0)));
+    h.move_to(x, y);
+    h.input.shift = true;
+    h.press();
+    let mut requests = h.frame(&state).requests;
+    h.release();
+    requests.extend(h.frame(&state).requests);
+    assert!(
+        requests.contains(&UiRequest::TradeAddItem {
+            item: POTION,
+            position: 0
+        }),
+        "{requests:?}"
+    );
+}
