@@ -187,6 +187,8 @@ impl WindowId {
 /// The room the inventory keeps under its grid, in layout units: the stack splitter, the count
 /// and the burden gauge.
 const FOOT_ROOM: f32 = 76.0;
+/// The same in the Character window, closer set so the grid has the more rows.
+const ONE_FOOT_ROOM: f32 = 56.0;
 
 /// A burden as the game words it: its share of what the character can carry, in percent.
 #[must_use]
@@ -303,8 +305,12 @@ const COVERED_WASH: u32 = 0x9010_0C08;
 /// The width of the Character window's column for the figure and its slots, which stand centred
 /// in it, the sheet beside it.
 const DOLL_COLUMN: f32 = 384.0;
-/// The Character window's height below its title while it holds the packs too.
-const ONE_WINDOW_BELOW: f32 = 750.0;
+/// The most the Character window holding the packs too stands tall, and the screen it leaves
+/// clear above and below itself.
+const ONE_WINDOW_TALLEST: f32 = 980.0;
+const ONE_WINDOW_MARGIN: f32 = 20.0;
+/// The column of pack slots left of the figure in that window.
+const ONE_PACKS_WIDE: f32 = 44.0;
 
 /// What is held, in a row of its own at the foot.
 const HELD_SLOTS: [(&str, u32); 3] = {
@@ -388,6 +394,8 @@ pub struct Windows {
     /// Whether the packs are in the Character window, under what is worn: the Inventory is then
     /// that window.
     pub one_inventory: bool,
+    /// The screen's height in layout units, as last drawn.
+    canvas_height: f32,
     /// Whether a window's text glitches as it opens.
     pub text_glitch: bool,
     /// The settings the Options window offers.
@@ -586,10 +594,16 @@ impl Windows {
         let (size, pos) = id.geometry();
         match id {
             // As wide as the figure's column and the window's frame.
-            WindowId::Character if self.one_inventory => (
-                (DOLL_COLUMN + 24.0, kit::BODY_TOP + ONE_WINDOW_BELOW),
-                (pos.0, 60.0),
-            ),
+            // As tall as the screen allows, so the open pack shows as many rows as it can.
+            WindowId::Character if self.one_inventory => {
+                let screen = if self.canvas_height > 0.0 {
+                    self.canvas_height
+                } else {
+                    crate::scale::CANVAS.1
+                };
+                let tall = (screen - 2.0 * ONE_WINDOW_MARGIN).min(ONE_WINDOW_TALLEST);
+                ((DOLL_COLUMN + 24.0, tall), (pos.0, ONE_WINDOW_MARGIN))
+            }
             WindowId::Plugin(n) => (self.plugin_sizes.get(&n).copied().unwrap_or(size), pos),
             _ => (size, pos),
         }
@@ -861,6 +875,7 @@ impl Windows {
         state: &GameState,
         out: &mut Outcome,
     ) {
+        self.canvas_height = p.screen.1 / p.scale;
         // Before anything the game holds open asks for its window.
         self.world.features = state.in_world.then_some(state.world_services.features);
         self.follow_examine(ctx, state, out);
@@ -1026,7 +1041,7 @@ impl Windows {
             let body = win.body;
             match id {
                 WindowId::Character => self.character(p, ctx, state, body, out),
-                WindowId::Inventory => self.inventory(p, ctx, state, body, out),
+                WindowId::Inventory => self.inventory(p, ctx, state, body, None, out),
                 WindowId::Actions => self.actions(p, ctx, state, body, out),
                 WindowId::Social => self.social(p, ctx, state, body, out),
                 WindowId::Allegiance => self.allegiance(p, ctx, state, body, out),
@@ -1171,10 +1186,17 @@ impl Windows {
         let rows = 8.0;
         let figure_w = 212.0 * k;
         let gear_w = figure_w + 2.0 * (slot + 10.0 * k);
-        let held_gap = if one { 22.0 } else { 30.0 } * k;
-        let tall = step + rows * step - gap + 10.0 * k + slot + held_gap + slot;
+        let held_gap = 30.0 * k;
+        // With the packs here what is held and the sigils share one row under the figure.
+        let tall = if one {
+            step + rows * step - gap + 8.0 * k + slot
+        } else {
+            step + rows * step - gap + 10.0 * k + slot + held_gap + slot
+        };
+        // And the pack slots run down the figure's left.
+        let packs_w = if one { ONE_PACKS_WIDE * k } else { 0.0 };
         let gear = Rect::new(
-            body.x + (DOLL_COLUMN * k - gear_w) / 2.0,
+            body.x + packs_w + (DOLL_COLUMN * k - packs_w - gear_w) / 2.0,
             if one {
                 body.y
             } else {
@@ -1240,27 +1262,46 @@ impl Windows {
             .filter(|(i, _)| state.sigil_slots & (1 << i) != 0)
             .map(|(_, s)| s)
             .collect();
-        let sigil_y = figure.bottom() + 10.0 * k;
-        let mut x = centred_row(sigils.len(), gap);
-        for s in sigils {
-            tiles.push((Rect::new(x, sigil_y, slot, slot), s));
-            x += step;
-        }
-        // What is held, spread apart, each under a small heading of its own.
-        let held_y = sigil_y + slot + held_gap;
-        let heading =
-            TextStyle::new(Family::Heading, 15.0, ctx.colours.dim()).edge(ctx.colours.edge());
-        let spread = 34.0 * k;
-        let mut x = centred_row(HELD_SLOTS.len(), spread);
-        for (s, label) in HELD_SLOTS.iter().zip(["WEAPON", "SHIELD", "AMMO"]) {
-            p.text_in(
-                &heading,
-                Rect::new(x - spread / 2.0, held_y - 20.0 * k, slot + spread, 16.0 * k),
-                Align::Centre,
-                label,
-            );
-            tiles.push((Rect::new(x, held_y, slot, slot), s));
-            x += slot + spread;
+        if one {
+            let held_y = figure.bottom() + 8.0 * k;
+            let apart = if sigils.is_empty() { 0.0 } else { 16.0 * k };
+            #[allow(clippy::cast_precision_loss)]
+            let count = HELD_SLOTS.len() + sigils.len();
+            #[allow(clippy::cast_precision_loss)]
+            let wide = count as f32 * step - gap + apart;
+            let mut x = gear.x + (gear.w - wide) / 2.0;
+            for s in &HELD_SLOTS {
+                tiles.push((Rect::new(x, held_y, slot, slot), s));
+                x += step;
+            }
+            x += apart;
+            for s in sigils {
+                tiles.push((Rect::new(x, held_y, slot, slot), s));
+                x += step;
+            }
+        } else {
+            let sigil_y = figure.bottom() + 10.0 * k;
+            let mut x = centred_row(sigils.len(), gap);
+            for s in sigils {
+                tiles.push((Rect::new(x, sigil_y, slot, slot), s));
+                x += step;
+            }
+            // What is held, spread apart, each under a small heading of its own.
+            let held_y = sigil_y + slot + held_gap;
+            let heading =
+                TextStyle::new(Family::Heading, 15.0, ctx.colours.dim()).edge(ctx.colours.edge());
+            let spread = 34.0 * k;
+            let mut x = centred_row(HELD_SLOTS.len(), spread);
+            for (s, label) in HELD_SLOTS.iter().zip(["WEAPON", "SHIELD", "AMMO"]) {
+                p.text_in(
+                    &heading,
+                    Rect::new(x - spread / 2.0, held_y - 20.0 * k, slot + spread, 16.0 * k),
+                    Align::Centre,
+                    label,
+                );
+                tiles.push((Rect::new(x, held_y, slot, slot), s));
+                x += slot + spread;
+            }
         }
         for (r, (name, mask)) in tiles {
             let worn = state.equipped.iter().find(|e| e.worn & mask != 0);
@@ -1337,9 +1378,10 @@ impl Windows {
             }
         }
         if one {
+            let column = Rect::new(body.x, gear.y, ONE_PACKS_WIDE * k - 4.0 * k, gear.h);
             let top = gear.bottom() + 8.0 * k;
-            let packs = Rect::new(body.x, top, body.w, body.bottom() - top);
-            self.inventory(p, ctx, state, packs, out);
+            let grid = Rect::new(body.x, top, body.w, body.bottom() - top);
+            self.inventory(p, ctx, state, grid, Some(column), out);
             return;
         }
         // The character's sheet beside the figure's column.
@@ -1469,6 +1511,7 @@ impl Windows {
         ctx: &mut Ctx<'_>,
         state: &GameState,
         body: Rect,
+        packs_at: Option<Rect>,
         out: &mut Outcome,
     ) {
         let k = p.scale;
@@ -1490,13 +1533,21 @@ impl Windows {
             crate::effects::code_rain(p, body, ctx.time, 0.28);
         }
         let one = self.one_inventory;
-        let slot = if one { 40.0 } else { 44.0 } * k;
-        let gap = if one { 5.0 } else { 6.0 } * k;
+        let slot = if one { 38.0 } else { 44.0 } * k;
+        let gap = if one { 4.0 } else { 6.0 } * k;
         let pitch = slot + gap;
-        let foot_top = body.bottom() - FOOT_ROOM * k;
-        let column = Rect::new(body.x, body.y, slot + 8.0 * k, foot_top - body.y);
+        let foot_room = if one { ONE_FOOT_ROOM } else { FOOT_ROOM };
+        let foot_top = body.bottom() - foot_room * k;
+        let column = packs_at
+            .unwrap_or_else(|| Rect::new(body.x, body.y, slot + 8.0 * k, foot_top - body.y));
+        let pack_slot = if packs_at.is_some() { 36.0 * k } else { slot };
+        let pack_pitch = if packs_at.is_some() { 40.0 * k } else { pitch };
+        // A slot for every pack the character can carry, filled or not.
+        let places = packs
+            .len()
+            .max(state.side_pack_capacity.map_or(0, |c| c as usize + 1));
         #[allow(clippy::cast_precision_loss)]
-        let column_content = packs.len() as f32 * pitch - gap;
+        let column_content = places as f32 * pack_pitch - (pack_pitch - pack_slot);
         let column_offset = kit::scroll(p, ctx, column, column_content, &mut self.packs_scroll);
         // The clip leaves the tiles' frames, which stand a little outside them, whole.
         let margin = 4.0 * k;
@@ -1517,9 +1568,9 @@ impl Windows {
             #[allow(clippy::cast_precision_loss)]
             let r = Rect::new(
                 column.x,
-                column.y + i as f32 * pitch - column_offset,
-                slot,
-                slot,
+                column.y + i as f32 * pack_pitch - column_offset,
+                pack_slot,
+                pack_slot,
             );
             pack_rects.push(r);
             if r.bottom() < column.y || r.y > column.bottom() {
@@ -1538,6 +1589,21 @@ impl Windows {
             }
             self.pack_tile(p, ctx, state, r, i, *pack, out);
         }
+        for i in packs.len()..places {
+            #[allow(clippy::cast_precision_loss)]
+            let r = Rect::new(
+                column.x,
+                column.y + i as f32 * pack_pitch - column_offset,
+                pack_slot,
+                pack_slot,
+            );
+            // A pack carried to an empty place goes after the others.
+            if let Some(moving) = dragged_pack {
+                ctx.drops
+                    .push((r, Some(pack_place(state, moving, packs.len()).into())));
+            }
+            kit::icon_slot(p, ctx, r, None, WHITE);
+        }
         p.list.pop_clip();
         // The pad's shoulder buttons step through the packs.
         let shown_icon = pack_rects.get(self.inventory_bag).copied();
@@ -1545,7 +1611,11 @@ impl Windows {
         let pack_id = packs.get(self.inventory_bag).and_then(|(id, _)| *id);
         let (items, capacity) = self.bag(state, self.inventory_bag);
         // The open pack's name over its grid.
-        let grid_x = column.right() + 14.0 * k;
+        let grid_x = if packs_at.is_some() {
+            body.x
+        } else {
+            column.right() + 14.0 * k
+        };
         let heading =
             TextStyle::new(Family::Body, 15.0, ctx.colours.heading()).edge(ctx.colours.edge());
         let name = packs
@@ -1558,11 +1628,11 @@ impl Windows {
             Align::Left,
             name,
         );
-        let cols = if one { 7 } else { 8 };
+        let cols = 8;
         #[allow(clippy::cast_precision_loss)]
         let grid_w = cols as f32 * pitch;
         let x0 = grid_x + ((body.right() - grid_x) - grid_w).max(0.0) / 2.0;
-        let y0 = body.y + 30.0 * k;
+        let y0 = body.y + if one { 26.0 } else { 30.0 } * k;
         let slots = capacity
             .map_or(items.len(), |c| c as usize)
             .max(items.len());
@@ -1650,7 +1720,7 @@ impl Windows {
             ctx,
             Rect::new(
                 body.x + 8.0 * k,
-                body.bottom() - 64.0 * k,
+                body.bottom() - if one { 52.0 } else { 64.0 } * k,
                 body.w - 16.0 * k,
                 24.0 * k,
             ),
@@ -1658,7 +1728,7 @@ impl Windows {
         );
         // The burden gauge and the count at the foot, clear of the window's frame.
         let small = TextStyle::new(Family::Body, 12.0, ctx.colours.dim()).edge(ctx.colours.edge());
-        let foot = body.bottom() - 30.0 * k;
+        let foot = body.bottom() - if one { 24.0 } else { 30.0 } * k;
         p.text(
             &small,
             body.x + 8.0 * k,

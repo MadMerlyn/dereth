@@ -397,6 +397,7 @@ fn with_one_inventory_window_the_inventory_is_the_character_window_with_the_pack
     );
     let window = rects[0].1;
     assert!(window.w < 450.0, "one column: {window:?}");
+    assert!(window.h > 800.0, "tall, for the pack's rows: {window:?}");
     // The open pack takes a drop, inside the window and below its middle.
     assert!(
         h.ui.drops

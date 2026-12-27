@@ -388,6 +388,9 @@ pub fn snapshot<S: Shell>(
         .slot_decoration(me)
         .and_then(|d| u32::try_from(d.items_capacity).ok())
         .filter(|c| *c > 0);
+    g.side_pack_capacity = v
+        .containers_capacity(me)
+        .and_then(|c| u32::try_from(c).ok());
     g.pack = v
         .container_contents(me)
         .iter()
