@@ -1464,6 +1464,7 @@ impl HorizonFrontEnd {
                 "code-rain" => options.code_rain = value == "true",
                 "text-glitch" => options.text_glitch = value == "true",
                 "logout-rain" => options.logout_rain = value == "true",
+                "lock-hotbars" => options.lock_hotbars = value == "true",
                 "smooth-animation" => options.smooth_animation = value == "true",
                 "smooth-movement" => options.smooth_movement = value == "true",
                 "mouse-turn" | "key-turn" | "tilt-min" | "tilt-max" | "camera-height"

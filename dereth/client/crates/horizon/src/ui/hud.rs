@@ -103,6 +103,8 @@ pub struct Hud {
     radar_heading: Option<(f32, f64)>,
     /// The minimap turns with the character; otherwise it stands north up.
     pub minimap_rotates: bool,
+    /// Nothing is dragged off the hotbars.
+    pub lock_hotbars: bool,
     /// The plugins' blips for the minimap this frame.
     pub plugin_radar: Vec<dereth_plugin_ui::RadarMark>,
     /// What the HUD's clicks asked the information windows to show this frame.
@@ -1248,6 +1250,50 @@ impl Hud {
         };
         let small = TextStyle::new(Family::Numerals, 10.0, 0xFFFF_FFFF).edge(0xFF00_0000);
         let number = TextStyle::new(Family::Numerals, 14.0, 0xFFEE_E1C5).edge(0xFF00_0000);
+        // The padlock, beside the shortcut bar's number.
+        let lock = Rect::new(x0 - 44.0 * k, sh - 86.0 * k + 8.0 * k, 16.0 * k, 22.0 * k);
+        let over = ctx.input.hover(&lock);
+        let ink: Argb = match (self.lock_hotbars, over) {
+            (_, true) => 0xFFFF_FFFF,
+            (true, false) => 0xFFF0_C860,
+            (false, false) => 0xFF90_887A,
+        };
+        // Its shackle, raised and to the side while open.
+        let (dx, dy) = if self.lock_hotbars {
+            (0.0, 0.0)
+        } else {
+            (5.0 * k, -3.0 * k)
+        };
+        p.outline(
+            Rect::new(
+                lock.x + 4.0 * k + dx,
+                lock.y + 4.0 * k + dy,
+                8.0 * k,
+                8.0 * k,
+            ),
+            2.0 * k,
+            ink,
+        );
+        p.fill(
+            Rect::new(lock.x + 2.0 * k, lock.y + 10.0 * k, 12.0 * k, 9.0 * k),
+            ink,
+        );
+        if over {
+            ctx.hot = true;
+            self.tip(
+                if self.lock_hotbars {
+                    "Hotbars locked"
+                } else {
+                    "Hotbars unlocked"
+                },
+                vec![],
+            );
+            if ctx.input.pressed[0] {
+                self.lock_hotbars = !self.lock_hotbars;
+                out.settings
+                    .push(("lock-hotbars".into(), self.lock_hotbars.to_string()));
+            }
+        }
         for &(y, bar) in bars {
             // The bar number, at the bar's leading edge; the spell bar shows its tab, with
             // arrows to change it.
@@ -1358,6 +1404,17 @@ impl Hud {
                         self.asks.push(crate::ui::panels::info::Ask::Spell(*id));
                     }
                 }
+                // A right-click on a shortcut examines what it holds.
+                if bar == 1 && ctx.input.right_clicked(&r) {
+                    if let Some(s) = state.shortcuts.iter().find(|s| s.index as usize == i) {
+                        if let Some(spell) = s.spell {
+                            self.asks.push(crate::ui::panels::info::Ask::Spell(spell));
+                        } else if let Some(object) = s.object {
+                            out.requests.push(UiRequest::Select(object));
+                            out.requests.push(UiRequest::Examine(object));
+                        }
+                    }
+                }
                 // The spell the cast key casts, ringed.
                 if bar == 2 && j == self.spell_index && icon.is_some() {
                     p.outline(r, 2.0 * k, 0xFFF0_C860);
@@ -1433,6 +1490,14 @@ impl Hud {
                             if let Some(use_it) = action {
                                 out.requests.push(use_it);
                             }
+                        }
+                        // Locked, nothing is picked up: the press selects or casts.
+                        (Some((item, _)), _) if self.lock_hotbars => {
+                            out.requests.push(UiRequest::Select(item));
+                        }
+                        (None, Some(_)) if self.lock_hotbars => {
+                            self.spell_index = j;
+                            out.requests.extend(action);
                         }
                         (Some((item, icon)), _) => {
                             *ctx.drag = Some(crate::ui::Drag {

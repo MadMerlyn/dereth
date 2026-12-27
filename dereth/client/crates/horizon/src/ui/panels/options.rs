@@ -64,7 +64,7 @@ const FONT_CAPTION: &str = "Font";
 
 /// The boxes under the font: each one's caption, what it does, for its tooltip, and the setting
 /// it writes.
-const EFFECT_BOXES: [(&str, &str, &str); 3] = [
+const EFFECT_BOXES: [(&str, &str, &str); 4] = [
     (
         "Code Rain",
         "Green code falls behind your character and your pack.",
@@ -79,6 +79,11 @@ const EFFECT_BOXES: [(&str, &str, &str); 3] = [
         "Logout Rain",
         "Green code falls over the whole screen while you log out.",
         "logout-rain",
+    ),
+    (
+        "Lock Hotbars",
+        "Nothing is dragged off the hotbars or dropped on them. The padlock by the bar does the same.",
+        "lock-hotbars",
     ),
 ];
 
@@ -138,6 +143,8 @@ pub struct OptionsState {
     pub code_rain: bool,
     pub text_glitch: bool,
     pub logout_rain: bool,
+    /// Whether the hotbars are locked.
+    pub lock_hotbars: bool,
     /// The window's size in pixels, which says which scales are offered.
     pub window: (f32, f32),
     /// The camera's movement scheme and pointer directions as they stand.
@@ -728,7 +735,12 @@ Press Escape to leave it as it is.",
                             Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
                         self.mark(caption, control);
                         let page = &self.options_page;
-                        let on = [page.code_rain, page.text_glitch, page.logout_rain][n];
+                        let on = [
+                            page.code_rain,
+                            page.text_glitch,
+                            page.logout_rain,
+                            page.lock_hotbars,
+                        ][n];
                         if let Some(on) = kit::checkbox(p, ctx, control, on) {
                             out.settings.push((setting.into(), on.to_string()));
                         }

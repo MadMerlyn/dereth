@@ -442,3 +442,29 @@ fn a_click_on_a_spell_in_a_moved_and_enlarged_hotbar_casts_it_and_leaves_it_ther
         vec![UiRequest::CastSpell { spell_id: 7 }]
     );
 }
+
+#[test]
+fn a_locked_hotbar_keeps_its_shortcut_through_a_drag_and_a_right_click_examines_it() {
+    let state = player_with_a_shortcut_in_slot(2);
+    let mut h = Harness::new(Default::default());
+    h.ui.options.lock_hotbars = true;
+    h.frame(&state);
+    let (x, y) = centre(slot_rect(&h, 2));
+    h.move_to(x, y);
+    h.press();
+    assert_eq!(h.frame(&state).requests, vec![UiRequest::Select(SWORD)]);
+    h.move_to(900.0, 400.0);
+    assert!(h.frame(&state).requests.is_empty());
+    h.release();
+    assert!(h.frame(&state).requests.is_empty());
+    h.move_to(x, y);
+    h.input.pressed[1] = true;
+    h.input.down[1] = true;
+    let mut asked = h.frame(&state).requests;
+    h.input.down[1] = false;
+    asked.extend(h.frame(&state).requests);
+    assert_eq!(
+        asked,
+        vec![UiRequest::Select(SWORD), UiRequest::Examine(SWORD)]
+    );
+}

@@ -485,6 +485,7 @@ impl HorizonUi {
                 self.windows.options_page.code_rain = self.options.code_rain;
                 self.windows.options_page.text_glitch = self.options.text_glitch;
                 self.windows.options_page.logout_rain = self.options.logout_rain;
+                self.windows.options_page.lock_hotbars = self.options.lock_hotbars;
                 self.windows.options_page.window = screen;
                 self.windows.options_page.orbit = self.options.orbit;
                 self.windows.options_page.pad = self.options.pad;
@@ -492,6 +493,7 @@ impl HorizonUi {
                 self.windows.options_page.smooth_animation = self.options.smooth_animation;
                 self.windows.options_page.smooth_movement = self.options.smooth_movement;
                 self.hud.minimap_rotates = self.options.minimap_rotates;
+                self.hud.lock_hotbars = self.options.lock_hotbars;
                 self.windows
                     .options_page
                     .chat_tabs
@@ -544,7 +546,14 @@ impl HorizonUi {
                     .options_questions(&mut p, &mut ctx, state, &mut out);
                 self.windows.questions(&mut p, &mut ctx, state, &mut out);
                 out.asking |= p.list.quads.len() > before || state.prompts.iter().any(|p| p.modal);
-                drag_step(&mut p, &mut ctx, state, &self.hud.drop_slots, &mut out);
+                drag_step(
+                    &mut p,
+                    &mut ctx,
+                    state,
+                    &self.hud.drop_slots,
+                    self.options.lock_hotbars,
+                    &mut out,
+                );
                 if let Some((slot, bind)) = out.cross_bind.take() {
                     self.hud.cross.assign(slot, Some(bind));
                 }
@@ -705,6 +714,7 @@ fn drag_step(
     ctx: &mut kit::Ctx<'_>,
     state: &game::GameState,
     drop_slots: &[(crate::draw::Rect, u32)],
+    lock_hotbars: bool,
     out: &mut Outcome,
 ) {
     let Some(drag) = ctx.drag.as_mut() else {
@@ -748,6 +758,14 @@ fn drag_step(
         .iter()
         .find(|(r, _)| r.contains(mx, my))
         .map(|(_, s)| *s);
+    // Locked hotbars take nothing.
+    let on_spell_slot = matches!(
+        ctx.drops.iter().rev().find(|(r, _)| r.contains(mx, my)),
+        Some((_, Some(kit::Drop::SpellSlot { .. })))
+    );
+    if lock_hotbars && (slot.is_some() || on_spell_slot) {
+        return;
+    }
     // A drop on a cross hotbar slot binds what was dropped there.
     if let Some((_, Some(kit::Drop::CrossSlot(index)))) =
         ctx.drops.iter().rev().find(|(r, _)| r.contains(mx, my))
