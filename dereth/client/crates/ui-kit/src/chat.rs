@@ -193,56 +193,6 @@ struct LogSelection {
     dragging: bool,
 }
 
-/// The glyphs that fall down a terminal's side.
-const RAIN: &[u8] = b"01<>+=*#$%&{}[]/|";
-
-/// Glyphs falling down `r` in three columns, each at a pace of its own: a bright head and a tail
-/// that fades out above it.
-fn rain(p: &mut Painter<'_>, r: Rect, time: f64) {
-    const TAIL: i64 = 14;
-    let k = p.scale;
-    p.fill(
-        Rect::new(r.x, r.y, 2.0 * k, r.h),
-        crate::draw::with_alpha(crate::hud::ENTRY_RULE, 0.35),
-    );
-    let style = TextStyle::new(Family::Numerals, 12.0, crate::hud::EXPERIENCE);
-    let step = 14.0 * k;
-    let rows = dereth_primitives::num::to_i32((r.h / step).ceil()).max(1);
-    let cycle = i64::from(rows) + TAIL + 4;
-    p.list.push_clip(r);
-    for (column, pace) in [(0_i64, 5.0), (1, 8.0), (2, 4.0)] {
-        #[allow(clippy::cast_possible_truncation)]
-        let fallen = (time * pace) as i64 + column * 17;
-        let (head, fall) = (fallen % cycle, fallen / cycle);
-        for behind in 0..TAIL {
-            let row = head - behind;
-            if row < 0 || row >= i64::from(rows) {
-                continue;
-            }
-            let pick = usize::try_from(row * 7 + column * 5 + fall * 3).unwrap_or(0) % RAIN.len();
-            #[allow(clippy::cast_precision_loss)]
-            let fade = 1.0 - behind as f32 / TAIL as f32;
-            let shade = if behind == 0 {
-                crate::draw::WHITE
-            } else {
-                crate::draw::with_alpha(style.colour, 0.75 * fade)
-            };
-            #[allow(clippy::cast_precision_loss)]
-            let at = (
-                r.x + (8.0 + 17.0 * column as f32) * k,
-                r.y + row as f32 * step,
-            );
-            p.text(
-                &style.colour(shade),
-                at.0,
-                at.1,
-                char::from(RAIN[pick]).encode_utf8(&mut [0; 4]),
-            );
-        }
-    }
-    p.list.pop_clip();
-}
-
 impl LogSelection {
     /// Its two ends, the earlier first.
     fn ends(&self) -> ((usize, usize), (usize, usize)) {
@@ -327,6 +277,9 @@ pub struct ChatLog<L, const N: usize> {
     /// The docked window is a terminal's: framed, its input line always shown, its foot where it
     /// stands and its top moved by the corner there.
     pub terminal: Option<Terminal>,
+    /// The strip down a terminal's side the interface drops its falling glyphs in, as of the
+    /// last frame; `None` where none fall.
+    pub rain_strip: Option<Rect>,
     /// Where the docked window would stand with no HUD layout: what the popped-out tabs' column
     /// stands over.
     home: Rect,
@@ -374,6 +327,7 @@ impl<L, const N: usize> Default for ChatLog<L, N> {
             resizing: None,
             editing: false,
             terminal: None,
+            rain_strip: None,
             home: Rect::default(),
             dock_drawn: Rect::default(),
             controls: Vec::new(),
@@ -791,6 +745,7 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             r.w - 16.0 * k,
             r.h - (38.0 + GRIP) * k + 4.0 * k,
         );
+        self.rain_strip = None;
         let text_area = match self.terminal {
             Some(t) => {
                 let pad = TERMINAL_PAD * k;
@@ -798,7 +753,11 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
                 let foot = r.bottom() - 32.0 * k;
                 if t.rain {
                     let strip = Rect::new(r.right() - side, r.y, side - 2.0 * k, foot - r.y);
-                    rain(p, strip, ctx.time);
+                    p.fill(
+                        Rect::new(strip.x, strip.y, 2.0 * k, strip.h),
+                        crate::draw::with_alpha(crate::hud::ENTRY_RULE, 0.35),
+                    );
+                    self.rain_strip = Some(strip);
                 }
                 Rect::new(
                     r.x + pad,

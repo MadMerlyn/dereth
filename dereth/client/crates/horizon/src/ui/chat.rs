@@ -472,6 +472,17 @@ impl ChatLog {
         };
         let mut asked = Vec::new();
         self.log.frame(p, ctx, &game, home, &mut asked);
+        if let Some(strip) = self.log.rain_strip {
+            // Under the corner that resizes the log.
+            let top = 16.0 * k;
+            let area = Rect::new(
+                strip.x + 6.0 * k,
+                strip.y + top,
+                strip.w - 6.0 * k,
+                strip.h - top,
+            );
+            crate::effects::code_rain(p, area, ctx.time, 0.8);
+        }
         carry_out(asked, out);
     }
 

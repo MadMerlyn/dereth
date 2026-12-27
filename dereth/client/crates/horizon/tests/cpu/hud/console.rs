@@ -158,3 +158,14 @@ fn the_hotbars_padlock_stands_inside_the_box_and_locks_them() {
         out.settings
     );
 }
+
+#[test]
+fn the_log_s_falling_glyphs_are_the_interface_s_own_and_can_be_turned_off() {
+    let state = in_world();
+    let mut h = phosphor();
+    h.frame(&state);
+    assert!(h.ui.hud.log.rain_strip.is_some());
+    h.ui.options.chat_rain = false;
+    h.frame(&state);
+    assert!(h.ui.hud.log.rain_strip.is_none());
+}
