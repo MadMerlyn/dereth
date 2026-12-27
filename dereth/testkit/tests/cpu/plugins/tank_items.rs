@@ -3289,6 +3289,7 @@ fn a_drink_at_the_refill_point_can_start_the_trip_before_sitting_for_the_next_pu
             "/tank route add 42.2N 33.96E",
             "/tank set EnableBuffing false",
             "/tank set RestockAt 20",
+            "/tank set RestStamBelow 60",
             "/tank buy 25 Stamina Tincture",
         ] {
             run.type_line(command);

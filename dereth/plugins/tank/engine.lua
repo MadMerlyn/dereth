@@ -1437,6 +1437,14 @@ local function take_up(name, id)
 end
 E.take_up = take_up
 
+-- Waits, at most three seconds, for the character's last motion to play out.
+function E.settle()
+	for _ = 1, 30 do
+		if not game.player.animating then return end
+		task.sleep(100)
+	end
+end
+
 -- Spells are cast in magic stance. Into it for a spell: the caster (CasterWeapon, else the first
 -- in the pack) taken up, and the weapon put away remembered so the next fight takes it up again.
 -- With no caster to take up, spells wait a minute before it is tried again.
@@ -1447,15 +1455,22 @@ function E.ready_magic()
 	end
 	local name = S.get("CasterWeapon")
 	if game.player.combat_mode ~= 8 then gear.remember_worn() end
-	local ok, put = fight.ready_magic({ caster = name ~= "" and name or nil })
-	if ok then
-		if put ~= nil then
-			E.put_away = put
+	local ok, put
+	for attempt = 1, 3 do
+		-- The client sends no stance change while a swing or a pickup is still playing out.
+		E.settle()
+		ok, put = fight.ready_magic({ caster = name ~= "" and name or nil })
+		if ok then
+			if put ~= nil then
+				E.put_away = put
+			end
+			return true
 		end
-		return true
+		if put == "no_caster" or attempt == 3 then break end
+		task.sleep(500)
 	end
 	E.note("not in magic stance: %s", tostring(put))
-	magic_blocked_until = os.clock() + 60
+	magic_blocked_until = os.clock() + (put == "no_caster" and 60 or 5)
 	return false
 end
 recharge.ready = E.ready_magic
@@ -3164,10 +3179,10 @@ local function stamina_first()
 		and (game.player.health.current or 0) > feedback.pressure() * 1.25
 end
 
-local function restore(vital, mark, save_items, still_needed)
+local function restore(vital, mark, save_items, still_needed, cast_only)
 	if not recharge.low(vital, mark) then return false end
 	local health = share("health")
-	local way = recharge.choose(vital, stance(), false, save_items)
+	local way = recharge.choose(vital, stance(), false, save_items, cast_only)
 	-- An appraisal can outlive the run or the need for that potion.
 	if not recharge.active() then return true end
 	if not way or not recharge.low(vital, mark) or (still_needed and not still_needed(way)) then return false end
@@ -3260,13 +3275,25 @@ function E.recovering_mana()
 	return (E.state == "Resting" or not E.mana_for_patrol()) and not E.weapon_hunt()
 end
 
--- With no monster near: stamina or mana under the top-off marks, to be waited back up.
+-- Whether stamina is under its top-off mark and a spell for it is at hand.
+function E.can_cast_stamina()
+	return E.can("heal") and recharge.low("stamina", "Recharge-NoTarg-Stam")
+		and recharge.choose("stamina", stance(), false, true, true) ~= nil
+end
+
+-- Revitalize in place of a rest. Answers whether it took the step.
+function E.cast_stamina()
+	return E.can("heal") and restore("stamina", "Recharge-NoTarg-Stam", true, nil, true)
+end
+
+-- With no monster near: stamina under RestStamBelow or mana under its top-off mark, to be waited
+-- back up. Stamina is rested to Recharge-NoTarg-Stam once a rest begins.
 local function needs_rest(stamina_only)
 	if not S.get("RestWhenIdle") then
 		return false
 	end
 	local s, m = share("stamina"), share("mana")
-	return (s ~= nil and s < S.share("Recharge-NoTarg-Stam"))
+	return (s ~= nil and s < S.share("RestStamBelow"))
 		or (not stamina_only and m ~= nil and m < S.share("Recharge-NoTarg-Mana"))
 end
 
@@ -3342,6 +3369,7 @@ local function rest_step(mana_needed, stamina_only, health_mark, anywhere, secon
 		return false
 	end
 	if errand() or not E.active_run() then return end
+	if E.cast_stamina() then return end
 	local low_mana = not stamina_only and not E.weapon_hunt() and not E.mana_for_patrol()
 	if not anywhere and (low_mana or (health_mark or 0) - (health or 1) >= 0.05)
 		and E.retreat.before_rest(E, last_threat(), set_state) then return end
@@ -3357,18 +3385,22 @@ local function rest_step(mana_needed, stamina_only, health_mark, anywhere, secon
 	-- Rest only brings health back without a kit or a potion, and slowly: take the time it needs.
 	local longest = (health_mark or 0) > 0 and not can_heal() and 600 or 120
 	if seconds then longest = math.min(seconds, longest) end
+	local ended
 	while E.active_run() and not dead_at and os.clock() - started < longest do
 		-- A hit can arrive from outside the search radius, even while
 		-- changing stance. Reassess before waiting for stamina or mana.
-		if health and (share("health") or 0) < health and recharge.low("health", "Recharge-Norm-HitP") then break end
-		if last_threat() >= started or (not mana_needed and not S.get("RestWhenIdle")) then break end
-		if monster_near(health_mark and attack_distance() or nil) then break end
-		if E.trip ~= trip or E.btrip ~= visit or errand() then break end
+		if health and (share("health") or 0) < health and recharge.low("health", "Recharge-Norm-HitP") then ended = "hurt" break end
+		if last_threat() >= started then ended = "attacked" break end
+		if not mana_needed and not S.get("RestWhenIdle") then ended = "resting turned off" break end
+		if monster_near(health_mark and attack_distance() or nil) then ended = "a monster came near" break end
+		if E.trip ~= trip or E.btrip ~= visit or errand() then ended = "an errand is due" break end
+		if E.can_cast_stamina() then ended = "Revitalize is ready" break end
 		local s, m = share("stamina") or 1, share("mana") or 1
 		local mana = game.player.mana
 		local enough = not mana_needed or not mana or mana.current >= math.min(mana_needed, mana.max)
 		if enough and (share("health") or 1) >= (health_mark or 0)
 			and s >= S.share("Recharge-NoTarg-Stam") and (stamina_only or m >= S.share("Recharge-NoTarg-Mana")) then
+			ended = "recovered"
 			break
 		end
 		-- Once the player takes over, leave the rest of this stop to them.
@@ -3380,6 +3412,9 @@ local function rest_step(mana_needed, stamina_only, health_mark, anywhere, secon
 			local safe, detail = E.can_sit(health_mark, os.clock() - started, anywhere)
 			E.rest_detail = detail
 			if safe and not tried then
+				-- A sit asked for while the change to peace still plays is lost.
+				E.settle()
+				if not E.active_run() then break end
 				seat, tried = nav.sit(), true
 				E.note("sitting to recover")
 			elseif not safe and seat then
@@ -3391,7 +3426,7 @@ local function rest_step(mana_needed, stamina_only, health_mark, anywhere, secon
 	end
 	if seat then nav.stop(seat) end
 	E.rest_detail = nil
-	E.note("rested to %s", E.vitals_text())
+	E.note("rested to %s (%s)", E.vitals_text(), ended or "stopped or timed out")
 end
 
 -- Before the walk back from the buffbot: hurt with nothing to heal with, rested where it stands
@@ -5839,9 +5874,11 @@ local function tick()
 		and S.get("RestWhenIdle") and not E.trip and not E.btrip and not E.corpse and not E.hunt_due
 		and (share("stamina") or 1) < S.share("Recharge-NoTarg-Stam")
 		and os.clock() - last_threat() >= 6 and not monster_close() then
-		if E.ordered_stamina() then return end
-		rest_step(nil, true, 0)
-		return
+		if E.ordered_stamina() or E.cast_stamina() then return end
+		if (share("stamina") or 1) < S.share("RestStamBelow") then
+			rest_step(nil, true, 0)
+			return
+		end
 	end
 	if nearby and E.can("heal") and (restore("mana", "Recharge-Norm-Mana") or restore("stamina", "Recharge-Norm-Stam")) then
 		return
@@ -6035,7 +6072,7 @@ local function tick()
 	-- Something else in hand between fights (a caster a recall took up, say): back to the
 	-- style's own weapon before the next monster, not in the middle of it.
 	if allowed and not nearby and gear.style() ~= "auto" and E.can("combat")
-		and (E.rearm_check or 0) <= os.clock() then
+		and (E.rearm_check or 0) <= os.clock() and not (E.put_away and E.can_cast_stamina()) then
 		E.rearm_check = os.clock() + 5
 		local held = wielded_weapon()
 		if not held or not gear.matches(held, gear.style()) then

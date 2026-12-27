@@ -361,6 +361,12 @@ answers attacks, finishes a fight and respects **Target lock**.
 This applies when **Rest when idle** is on and **Consumables** is empty.
 After a fight, a caster low on mana can move back to rest even with plenty of health.
 
+**Revitalize comes before resting.** With stamina below **Rest stamina to** and a
+caster in the pack, Tank casts Revitalize (or uses the caster's own spell) rather than rest,
+also while a monster is at a distance. With no spell to cast, it begins a rest for stamina
+only below **Start resting below** (30% by default) and rests up to **Rest stamina to**.
+The log says why each rest ended.
+
 Tank reassesses the fight after each heal. If a recovery method twice fails to raise the
 vital, Tank tries alternatives and gives that method up to 15 seconds to recover. With
 `RestWhenIdle`, a hurt or exhausted hunter without supplies rests before approaching another
@@ -385,6 +391,7 @@ below half health. It stays up near monsters within ten meters and watches
 for threats in sight out to 25 meters. After half a minute it can sit if
 they have stayed away. Your own pet is safe. The monitor shows why Tank is
 sitting or standing.
+Tank lets the last motion finish before it asks to sit.
 It stands when a monster comes close, you move or pause, or the rest ends. Hosts
 without `nav.sit` rest standing. Use `/tank set SitWhenSafe false` to stay standing.
 

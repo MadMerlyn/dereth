@@ -160,6 +160,8 @@ S.defaults = {
 	["Recharge-Norm-Mana"] = 20,
 	["Recharge-NoTarg-HitP"] = 80,
 	["Recharge-NoTarg-Stam"] = 60,
+	-- Stamina under this share begins a rest, when no spell can restore it.
+	RestStamBelow = 30,
 	["Recharge-NoTarg-Mana"] = 60,
 	-- Kits are used in magic stance too (VTank's UseKitsInMagicMode).
 	UseKitsInMagicMode = true,

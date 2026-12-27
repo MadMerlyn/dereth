@@ -145,6 +145,7 @@ W.PAGES = {
 		{ "Recharge-NoTarg-HitP", "Top up to (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-Norm-Stam", "Tired below (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-NoTarg-Stam", "Rest stamina to (%)", "number", { 0, 100, 5 } },
+		{ "RestStamBelow", "Start resting below (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-Norm-Mana", "Low mana below (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-NoTarg-Mana", "Rest mana to (%)", "number", { 0, 100, 5 } },
 		{ "UseHealingKits", "Healing kits", "toggle" },

@@ -3614,6 +3614,7 @@ fn a_resting_patrol_sits_only_in_safety_and_stands_before_resuming_or_yielding_c
                 .pwd
                 .pet_owner = Some(ObjectId(SCRIPTED_PLAYER));
         }
+        run.type_line("/tank set RestStamBelow 60");
         run.type_line("/tank monitor on");
         run.set_vitals((100, 100), (35, 100), (100, 100));
         if case == "disabled" {
@@ -3694,6 +3695,7 @@ fn a_smart_patrol_keeps_its_potions_for_fights_unless_told_to_use_them_at_rest()
         ("/tank set Consumables Stamina Potion, Health Potion", false),
     ] {
         let (mut run, _) = tank(recovery_potions());
+        run.type_line("/tank set RestStamBelow 60");
         run.set_vitals((65, 100), (35, 100), (100, 100));
         hunt(
             &mut run,
@@ -3889,6 +3891,7 @@ fn a_patrol_spends_only_surplus_potions_that_fit_below_its_idle_mark() {
             max_stack: Some(100),
             ..held(0x8000_5320, "Stamina Potion", item_type::MISC)
         }]);
+        run.type_line("/tank set RestStamBelow 60");
         run.set_vitals((100, 100), (stamina, 100), (100, 100));
         hunt(
             &mut run,
@@ -4545,6 +4548,7 @@ fn a_hurt_caster_can_break_away_only_on_a_recent_clear_walk_away_from_attackers(
 #[test]
 fn a_hunter_resting_on_patrol_heals_from_damage_even_when_no_attacker_is_visible() {
     let (mut run, _) = tank(recovery_potions());
+    run.type_line("/tank set RestStamBelow 60");
     run.set_vitals((100, 100), (35, 100), (100, 100));
     hunt(
         &mut run,
@@ -4637,6 +4641,7 @@ fn a_tired_hunter_recovers_before_another_pull_and_saves_its_potion_for_combat()
                 ..held(0x8000_2192, "Stamina Potion", item_type::MISC)
             },
         ]);
+        run.type_line("/tank set RestStamBelow 60");
         run.set_vitals((100, 100), (stamina, 100), (100, 100));
         hunt(&mut run, &[], 3.0);
         assert!(logged(&run, "resting at"), "{:?}", run.console(TANK));
@@ -9005,4 +9010,50 @@ fn a_hunter_hit_during_recall_finishes_the_recall_once_and_heals_on_the_walk_fro
         "{:?}",
         run.console(TANK)
     );
+}
+
+/// Behaviour: plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters
+#[test]
+fn a_tired_hunter_with_a_caster_casts_revitalize_instead_of_resting() {
+    for distant in [false, true] {
+        let mut pack = vec![wand()];
+        if distant {
+            pack.push(monster_at(0x8000_2195, "Sentry", 16.0, 0.0));
+        }
+        let (mut run, _) = tank(pack);
+        run.casts_land(true);
+        run.set_vitals((100, 100), (25, 100), (100, 100));
+        hunt(
+            &mut run,
+            &["/tank route new once", "/tank route add 42.2N 33.96E"],
+            3.0,
+        );
+        assert!(
+            sent_count(&run, "cast 1177 0x50000001") > 0,
+            "{distant} {:?} {:?}",
+            run.sent(),
+            run.console(TANK)
+        );
+        assert!(!logged(&run, "resting at"), "{:?}", run.console(TANK));
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters
+#[test]
+fn a_hunter_with_no_caster_rests_only_once_stamina_is_low() {
+    for (stamina, rests) in [(45, false), (25, true)] {
+        let (mut run, _) = tank(vec![]);
+        run.set_vitals((100, 100), (stamina, 100), (100, 100));
+        hunt(
+            &mut run,
+            &["/tank route new once", "/tank route add 42.2N 33.96E"],
+            3.0,
+        );
+        assert_eq!(
+            logged(&run, "resting at"),
+            rests,
+            "{stamina} {:?}",
+            run.console(TANK)
+        );
+    }
 }
