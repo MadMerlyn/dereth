@@ -529,6 +529,34 @@ fn the_tank_force_buffs_every_buff_once_held_by_a_pause_and_ended_by_a_cancel() 
     );
 }
 
+#[test]
+fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
+    let mut objects = armed();
+    objects.push(wand());
+    let (mut run, _) = tank(objects);
+    run.casts_land(true);
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank set CombatStyle 1h");
+    // Every buff stays due, so the buffing outlasts the look at what is in hand.
+    run.type_line("/tank set RebuffTimeRemainingSeconds 100000");
+    run.type_line("/tank start");
+    run.advance(20.0);
+    let sent = run.sent();
+    let first = sent.iter().position(|s| s.starts_with("cast "));
+    let last = sent.iter().rposition(|s| s.starts_with("cast "));
+    let (Some(first), Some(last)) = (first, last) else {
+        panic!("no buffs cast: {sent:?}");
+    };
+    assert!(last > first, "{sent:?}");
+    assert!(
+        !sent[first..last]
+            .iter()
+            .any(|s| s.starts_with("wield 0x800000d0")),
+        "the sword came back between buffs: {:#?}",
+        run.console(TANK)
+    );
+}
+
 /// A loot profile's keep-up-to rule: the Tank takes the rule's items from a corpse until the pack
 /// holds the rule's count, counting what it held before, and leaves the rest.
 fn the_tank_keeps_a_keep_up_to_rules_items_until_the_pack_holds_its_count() {
@@ -2840,7 +2868,8 @@ fn the_tank_dispels_a_heavy_vulnerability_with_an_item_or_its_spell() {
 
 /// VTank's automatic weapon choice: for a row whose weapon is auto, of the weapons the Weapons
 /// setting names the one striking with the row's damage type is taken up, a rending one first; on
-/// a monster made vulnerable, a critical-strike one first.
+/// a monster made vulnerable, a critical-strike one first. With the damage left to auto, what the
+/// monster's kind takes most of is taken up instead of the Weapon setting's.
 fn the_tank_takes_up_the_weapon_for_a_monsters_damage_and_a_striking_one_on_a_vulned_monster() {
     const MONSTER: u32 = 0x8000_0080;
     let sword = |id: u32, name: &str, damage: i32, imbued: i32| ScriptedObject {
@@ -2913,6 +2942,21 @@ fn the_tank_takes_up_the_weapon_for_a_monsters_damage_and_a_striking_one_on_a_vu
         1,
         "{:?}",
         run.sent()
+    );
+    // A tusker (species 8) takes little cold and all of a piercing blow.
+    let (mut run, _) = tank(vec![
+        sword(0x8000_00D1, "Frost Sword", 0x8, 0),
+        sword(0x8000_00D2, "Spear", 0x2, 0),
+        ScriptedObject {
+            ints: vec![(2, 8)],
+            ..monster_at(MONSTER, "Tusker", 0.0, 1.0)
+        },
+    ]);
+    hunt(&mut run, &["/tank set Weapon Frost Sword"], 10.0);
+    assert!(
+        logged(&run, "taking up Spear"),
+        "the piercing weapon on a tusker: {:#?}",
+        run.console(TANK)
     );
     note_asserted(
         "plugins.samples.the-tank-takes-up-the-weapon-for-a-monsters-damage-and-a-striking-one-on-a-vulned-monster",

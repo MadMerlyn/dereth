@@ -27,6 +27,8 @@ local route_files = require("routes")
 local lootlib = require("dereth.loot")
 
 local E = {}
+-- A field: the file is at its limit of locals.
+E.weakness = require("weakness")
 E.retreat = require("retreat")
 E.trips = require("trips")
 fellows.E = E
@@ -1427,6 +1429,7 @@ local function take_up(name, id)
 	end
 	local ok, why = gear.take_up(want, E)
 	if not E.active_run() then return false end
+	if not ok then E.refused_weapons[want.id] = true end
 	E.note(ok and "taking up %s" or "could not take up %s: %s", want.name, tostring(why))
 	E.missile = ok and want.class == "MissileWeapon" or false
 	-- A thrown weapon is its own ammunition.
@@ -1556,12 +1559,14 @@ local function damage_of(o, row)
 			local best, level, affordable = "war", -1, false
 			local max, excess = S.get("MaxSpellLevel"), S.get("SpellDiffExcessThreshold-Hunt")
 			local mana = game.player.mana
+			local takes = S.get("MatchWeakness") and E.takes_of(o) or {}
 			for _, element in ipairs(spells.AUTO_ORDER) do
 				if element ~= "nether" then
 					local s = spells.within_mana(spells.attack(element, max, excess), excess)
 					if s then
 						local fits = not mana or not mana.current or (s.mana or 0) <= mana.current
-						if (fits and not affordable) or (fits == affordable and (s.level or 0) > level) then
+						if (fits and not affordable) or (fits == affordable and (s.level or 0) > level)
+							or (fits == affordable and (s.level or 0) == level and (takes[element] or 0) > (takes[best] or 0)) then
 							best, level, affordable = element, s.level or 0, fits
 						end
 					end
@@ -2066,10 +2071,83 @@ function E.choose_weapon(o, row)
 	end)[1]
 end
 
+-- How much of what weapon `it` strikes with monsters of `takes` take: the best of its damage
+-- types, or nil when it tells none.
+function E.taken(it, takes)
+	local kind = it:int(DAMAGE_TYPE) or it:int(0x0D000021) or 0
+	local most = nil
+	for name, bit in pairs(DAMAGE_BITS) do
+		if takes[name] and bit32.band(kind, bit) ~= 0 and (most == nil or takes[name] > most) then
+			most = takes[name]
+		end
+	end
+	return most
+end
+
+-- What monster `o`'s kind takes of each damage type, once its appraisal tells its species.
+function E.takes_of(o)
+	if o == nil then return nil end
+	monsters.species(o)
+	return E.weakness.SPECIES[o:int(2) or 0]
+end
+
+-- The weapons the game would not let the character take up, and each target's choice for a while.
+E.refused_weapons, E.matched = {}, {}
+
+-- MatchWeakness: a carried weapon of the combat style that the monster takes clearly more from than
+-- from `name`'s (else the one in hand), or nil to keep that one. It passes over a weapon marked to
+-- sell or salvage, and one that does less than 60% of the damage of the one it would replace.
+function E.weak_weapon(o, name)
+	local style = gear.style()
+	if not S.get("MatchWeakness") or gear.magic[style] then return nil end
+	local takes = E.takes_of(o)
+	if takes == nil then return nil end
+	local c = E.matched[o.id]
+	if c and c.name == name and os.clock() < c.until_at then
+		return c.id and game.world:get(c.id) or nil
+	end
+	local current = wielded_weapon()
+	local choices, named, listed = {}, S.lookup("Weapons"), S.lookup("Consumables")
+	for _, class in ipairs({ "MeleeWeapon", "MissileWeapon" }) do
+		for i, it in ipairs(game.world:find({ inventory = true, class = class })) do
+			if i % 16 == 0 then task.checkpoint() end
+			if name ~= "" and string.lower(it.name or "") == string.lower(name) then current = it end
+			if (next(named) == nil or named[string.lower(it.name or "")])
+				and gear.primary(it) and not is_grenade(it, listed) and gear.matches(it, style)
+				and it.mark ~= "sell" and it.mark ~= "salvage" and not E.refused_weapons[it.id] then
+				table.insert(choices, it)
+			end
+		end
+	end
+	-- Ranking appraises what has not been, so the damage types are read after it.
+	local ranked = gear.rank(choices, function(it)
+		return math.floor((E.taken(it, takes) or 0) * 20)
+	end)
+	local found = nil
+	local have = current and E.taken(current, takes)
+	if have then
+		local damage = current:int(44) or 0
+		for _, it in ipairs(ranked) do
+			local w = E.taken(it, takes)
+			if w and w > have + 0.1 and (it:int(44) or damage) >= damage * 0.6 then
+				found = it
+				break
+			end
+		end
+	end
+	E.matched[o.id] = { name = name, id = found and found.id, until_at = os.clock() + 5 }
+	return found
+end
+
 -- A row can name a weapon, request an automatic choice, or leave the
 -- choice to the character. Keep the particular item through a spell.
 local function weapon_for(target, row)
 	local name = row.weapon
+	local auto = name == nil or name == "" or string.lower(name) == "auto"
+	if auto and (row.damage or "auto") == "auto" then
+		local w = E.weak_weapon(target, S.get("Weapon"))
+		if w then return w.name, w.id end
+	end
 	if name and string.lower(name) == "auto" then
 		local current = E.target
 		local c = current.choice
@@ -2796,6 +2874,21 @@ function E.loot_pack(action)
 	return p.id
 end
 
+-- Salvage what waits and then combine the bags, a few pairs at most: done as soon as a corpse
+-- has given something to salvage, so a long hunt does not leave it all in the pack.
+function E.salvage_now()
+	if not E.can("craft") then return end
+	local line = pack.salvage_step()
+	if line == nil then return end
+	E.logk("SalvageList", "%s", line)
+	E.tally.salvaged = (E.tally.salvaged or 0) + 1
+	for _ = 1, 5 do
+		local combined = pack.combine_step(E.profile)
+		if combined == nil then break end
+		E.logk("SalvageList", "%s", combined)
+	end
+end
+
 -- Whether a rule the profile matched takes the item from the corpse. Every rule's action does, as
 -- this plugin reads VTank's loot actions (VTank's own handling of Sell, Read and User rules is not
 -- published): Keep and Keep # rules keep it; a Salvage rule takes it to be salvaged; a Sell rule
@@ -2870,6 +2963,7 @@ local far_step
 local function loot_step(corpse)
 	set_state("Looting")
 	local c = corpses[corpse.id]
+	E.restore_exhausted()
 	local ok, why = approach(corpse, math.max(S.metres("CorpseApproachRange-Min"), 1), monster_close)
 	if not ok then
 		if why ~= "stopped" and why ~= "walking" then
@@ -2909,6 +3003,7 @@ local function loot_step(corpse)
 	else
 		looted[corpse.id] = true
 	end
+	if #pack.waiting() > 0 then E.salvage_now() end
 end
 
 -- Take from open container `corpse` what the profile's rules take (`c` its record: the tries at
@@ -2968,6 +3063,7 @@ function take_from(corpse, c)
 			again = true
 			break
 		end
+		E.restore_exhausted()
 		-- The character's own corpse gives back everything.
 		local hit = c.everything and { keep = true, action = "keep", name = "the character's own" }
 			or (E.profile ~= nil and E.profile:classify(item) or nil)
@@ -3140,6 +3236,20 @@ end
 
 -- Heal up to `to` (a share) by VTank's list for health: a few tries at most, so a failed heal does
 -- not empty the kit.
+-- With stamina all but gone, blows are no longer evaded and a healing kit fails, so it comes back
+-- before anything else. Badly hurt, a heal that takes no stamina (a spell, a health food) goes
+-- first.
+local EXHAUSTED = 0.10
+local function stamina_first()
+	if (share("stamina") or 1) >= EXHAUSTED then return false end
+	local health = share("health") or 0
+	if health >= 0.30 and (game.player.health.current or 0) > feedback.pressure() * 1.25 then
+		return true
+	end
+	local way = recharge.choose("health", stance(), health < 0.15)
+	return way == nil or way.kind == "kit"
+end
+
 local function heal_step(to, save_items)
 	if not recharge.active() then return end
 	set_state("Healing")
@@ -3151,6 +3261,8 @@ local function heal_step(to, save_items)
 	local tries = 0
 	while not dead_at and E.active_run() and (share("health") or 1) < to and tries < 3 do
 		tries = tries + 1
+		-- Run out on the way: the stamina first, where there is a way to get it.
+		if stamina_first() and recharge.choose("stamina", stance(), false, false, false, true) then break end
 		local before = share("health") or 0
 		local ok, line, missing = recharge.step("health", stance(), before < 0.15, save_items)
 		if dead_at or not E.active_run() then return end
@@ -3186,18 +3298,11 @@ function E.heal_now()
 	heal_step(math.max(S.share("Recharge-Norm-HitP") + 0.1, S.share("Recharge-NoTarg-HitP")))
 end
 
--- An exhausted defender can lose the ability to evade the next hit.
--- Leave critical health first, including while an appraisal is pending.
-local function stamina_first()
-	return E.tally.defended_at and os.clock() - E.tally.defended_at < 6
-		and (share("stamina") or 1) <= 0.05 and (share("health") or 0) >= 0.30
-		and (game.player.health.current or 0) > feedback.pressure() * 1.25
-end
-
 local function restore(vital, mark, save_items, still_needed, cast_only)
 	if not recharge.low(vital, mark) then return false end
 	local health = share("health")
-	local way = recharge.choose(vital, stance(), false, save_items, cast_only)
+	local exhausted = vital == "stamina" and (share("stamina") or 1) < EXHAUSTED
+	local way = recharge.choose(vital, stance(), false, save_items, cast_only, exhausted)
 	-- An appraisal can outlive the run or the need for that potion.
 	if not recharge.active() then return true end
 	if not way or not recharge.low(vital, mark) or (still_needed and not still_needed(way)) then return false end
@@ -3214,6 +3319,14 @@ local function restore(vital, mark, save_items, still_needed, cast_only)
 		task.sleep(1000)
 	end
 	return true
+end
+
+-- The same while looting, which can go on over many items: stamina that has run out comes back
+-- before the next step of it.
+function E.restore_exhausted()
+	if stamina_first() and E.can("heal") then
+		restore("stamina", "Recharge-Norm-Stam", false, stamina_first)
+	end
 end
 
 -- Worn items' mana, looked at every half minute with nothing to fight.
@@ -6084,17 +6197,6 @@ local function tick()
 		E.rearm_at = nil
 		if gear.style() ~= "auto" then E.arm() return end
 	end
-	-- Something else in hand between fights (a caster a recall took up, say): back to the
-	-- style's own weapon before the next monster, not in the middle of it.
-	if allowed and not nearby and gear.style() ~= "auto" and E.can("combat")
-		and (E.rearm_check or 0) <= os.clock() and not (E.put_away and E.can_cast_stamina()) then
-		E.rearm_check = os.clock() + 5
-		local held = wielded_weapon()
-		if not held or not gear.matches(held, gear.style()) then
-			E.arm()
-			return
-		end
-	end
 	-- A hunter using a weapon can continue the patrol while mana returns for a
 	-- routine buff. Keep enough stamina to fight. Casters need both before moving.
 	local moving = S.get("EnableNav") and E.route and not E.route_done and E.can("nav") and not buffs.forcing()
@@ -6115,6 +6217,19 @@ local function tick()
 	-- Buffs the Consumables' buff items give (beers, foods, gems).
 	if buff_item_step(S.get("IdleBuffTopoff") and not nearby) then
 		return
+	end
+	-- Something else in hand between fights (a caster a recall took up, say): back to the
+	-- style's own weapon before the next monster, not in the middle of it. After the buffs, and
+	-- not while one waits to take, so the caster stays in hand from one buff to the next.
+	if allowed and not nearby and gear.style() ~= "auto" and E.can("combat")
+		and not (buffs.busy() and E.can("buff"))
+		and (E.rearm_check or 0) <= os.clock() and not (E.put_away and E.can_cast_stamina()) then
+		E.rearm_check = os.clock() + 5
+		local held = wielded_weapon()
+		if not held or not gear.matches(held, gear.style()) then
+			E.arm()
+			return
+		end
 	end
 	-- Nothing in range: a protection for a player nearby, now and then (RandomHelperBuffs).
 	if not nearby and helper_step() then

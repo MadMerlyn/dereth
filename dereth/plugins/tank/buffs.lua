@@ -138,8 +138,11 @@ B.in_profile = in_profile
 local function candidates(carrying)
 	local fams, why = {}, {}
 	for _, f in ipairs(list_setting("BuffSpells")) do
-		table.insert(fams, f)
-		why[string.lower(f)] = "chosen"
+		-- "none", as other settings write an empty one, names no buff.
+		if string.lower(f) ~= "none" then
+			table.insert(fams, f)
+			why[string.lower(f)] = "chosen"
+		end
 	end
 	if #fams == 0 then
 		for _, f in ipairs(B.ALWAYS) do
@@ -676,6 +679,11 @@ local last_look, last_answer = nil, nil
 -- Until when buffing waits: for mana after a cast the character had too little for, or after a
 -- spell failed TRIES times.
 local mana_wait = 0
+
+-- Whether a buff is in hand: cast and not yet seen to take, or to be cast again.
+function B.busy()
+	return B.step ~= nil and S.get("EnableBuffing") == true
+end
 
 function B.needed(idle)
 	if not S.get("EnableBuffing") or os.clock() < mana_wait then

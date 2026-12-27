@@ -5468,6 +5468,14 @@ impl PluginRun {
             .insert(ObjectId(id), dereth_client_contract::view::ItemMark::Keep);
     }
 
+    /// Mark item `id` to salvage, as a plugin of an earlier run left it.
+    pub fn mark_to_salvage(&mut self, id: u32) {
+        self.objects.world.item_marks.insert(
+            ObjectId(id),
+            dereth_client_contract::view::ItemMark::Salvage,
+        );
+    }
+
     /// The word of the client's mark on item `id`.
     #[must_use]
     pub fn mark_of(&self, id: u32) -> Option<&'static str> {

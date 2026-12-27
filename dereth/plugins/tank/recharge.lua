@@ -551,7 +551,7 @@ function R.forget()
 end
 
 -- The first way `R.order` gives that is at hand: { kind, item | spell }, or nil.
-function R.choose(vital, stance, low, save_items, cast_only)
+function R.choose(vital, stance, low, save_items, cast_only, no_kit)
 	local caster
 	local function can_cast()
 		if caster == nil then caster = stance_caster() or false end
@@ -568,7 +568,7 @@ function R.choose(vital, stance, low, save_items, cast_only)
 		elseif cast_only and (kind == "kit" or kind == "food") then
 			-- Only a spell, the character's own or the caster's, is wanted.
 		elseif kind == "kit" then
-			local it = not save_items and kit(vital)
+			local it = not save_items and not no_kit and kit(vital)
 			if it then
 				return { kind = kind, item = it }
 			end

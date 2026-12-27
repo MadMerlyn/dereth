@@ -14,7 +14,12 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Tank: keeps the wand in hand while buffing instead of swapping back to your weapon between buffs.
+- Tank: BuffSpells set to "none" means the default self buffs, not no self buffs.
 - Horizon: with a vendor or trade window open, Shift+click an item in your packs to add it to the sell list or your offer.
+- Tank: when stamina runs out, casts Revitalize or drinks a stamina potion before healing.
+- Tank: takes up a weapon, or casts a spell, that the kind of monster it fights takes more damage from (MatchWeakness).
+- Tank: salvages right after looting, including what an earlier run left marked, and combines salvage bags as it goes, within tiers you can set (SalvageTiers).
 - Horizon: "You say," stands out in amber in chat.
 - Horizon: items in the trade window can be selected, and examined with a right or double click.
 - Horizon: sort the open pack by type, name or value; things on a sell, salvage or trade list are dimmed in the pack; Stow Marked, or Tank at pickup, moves sell and salvage items into a side pack; Mark to Sell and Mark to Keep can be bound to keys; salvage bags show their units in the Ust window.

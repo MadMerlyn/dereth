@@ -90,6 +90,7 @@ W.PAGES = {
 		{ "PetMonsterDensity", "Pet at (monsters)", "number", { 1, 20, 1 } },
 	} },
 	{ "Items", {
+		{ "MatchWeakness", "Match the monster's weakness", "toggle" },
 		{ "Weapon", "Weapon", "text" },
 		{ "CasterWeapon", "Wand", "text" },
 		{ "Ammo", "Ammo", "text" },
@@ -129,6 +130,7 @@ W.PAGES = {
 		{ "LootAllCorpses", "Loot others' kills", "toggle" },
 		{ "LootOnlyRareCorpses", "Only corpses with a rare", "toggle" },
 		{ "CombineSalvage", "Combine salvage bags", "toggle" },
+		{ "SalvageTiers", "Combine within tiers (1-6,7,8,9,10)", "input" },
 		{ "AutoStack", "Stack", "toggle" },
 		{ "AutoCram", "Cram into side packs", "toggle" },
 		{ "SellPack", "Sell loot to side pack (0: main)", "number", { 0, 8, 1 } },

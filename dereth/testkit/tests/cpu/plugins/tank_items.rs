@@ -1067,12 +1067,14 @@ fn bags(run: &PluginRun) -> Vec<(u32, f64)> {
 /// VTank's auto-salvager and CombineSalvage: what the loot profile's Salvage rule takes is
 /// salvaged once the corpse is done (an inscribed one kept), and the steel bags are combined as
 /// the profile's ranges say: bags of one range together while they fill no more than a bag, a bag
-/// of another range left alone.
+/// of another range left alone. What the pack already held marked to salvage is salvaged too, and
+/// SalvageTiers puts other ranges over the profile's.
 fn the_tank_salvages_what_its_profile_salvages_and_combines_bags_by_its_ranges() {
     const MONSTER: u32 = 0x8000_0400;
     const CORPSE: u32 = 0x8000_0401;
     const INSCRIBED: u32 = 0x8000_0412;
     const STEEL: u32 = 64;
+    const MARKED: u32 = 0x8000_0425;
     let profile = utl(
         &[rule("Weapons", 2, None, &[(7, &["1"])])],
         "SalvageCombine\r\n19\r\n1\r\n1-6,7-10\r\n0\r\n",
@@ -1094,8 +1096,15 @@ fn the_tank_salvages_what_its_profile_salvages_and_combines_bags_by_its_ranges()
             bag(0x8000_0422, 40, 5.0),
             bag(0x8000_0423, 50, 2.0),
             bag(0x8000_0424, 10, 8.0),
+            ScriptedObject {
+                material: Some(STEEL),
+                workmanship: Some(9.0),
+                value: 100,
+                ..held(MARKED, "Old Dagger", item_type::MELEE_WEAPON)
+            },
         ],
     );
+    run.mark_to_salvage(MARKED);
     for line in [
         "/tank set EnableNav false",
         "/tank set EnableBuffing false",
@@ -1137,10 +1146,15 @@ fn the_tank_salvages_what_its_profile_salvages_and_combines_bags_by_its_ranges()
     let b = bags(&run);
     assert_eq!(
         b.iter().map(|x| x.0).collect::<Vec<_>>(),
-        [10, 50, 81],
+        [19, 50, 81],
         "{b:?}: {:#?}",
         run.console(TANK)
     );
+    // One tier over every workmanship: the bags the profile kept apart go together.
+    run.type_line("/tank set SalvageTiers 1-10");
+    run.advance(20.0);
+    let b = bags(&run);
+    assert_eq!(b.len(), 2, "{b:?}: {:#?}", run.console(TANK));
     no_errors(&run);
     note_asserted(
         "plugins.samples.the-tank-salvages-what-its-profile-salvages-and-combines-bags-by-its-ranges",

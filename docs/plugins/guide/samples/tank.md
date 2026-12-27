@@ -8,7 +8,7 @@ public documentation says VTank does; each such statement names its page by a ke
 | | |
 |---|---|
 | id | `network.dereth.tank`, version 0.5.0, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
 | capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
@@ -1124,6 +1124,21 @@ as the loot profile's salvage ranges say (its `SalvageCombine` block, read by
 workmanship (its whole number) falls in one range of the material's own list, else of the
 default list, are salvaged together into one, the smallest first, while they fill no more than a
 bag of 100. A material with no ranges is not combined (the plugin's reading).
+What an earlier run left marked to salvage is salvaged too, and a salvage that leaves an item is
+tried three times. Salvaging and combining follow each corpse, so a long hunt does not wait for an
+idle moment. `SalvageTiers` (**Combine within tiers** on **Loot**), as `1-6,7,8,9,10`, gives the
+ranges bags are combined within over the profile's; with neither, those are the ranges.
+
+**Stamina**: under a tenth, stamina comes back before anything else, by a food, a potion or
+Revitalize (not a kit, which takes stamina), since an exhausted character evades less and a healing
+kit fails; badly hurt, a heal spell or a health food goes first. Looting stops for it too, before a
+corpse and between its items.
+
+**Weakness**: with `MatchWeakness` (on unless turned off) and a monster's damage left to `auto`, a
+carried weapon of the combat style that its species takes clearly more from is taken up, over the
+`Weapon` setting's, once the monster's appraisal tells its species; a row that names a weapon keeps
+it. It passes over a weapon doing under 60% of the other's damage and one marked to sell or salvage.
+Of equal war spells, the element the species takes most of is cast.
 
 **The pack** [std, adv, log 0.3.1.157]: with `AutoStack` stacks are merged toward the bottom-most
 of their kind (the main pack first, then each side pack), so the one partial stack is the

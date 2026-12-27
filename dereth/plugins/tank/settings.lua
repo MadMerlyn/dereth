@@ -146,8 +146,14 @@ S.defaults = {
 	LootAllCorpses = false,
 	LootFellowCorpses = false,
 	LootOnlyRareCorpses = false,
-	-- Salvage bags are combined as the loot profile's ranges say.
+	-- Salvage bags of one material are combined.
 	CombineSalvage = true,
+	-- With a monster's damage left to "auto", a weapon or spell its kind takes more from is taken
+	-- up, over the Weapon setting's.
+	MatchWeakness = true,
+	-- The workmanship tiers bags are combined within, as "1-6,7,8,9,10", over the profile's own;
+	-- empty takes the profile's, or those where it has none.
+	SalvageTiers = "",
 	-- Stacks merged toward the bottom-most of their kind, so the top-most is the one partial stack
 	-- (AutoStack); the main pack's items moved into the side packs (AutoCram). Off unless turned on.
 	AutoStack = false,
@@ -408,7 +414,7 @@ SpellCompMin-Normal SpellCompMin-Idle RechargeBoostTimeSeconds RechargeBoostAmou
 OpenDoors DoorIDRange DoorOpenRange DoorLockpickDiffExcessThreshold ManaChargesWhenOff
 AutoFellowManagement MinimumHealKitSuccessChance UseKitsInMagicMode StaminaToHealthMultiplier
 ManaToHealthMultiplier NavPriorityBoost DeleteGhostMonsters GhostMonsterSpellAttemptCount
-WhoYouGonnaCall BlacklistMonsterAttemptCount BlacklistMonsterTimeoutSeconds CombineSalvage SellPack SalvagePack
+WhoYouGonnaCall BlacklistMonsterAttemptCount BlacklistMonsterTimeoutSeconds CombineSalvage
 LootOnlyRareCorpses DeleteGhostMonstersByHPTracker GhostDeleteHPTrackerSeconds GoToPeaceModeToUseKits
 UseRecklessness DebuffPrecastSeconds ClearLevelBoostFlagOnCast IdleCraftCount_HealthKits
 IdleCraftCount_StamKits IdleCraftCount_ManaKits IdleCraftCount_HealthFood IdleCraftCount_StamFood
