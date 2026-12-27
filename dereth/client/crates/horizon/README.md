@@ -105,7 +105,16 @@ and your pack. **Text Glitch** scrambles text for a moment as a window or screen
 chat. **Logout Rain** covers the screen with the code while you log out. All three are off until
 ticked.
 
-The repository's `skins` folder has three, built by `tools/skins/phosphor/build.py`. To see a skin
+`skin.json` can also name the game's own pictures, which are read from the player's data files and
+never carried in the skin: `art` gives a place a picture's `id`, with `opacity` and `clear_black`
+if wanted. The places are `window` (repeated behind each window's body), `emblem` (a window's top
+left corner), `logo` (the top of character select) and `portrait-left` and `portrait-right` (beside
+the Character window, where the screen has room).
+
+    "art": {"logo": {"id": "0x06001343", "clear_black": true}}
+
+The repository's `skins` folder has four: three built by `tools/skins/phosphor/build.py`, and
+Chitin Hive by `tools/skins/hive/build.py`. To see a skin
 without the game: `cargo run -p dereth-horizon --example skin_preview -- out.png skins/Phosphor`.
 
 ## Its art

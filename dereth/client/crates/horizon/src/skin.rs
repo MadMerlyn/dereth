@@ -345,7 +345,7 @@ mod tests {
     fn the_skins_carried_with_the_client_are_whole() {
         let skins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../skins");
         let client = Manifest::parse(own().get(MANIFEST).unwrap()).unwrap();
-        for name in ["Phosphor", "Phosphor Amber", "Phosphor Ice"] {
+        for name in ["Chitin Hive", "Phosphor", "Phosphor Amber", "Phosphor Ice"] {
             let (art, left_out) = over(&own(), &skins.join(name));
             assert!(left_out.is_empty(), "{name}: {left_out:?}");
             let art = crate::art::Art::new(std::sync::Arc::new(art));

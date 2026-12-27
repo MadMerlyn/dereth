@@ -23,6 +23,32 @@ struct File {
     grounds: BTreeMap<String, String>,
     gauges: BTreeMap<String, String>,
     blocks: Option<Blocks>,
+    art: BTreeMap<String, Written>,
+}
+
+/// A game picture as a skin's file writes it.
+#[derive(Debug, Deserialize)]
+struct Written {
+    id: String,
+    #[serde(default = "opaque")]
+    opacity: f32,
+    #[serde(default)]
+    clear_black: bool,
+}
+
+fn opaque() -> f32 {
+    1.0
+}
+
+/// One of the game's own pictures, named by a skin and read from the player's data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GamePicture {
+    /// Its id in the game's data.
+    pub id: u32,
+    /// How solid it is drawn, 0 to 1.
+    pub opacity: f32,
+    /// Whether the black ground round it is cleared.
+    pub clear_black: bool,
 }
 
 /// A gauge drawn as a row of blocks, in layout units.
@@ -41,6 +67,27 @@ pub struct Skin {
     grounds: HashMap<u32, u32>,
     gauges: HashMap<u32, u32>,
     blocks: Option<Blocks>,
+    art: BTreeMap<String, GamePicture>,
+}
+
+/// `0x06xxxxxx`, a picture's id.
+fn picture(written: &Written) -> Result<GamePicture, String> {
+    let id = written
+        .id
+        .strip_prefix("0x")
+        .and_then(|h| u32::from_str_radix(h, 16).ok())
+        .filter(|id| id >> 24 == 0x06)
+        .ok_or_else(|| {
+            format!(
+                "{SKIN}: \"{}\" is not a picture's id like 0x06001343",
+                written.id
+            )
+        })?;
+    Ok(GamePicture {
+        id,
+        opacity: written.opacity.clamp(0.0, 1.0),
+        clear_black: written.clear_black,
+    })
 }
 
 /// `#RRGGBB` as a number.
@@ -86,6 +133,11 @@ impl Skin {
             grounds: table(&file.grounds)?,
             gauges: table(&file.gauges)?,
             blocks: file.blocks,
+            art: file
+                .art
+                .iter()
+                .map(|(place, w)| Ok((place.clone(), picture(w)?)))
+                .collect::<Result<_, String>>()?,
         })
     }
 
@@ -105,6 +157,12 @@ impl Skin {
     #[must_use]
     pub fn gauge(&self, color: Argb) -> Argb {
         mapped(&self.gauges, color)
+    }
+
+    /// The game picture the skin shows in `place`, if it names one.
+    #[must_use]
+    pub fn art(&self, place: &str) -> Option<GamePicture> {
+        self.art.get(place).copied()
     }
 
     /// The blocks gauges are drawn as, when they are.
@@ -128,6 +186,24 @@ mod tests {
         assert_eq!(skin.gauge(0xFF78_D85A), 0xFFFF_7A6B);
         assert_eq!(skin.text(0xFF12_3456), 0xFF12_3456, "a color not named");
         assert_eq!(skin.ground(0xFFEE_E1C5), 0xFFEE_E1C5, "text's alone");
+    }
+
+    #[test]
+    fn a_skin_names_the_game_s_pictures_by_their_ids() {
+        let skin = Skin::parse(
+            br#"{"art": {"logo": {"id": "0x06001343", "clear_black": true},
+                         "window": {"id": "0x060072B3", "opacity": 0.25}}}"#,
+        )
+        .unwrap();
+        let logo = skin.art("logo").unwrap();
+        assert_eq!(
+            (logo.id, logo.opacity, logo.clear_black),
+            (0x0600_1343, 1.0, true)
+        );
+        assert_eq!(skin.art("window").unwrap().opacity, 0.25);
+        assert_eq!(skin.art("emblem"), None);
+        let why = Skin::parse(br#"{"art": {"logo": {"id": "logo.png"}}}"#).unwrap_err();
+        assert!(why.contains("logo.png"), "{why}");
     }
 
     #[test]
