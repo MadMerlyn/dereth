@@ -403,3 +403,42 @@ fn a_world_with_one_bar_of_favorites_stays_on_it_and_casts_only_from_it() {
         vec![UiRequest::CastSpell { spell_id: 7 }]
     );
 }
+
+#[test]
+fn a_click_on_a_spell_in_a_moved_and_enlarged_hotbar_casts_it_and_leaves_it_there() {
+    use dereth_horizon::ui::kit::Drop;
+    use dereth_horizon::ui::layout::Placement;
+    let state = GameState {
+        in_world: true,
+        name: "Tester".into(),
+        spell_tabs: vec![vec![7]],
+        combat_mode: dereth_client_contract::combat_mode::MAGIC,
+        ..GameState::default()
+    };
+    let mut h = Harness::new(Default::default());
+    h.ui.hud.layout.placements.insert(
+        "hotbars".into(),
+        Placement {
+            dx: -80.0,
+            dy: -40.0,
+            scale: 1.4,
+        },
+    );
+    h.frame(&state);
+    h.frame(&state);
+    let slot =
+        h.ui.drops
+            .iter()
+            .find(|(_, d)| *d == Some(Drop::SpellSlot { tab: 0, index: 0 }))
+            .map(|(r, _)| *r)
+            .expect("the spell slot is on screen");
+    let (x, y) = centre(slot);
+    h.move_to(x, y);
+    h.press();
+    assert!(h.frame(&state).requests.is_empty());
+    h.release();
+    assert_eq!(
+        h.frame(&state).requests,
+        vec![UiRequest::CastSpell { spell_id: 7 }]
+    );
+}

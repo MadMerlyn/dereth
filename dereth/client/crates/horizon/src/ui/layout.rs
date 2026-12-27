@@ -70,6 +70,9 @@ pub struct Open {
     first_quad: usize,
     mouse: (f32, f32),
     occluders: Option<Vec<Rect>>,
+    /// How many drop places there were before it, and whether something was already in hand.
+    first_drop: usize,
+    had_drag: bool,
 }
 
 /// The layout and its editor.
@@ -251,6 +254,8 @@ impl HudLayout {
             first_quad: p.list.quads.len(),
             mouse: ctx.input.mouse,
             occluders: None,
+            first_drop: ctx.drops.len(),
+            had_drag: ctx.drag.is_some(),
         };
         if editing {
             ctx.input.mouse = (-10_000.0, -10_000.0);
@@ -284,6 +289,13 @@ impl HudLayout {
     /// pointer back.
     pub fn end(&mut self, open: Open, p: &mut Painter<'_>, ctx: &mut Ctx<'_>) {
         ctx.input.mouse = open.mouse;
+        // What the element picked up was taken at the lent pointer: it is held from where the
+        // pointer is, or the difference would read as a drag.
+        if !open.had_drag {
+            if let Some(drag) = ctx.drag.as_mut() {
+                drag.origin = open.mouse;
+            }
+        }
         if let Some(over) = open.occluders {
             ctx.input.occluders = over;
         }
@@ -321,6 +333,9 @@ impl HudLayout {
             for q in quads.iter_mut() {
                 q.dst = moved(q.dst);
                 q.clip = q.clip.map(moved);
+            }
+            for (r, _) in &mut ctx.drops[open.first_drop..] {
+                *r = moved(*r);
             }
         }
         self.pivots.insert(open.name.clone(), pivot);
