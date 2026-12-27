@@ -265,6 +265,10 @@ pub struct Item {
     pub equip_locations: u32,
     /// The body parts it covers, as clothing priority bits; `0` for what covers none.
     pub coverage: u32,
+    /// What it is worth, the whole stack's.
+    pub value: u32,
+    /// It is on the list to sell, salvage or trade.
+    pub offered: bool,
     /// What it is marked for.
     pub mark: Option<dereth_client_contract::view::ItemMark>,
     /// It cannot be given away or dropped, as its appraisal says (when it has been appraised).

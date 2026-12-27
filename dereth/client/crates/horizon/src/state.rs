@@ -601,6 +601,33 @@ pub fn snapshot<S: Shell>(
     g
 }
 
+/// Flag the tiles of what is on the list to sell, salvage or trade, so the packs dim them until
+/// it is taken off or goes.
+pub(crate) fn mark_offered(g: &mut GameState) {
+    let offered: std::collections::BTreeSet<_> = g
+        .shop
+        .iter()
+        .flat_map(|s| s.sell_list.iter().map(|r| r.item))
+        .chain(
+            g.trade
+                .iter()
+                .flat_map(|t| t.self_rows.iter().map(|r| r.item)),
+        )
+        .chain(
+            g.salvage
+                .iter()
+                .flat_map(|(_, items)| items.iter().map(|i| i.id)),
+        )
+        .collect();
+    for item in g.pack.iter_mut().chain(
+        g.side_packs
+            .iter_mut()
+            .flat_map(|(_, items)| items.iter_mut()),
+    ) {
+        item.offered = offered.contains(&item.id);
+    }
+}
+
 /// Flag the tiles of what is marked, wherever they are shown.
 fn mark_items(g: &mut GameState) {
     let marks = &g.item_marks;
@@ -1095,6 +1122,8 @@ pub fn item_of(
         worn: 0,
         equip_locations: view.equip_locations(id),
         coverage: view.item_coverage(id),
+        value: view.item_value(id),
+        offered: false,
         mark: None,
         attuned: view.item_attuned(id),
         wcid: view.item_wcid(id),

@@ -311,6 +311,8 @@ impl Hud {
                 }
             } else if action == ACTION_USE {
                 Self::use_key(state, out);
+            } else if let Some(mark) = crate::ui::mark_action(action) {
+                out.requests.extend(windows.mark_request(state, mark));
             } else if action == ACTION_LOG_OUT {
                 self.ask_log_out(ctx);
             } else if action == ACTION_QUIT {
@@ -2592,6 +2594,9 @@ enum MenuAction {
 /// ([`dereth_ui_kit::chat`]).
 pub use dereth_ui_kit::chat::{Link, LinkTarget};
 
+/// How the game opens a line the player says aloud.
+const OWN_SPEECH: &str = "You say, ";
+
 /// A chat line's text with the game's text tags taken out, and its links in order: the names the
 /// tags marked, each beginning a tell, and the web addresses in it
 /// ([`dereth_client_contract::chat::links`]), each asking to be opened. Each link is its first and
@@ -2615,6 +2620,11 @@ pub fn chat_links(raw: &str) -> (String, Vec<Link>) {
     } else {
         (raw.to_owned(), Vec::new())
     };
+    // The player's own speech is marked out from what others and the game's people say, whose
+    // names are lit.
+    if text.starts_with(OWN_SPEECH) {
+        links.push((0, OWN_SPEECH.len(), LinkTarget::Own));
+    }
     if text.contains("://") {
         let chars: Vec<char> = text.chars().collect();
         for (s, e) in dereth_client_contract::chat::links::find_chars(&text) {
@@ -2844,7 +2854,8 @@ mod tests {
             ]
         );
         let (_, plain) = super::chat_links("You say, \"file:///c:/x or javascript:go() or x.y\"");
-        assert!(plain.is_empty(), "{plain:?}");
+        // No web link: only the words before the player's own speech are marked.
+        assert_eq!(plain, vec![(0, 9, LinkTarget::Own)]);
     }
 
     use super::*;

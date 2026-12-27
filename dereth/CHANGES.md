@@ -14,6 +14,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: "You say," stands out in amber in chat.
+- Horizon: items in the trade window can be selected, and examined with a right or double click.
+- Horizon: sort the open pack by type, name or value; things on a sell, salvage or trade list are dimmed in the pack; Stow Marked, or Tank at pickup, moves sell and salvage items into a side pack; Mark to Sell and Mark to Keep can be bound to keys; salvage bags show their units in the Ust window.
 - Tank: setup shows item icons, with cards for the weapon, wand, ammo and offhand, and a new Components page with restock numbers.
 - Horizon: mark items to sell (Alt+click) or keep (Ctrl+click), and add everything marked to sell to a vendor's sell list at once. Tank marks what it takes to sell or salvage, and never sells or salvages what you keep.
 - Horizon: a slot covered by another piece, like the head under a hooded robe, shows that piece.

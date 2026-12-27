@@ -152,6 +152,9 @@ S.defaults = {
 	-- (AutoStack); the main pack's items moved into the side packs (AutoCram). Off unless turned on.
 	AutoStack = false,
 	AutoCram = false,
+	-- The side pack what a Sell or a Salvage rule takes is put in, 1 the first; 0 the main pack.
+	SellPack = 0,
+	SalvagePack = 0,
 
 	-- Vitals: during a fight, recharge below these percentages; with no monster in range, top off
 	-- to these.
@@ -405,7 +408,7 @@ SpellCompMin-Normal SpellCompMin-Idle RechargeBoostTimeSeconds RechargeBoostAmou
 OpenDoors DoorIDRange DoorOpenRange DoorLockpickDiffExcessThreshold ManaChargesWhenOff
 AutoFellowManagement MinimumHealKitSuccessChance UseKitsInMagicMode StaminaToHealthMultiplier
 ManaToHealthMultiplier NavPriorityBoost DeleteGhostMonsters GhostMonsterSpellAttemptCount
-WhoYouGonnaCall BlacklistMonsterAttemptCount BlacklistMonsterTimeoutSeconds CombineSalvage
+WhoYouGonnaCall BlacklistMonsterAttemptCount BlacklistMonsterTimeoutSeconds CombineSalvage SellPack SalvagePack
 LootOnlyRareCorpses DeleteGhostMonstersByHPTracker GhostDeleteHPTrackerSeconds GoToPeaceModeToUseKits
 UseRecklessness DebuffPrecastSeconds ClearLevelBoostFlagOnCast IdleCraftCount_HealthKits
 IdleCraftCount_StamKits IdleCraftCount_ManaKits IdleCraftCount_HealthFood IdleCraftCount_StamFood

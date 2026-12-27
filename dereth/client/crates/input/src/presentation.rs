@@ -661,6 +661,8 @@ pub const ROWS: &[Row] = &[
     row_not_used(M::OWN, "Cancel", G::Other, C::PERMANENT, "Cancel / Options Panel", Some(Why::CANCEL), None),
     row_not_used(M::OWN, "RepeatLastMessage", G::Chat, C::PERMANENT, "Repeat Message (in chat box)", Some(Why::REPEAT_MESSAGE), None),
     row_not_used(M::OWN, "LookAtFront", G::Camera, C::CAMERA, "Look At Your Front", None, Some(Why::HORIZON_ONLY)),
+    row_not_used(M::OWN, "MarkForSale", G::Selection, C::TARGETING, "Mark to Sell", None, Some(Why::HORIZON_ONLY)),
+    row_not_used(M::OWN, "MarkToKeep", G::Selection, C::TARGETING, "Mark to Keep", None, Some(Why::HORIZON_ONLY)),
 ];
 
 #[cfg(test)]

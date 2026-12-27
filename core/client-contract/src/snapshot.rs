@@ -131,6 +131,8 @@ pub struct ObjectSnapshot {
     pub vendor_drag_item_accepted: bool,
     /// [`GameView::trade_drag_item_acceptable`].
     pub trade_drag_item_acceptable: bool,
+    /// [`GameView::item_value`].
+    pub item_value: u32,
     /// [`GameView::item_coverage`].
     pub item_coverage: u32,
     /// [`GameView::item_valid_locations`].
@@ -467,6 +469,7 @@ impl GameSnapshot {
                     item_material_type: view.item_material_type(id),
                     vendor_drag_item_accepted: view.vendor_drag_item_accepted(id),
                     trade_drag_item_acceptable: view.trade_drag_item_acceptable(id),
+                    item_value: view.item_value(id),
                     item_coverage: view.item_coverage(id),
                     item_valid_locations: view.item_valid_locations(id),
                     equipment_hover: view.equipment_hover(id),
@@ -993,6 +996,9 @@ impl GameView for GameSnapshot {
     fn trade_drag_item_acceptable(&self, item: ObjectId) -> bool {
         self.object(item)
             .is_some_and(|o| o.trade_drag_item_acceptable)
+    }
+    fn item_value(&self, item: ObjectId) -> u32 {
+        self.object(item).map_or(0, |o| o.item_value)
     }
     fn item_coverage(&self, item: ObjectId) -> u32 {
         self.object(item).map_or(0, |o| o.item_coverage)

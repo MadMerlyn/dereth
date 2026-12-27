@@ -1165,18 +1165,18 @@ fn the_tank_takes_what_sell_read_and_user_rules_match() {
         ],
         "",
     );
+    const SACK: u32 = 0x8000_0520;
     let files = data(&[("profiles/rules.utl", &profile)]);
     let mut run = tank_in(
         PluginRun::new(),
         &files,
-        vec![monster(
-            MONSTER,
-            "Drudge Skulker",
-            START_NS,
-            START_EW + 0.0001,
-        )],
+        vec![
+            monster(MONSTER, "Drudge Skulker", START_NS, START_EW + 0.0001),
+            held(SACK, "Sack", item_type::CONTAINER),
+        ],
     );
     for line in [
+        "/tank set SellPack 1",
         "/tank set EnableNav false",
         "/tank set EnableBuffing false",
         "/tank profile rules.utl",
@@ -1201,7 +1201,12 @@ fn the_tank_takes_what_sell_read_and_user_rules_match() {
         20.0,
     );
     run.advance(3.0);
-    for id in [DAGGER, BOOK, RING] {
+    assert_eq!(
+        run.container_of(DAGGER),
+        Some(SACK),
+        "what a Sell rule takes goes to the side pack asked for"
+    );
+    for id in [BOOK, RING] {
         assert_eq!(
             run.container_of(id),
             Some(SCRIPTED_PLAYER),

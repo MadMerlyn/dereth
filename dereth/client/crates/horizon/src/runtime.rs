@@ -886,6 +886,7 @@ impl HorizonFrontEnd {
                 .push("the characters' looks could not be saved".to_owned());
         }
         self.examine_and_containers(cx, &mut state, notices);
+        crate::state::mark_offered(&mut state);
         self.info_words(cx, &mut state);
         state.shop_buying = std::mem::take(&mut self.shop_buying);
         state.power = self.power();
@@ -1484,6 +1485,9 @@ impl HorizonFrontEnd {
                 "logout-rain" => options.logout_rain = value == "true",
                 "lock-hotbars" => options.lock_hotbars = value == "true",
                 "one-inventory" => options.one_inventory = value == "true",
+                "inventory-sort" => {
+                    options.inventory_sort = crate::options::PackSort::from_word(value);
+                }
                 "smooth-animation" => options.smooth_animation = value == "true",
                 "smooth-movement" => options.smooth_movement = value == "true",
                 "mouse-turn" | "key-turn" | "tilt-min" | "tilt-max" | "camera-height"

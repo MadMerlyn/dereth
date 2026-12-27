@@ -108,6 +108,16 @@ pub const ACTIONS: &[DerethAction] = {
             )
         },
         one_shot(a::PICK_FOR_PLUGINS, class::INTERFACE, "Pick for Plugins"),
+        one_shot(
+            a::MARK_FOR_SALE,
+            class::INTERFACE,
+            "Mark to Sell (Horizon interface)",
+        ),
+        one_shot(
+            a::MARK_TO_KEEP,
+            class::INTERFACE,
+            "Mark to Keep (Horizon interface)",
+        ),
     ]
 };
 

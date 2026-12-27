@@ -234,3 +234,39 @@ fn the_max_button_sizes_the_chosen_row_to_a_whole_stack() {
     let out = click(&mut h, most);
     assert!(out.contains(&sized(100)), "{out:?}");
 }
+
+#[test]
+fn what_the_other_side_offers_in_a_trade_can_be_examined() {
+    let mut state = in_world();
+    state.trade = Some(TradeView {
+        open: true,
+        partner_rows: vec![dereth_client_contract::view::TradeRow {
+            item: SWORD,
+            ..Default::default()
+        }],
+        ..TradeView::default()
+    });
+    let mut h = Harness::new(Default::default());
+    h.frame(&state);
+    h.frame(&state);
+    let window =
+        h.ui.windows
+            .rects(1.0)
+            .into_iter()
+            .find(|(w, _)| *w == WindowId::Trade)
+            .map(|(_, r)| r)
+            .expect("the trade window is open");
+    let row = h
+        .input
+        .nav
+        .last
+        .targets
+        .iter()
+        .map(|t| t.rect)
+        .find(|r| window.contains(r.x + 1.0, r.y + 1.0) && (r.h - 34.0).abs() < 0.5)
+        .expect("the offered row");
+    assert_eq!(
+        right_click(&mut h, &state, row),
+        vec![UiRequest::Examine(SWORD)]
+    );
+}

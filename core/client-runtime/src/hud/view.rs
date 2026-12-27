@@ -1430,6 +1430,13 @@ impl GameView for HudView<'_> {
             .collect()
     }
 
+    fn item_value(&self, item: ObjectId) -> u32 {
+        self.world
+            .weenie(item)
+            .and_then(|w| w.pwd.value)
+            .unwrap_or(0)
+    }
+
     fn item_coverage(&self, item: ObjectId) -> u32 {
         self.world
             .weenie(item)

@@ -32,6 +32,8 @@ fn item(id: ObjectId, name: &str) -> Item {
         worn: 0,
         equip_locations: 0,
         coverage: 0,
+        value: 0,
+        offered: false,
         mark: None,
         attuned: false,
         wcid: 0,
@@ -429,4 +431,23 @@ fn with_one_inventory_window_the_inventory_is_the_character_window_with_the_pack
     assert!(packs_shown(&h), "{:?}", h.ui.drops);
     h.ui.windows.toggle(WindowId::Inventory, -1.0);
     assert!(!h.ui.windows.is_open(WindowId::Character));
+}
+
+#[test]
+fn a_mark_key_marks_the_thing_under_the_pointer() {
+    let (mut h, state) = open(&[WindowId::Inventory]);
+    let (x, y) = centre(zone(&h, slot(0)));
+    h.move_to(x, y);
+    h.frame(&state);
+    h.input
+        .actions
+        .push(dereth_client_contract::actions::dereth::MARK_TO_KEEP.0);
+    let requests = h.frame(&state).requests;
+    assert!(
+        requests.contains(&UiRequest::MarkItems {
+            items: vec![POTION],
+            mark: Some(dereth_client_contract::ItemMark::Keep),
+        }),
+        "{requests:?}"
+    );
 }

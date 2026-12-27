@@ -158,6 +158,86 @@ pub struct EquipWaiting {
     pub since: f64,
 }
 
+/// Mark `id` as `asked`; asked for the mark it has, the mark comes off.
+#[must_use]
+pub fn toggle_mark(item: &Item, asked: ItemMark) -> UiRequest {
+    UiRequest::MarkItems {
+        items: vec![item.id],
+        mark: (item.mark != Some(asked)).then_some(asked),
+    }
+}
+
+/// Marked things being moved out of the main pack into the side packs, one at a time: the
+/// game takes the next move once the last is done.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stow {
+    /// The pack asked for; the others take what it has no room for.
+    pub into: Option<ObjectId>,
+    pub items: Vec<ObjectId>,
+    /// The thing on its way, and when it was asked for.
+    pub sent: Option<(ObjectId, f64)>,
+}
+
+/// How long a move is waited for before going on to the next.
+const STOW_WAIT: f64 = 3.0;
+
+/// What in the main pack is marked to sell or salvage, and so can be stowed.
+#[must_use]
+pub fn stowable(state: &GameState) -> Vec<ObjectId> {
+    state
+        .pack
+        .iter()
+        .filter(|i| {
+            matches!(i.mark, Some(ItemMark::Sell | ItemMark::Salvage)) && !i.container && !i.offered
+        })
+        .map(|i| i.id)
+        .collect()
+}
+
+/// The side pack a stowed thing goes to: `into` while it has room, else the first that has.
+#[must_use]
+pub fn stow_room(state: &GameState, into: Option<ObjectId>) -> Option<ObjectId> {
+    let room = |(pack, items): &&(Item, Vec<Item>)| {
+        pack.decoration
+            .is_some_and(|d| usize::try_from(d.items_capacity).is_ok_and(|c| items.len() < c))
+    };
+    state
+        .side_packs
+        .iter()
+        .filter(|(p, _)| Some(p.id) == into)
+        .find(room)
+        .or_else(|| state.side_packs.iter().find(room))
+        .map(|(p, _)| p.id)
+}
+
+/// The next step of `stow`: the move to ask for, if one is due, and whether there is more to do.
+pub fn stow_step(state: &GameState, stow: &mut Stow, now: f64) -> (Option<UiRequest>, bool) {
+    if let Some((item, since)) = stow.sent {
+        if state.pack.iter().any(|i| i.id == item) && now - since < STOW_WAIT {
+            return (None, true);
+        }
+        stow.sent = None;
+    }
+    let left = stowable(state);
+    while let Some(item) = stow.items.pop() {
+        if !left.contains(&item) {
+            continue;
+        }
+        let Some(pack) = stow_room(state, stow.into) else {
+            return (None, false);
+        };
+        stow.sent = Some((item, now));
+        return (
+            Some(UiRequest::DragDrop {
+                item,
+                target: DropTarget::Container(pack),
+            }),
+            true,
+        );
+    }
+    (None, false)
+}
+
 /// How long a thing to put on waits for what is in its places to come off, in seconds.
 const EQUIP_WAIT: f64 = 5.0;
 
@@ -424,6 +504,13 @@ impl Windows {
             out.requests.extend(request);
             if wait {
                 self.equip_waiting = Some(waiting);
+            }
+        }
+        if let Some(mut stow) = self.stow.take() {
+            let (request, more) = stow_step(state, &mut stow, ctx.time);
+            out.requests.extend(request);
+            if more {
+                self.stow = Some(stow);
             }
         }
         if let Some(item) = self

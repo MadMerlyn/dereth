@@ -30,6 +30,52 @@ pub enum StartScreen {
     Game,
 }
 
+/// The order the open pack is shown in. Only what is shown changes: nothing is moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PackSort {
+    /// As the things lie in the pack.
+    #[default]
+    Carried,
+    /// By kind, then name.
+    Type,
+    Name,
+    /// The dearest first.
+    Value,
+}
+
+impl PackSort {
+    /// The word it is written and read as, which its button shows.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Carried => "carried",
+            Self::Type => "type",
+            Self::Name => "name",
+            Self::Value => "value",
+        }
+    }
+
+    /// The order a word names; as carried for any other.
+    #[must_use]
+    pub fn from_word(word: &str) -> Self {
+        [Self::Type, Self::Name, Self::Value]
+            .into_iter()
+            .find(|s| s.word() == word)
+            .unwrap_or_default()
+    }
+
+    /// The order the button turns to next.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Carried => Self::Type,
+            Self::Type => Self::Name,
+            Self::Name => Self::Value,
+            Self::Value => Self::Carried,
+        }
+    }
+}
+
 /// The interface's settings, and how a run starts it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HorizonOptions {
@@ -53,6 +99,8 @@ pub struct HorizonOptions {
     pub lock_hotbars: bool,
     /// Whether the packs are in the Character window, under what is worn.
     pub one_inventory: bool,
+    /// The order the open pack is shown in.
+    pub inventory_sort: PackSort,
     /// The interface scale the player chose, 0.5 to 3; `None` until they choose one, which draws
     /// the interface at the largest scale the window offers up to 200% ([`crate::scale`]). A
     /// choice the window does not offer is kept, and drawn at once the window offers it.
@@ -109,6 +157,7 @@ impl Default for HorizonOptions {
             logout_rain: false,
             lock_hotbars: false,
             one_inventory: false,
+            inventory_sort: PackSort::Carried,
             scale: None,
             screen: StartScreen::default(),
             open: Vec::new(),
@@ -332,6 +381,7 @@ impl HorizonOptions {
                 "logout-rain" => o.logout_rain = parse_switch(value),
                 "lock-hotbars" => o.lock_hotbars = parse_switch(value),
                 "one-inventory" => o.one_inventory = parse_switch(value),
+                "inventory-sort" => o.inventory_sort = PackSort::from_word(value),
                 "font" => o.font = crate::typeface::Font::parse(value).unwrap_or_default(),
                 "text-size" => {
                     o.text_size = crate::typeface::parse_text_size(value).unwrap_or(1.0);
@@ -441,6 +491,7 @@ smooth-movement={}
         let _ = writeln!(text, "logout-rain={}", self.logout_rain);
         let _ = writeln!(text, "lock-hotbars={}", self.lock_hotbars);
         let _ = writeln!(text, "one-inventory={}", self.one_inventory);
+        let _ = writeln!(text, "inventory-sort={}", self.inventory_sort.word());
         let _ = writeln!(text, "text-size={}", self.text_size);
         if !self.chat_rain {
             text.push_str("chat-rain=false\n");

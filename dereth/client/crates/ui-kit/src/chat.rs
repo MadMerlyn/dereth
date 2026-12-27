@@ -64,7 +64,12 @@ pub enum LinkTarget {
     Name(String),
     /// Asks to open this web address in the browser.
     Web(String),
+    /// Nothing: the run only stands out, as the words before the player's own speech do.
+    Own,
 }
+
+/// The colour of the words before the player's own speech: an amber no name or web link is lit in.
+const OWN_INK: Argb = 0xFFFF_C23D;
 
 /// A link in a chat line: its first and last-plus-one character, and what clicking it does.
 pub type Link = (usize, usize, LinkTarget);
@@ -1302,8 +1307,12 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
                         .collect();
                     let w = p.measure(body, &shown);
                     let r = Rect::new(x, ly, w, lh);
-                    let over = ctx.over(&r);
-                    let lit = if over { 0xFFFF_F0B0 } else { 0xFFB0_D8FF };
+                    let over = *target != LinkTarget::Own && ctx.over(&r);
+                    let lit = match target {
+                        LinkTarget::Own => OWN_INK,
+                        _ if over => 0xFFFF_F0B0,
+                        _ => 0xFFB0_D8FF,
+                    };
                     p.text(&body.colour(lit), x, ly, &shown);
                     if let LinkTarget::Web(url) = target {
                         p.fill(Rect::new(x, ly + lh - 2.0 * k, w, k.max(1.0)), lit);
@@ -1316,6 +1325,8 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
                                 text: self.typing.clone().unwrap_or_default(),
                             },
                             LinkTarget::Web(url) => ChatEvent::OpenLink(url.clone()),
+                            // Never under the pointer, so never clicked.
+                            LinkTarget::Own => continue,
                         });
                     }
                     x += w;

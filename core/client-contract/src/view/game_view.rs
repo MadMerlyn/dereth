@@ -1082,6 +1082,12 @@ pub trait GameView: std::fmt::Debug {
         true
     }
 
+    /// What the item is worth in pyreals, the whole stack's; `0` when the client has not been
+    /// told.
+    fn item_value(&self, _item: ObjectId) -> u32 {
+        0
+    }
+
     /// What is marked, and for what.
     fn item_marks(&self) -> Vec<(ObjectId, crate::view::ItemMark)> {
         Vec::new()

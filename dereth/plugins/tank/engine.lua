@@ -2784,6 +2784,18 @@ local function pack_full()
 	return free ~= nil and free < S.get("MinFreeSlots")
 end
 
+-- The side pack loot goes to by its rule's action (SellPack, SalvagePack: 1 is the first side
+-- pack), while it has room; nil for the main pack. A field: the file is at its limit of locals.
+function E.loot_pack(action)
+	local setting = action == "sell" and "SellPack" or action == "salvage" and "SalvagePack"
+	local n = setting and S.get(setting) or 0
+	if n < 1 then return nil end
+	-- The main pack is first.
+	local p = game.inventory.packs()[n + 1]
+	if p == nil or (p.used or 0) >= (p.capacity or 0) then return nil end
+	return p.id
+end
+
 -- Whether a rule the profile matched takes the item from the corpse. Every rule's action does, as
 -- this plugin reads VTank's loot actions (VTank's own handling of Sell, Read and User rules is not
 -- published): Keep and Keep # rules keep it; a Salvage rule takes it to be salvaged; a Sell rule
@@ -2985,7 +2997,7 @@ function take_from(corpse, c)
 			else
 				local id, name, stack = item.id, item.name, item.stack
 				local from_corpse = not c.everything and not own_body and corpse.class == "Corpse"
-				local took, why2 = pawait(items.move(id))
+				local took, why2 = pawait(items.move(id, E.loot_pack(hit.action)))
 				if took then
 					if from_corpse then vendors.picked_up(id, name, stack) end
 					kept = kept + 1

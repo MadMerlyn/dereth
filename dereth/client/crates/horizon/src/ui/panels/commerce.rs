@@ -670,24 +670,22 @@ impl Windows {
         ));
         let my_rows: Vec<Row> = t.self_rows.iter().map(trade_row).collect();
         let their_rows: Vec<Row> = t.partner_rows.iter().map(trade_row).collect();
-        let _ = list(
-            p,
-            ctx,
-            mine,
-            &my_rows,
-            &state.looks,
-            None,
-            &mut self.trade_scroll.0,
-        );
-        let _ = list(
-            p,
-            ctx,
-            theirs,
-            &their_rows,
-            &state.looks,
-            None,
-            &mut self.trade_scroll.1,
-        );
+        // A click on either side selects the thing; a right or double click examines it, which
+        // is how what the other side offers is looked over.
+        let selected = state.target.as_ref().map(|t| t.id);
+        let (mine_scroll, their_scroll) = (&mut self.trade_scroll.0, &mut self.trade_scroll.1);
+        for (area, rows, scroll) in [
+            (mine, &my_rows, mine_scroll),
+            (theirs, &their_rows, their_scroll),
+        ] {
+            let pressed = list(p, ctx, area, rows, &state.looks, selected, scroll);
+            if let Some(row) = pressed.clicked.and_then(|i| rows.get(i)) {
+                out.requests.push(UiRequest::Select(row.item));
+            }
+            if let Some(row) = pressed.doubled.or(pressed.right).and_then(|i| rows.get(i)) {
+                out.requests.push(UiRequest::Examine(row.item));
+            }
+        }
         let ok = 0xFF7C_E07C;
         for (r, accepted) in [(mine, t.accepted), (theirs, t.partner_accepted)] {
             let s = if accepted { dim.colour(ok) } else { dim };

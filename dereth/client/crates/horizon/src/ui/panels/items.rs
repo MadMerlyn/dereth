@@ -59,7 +59,46 @@ pub fn gauge(item: &Item) -> Option<f32> {
     structure(item).filter(|_| d.structure < d.max_structure)
 }
 
+/// How full a thing that fills is (a salvage bag), or how much is left of one that is used up:
+/// its units in the tile's corner, over a gauge along its foot when it is not full.
+pub(super) fn structure_gauge(p: &mut Painter<'_>, r: Rect, it: &Item) {
+    if structure(it).is_none() {
+        return;
+    }
+    let k = p.scale;
+    // A framed bar thick enough to read, but not on a full one.
+    if let Some(full) = gauge(it) {
+        let bar = Rect::new(r.x + 3.0 * k, r.y + r.w - 9.0 * k, r.w - 6.0 * k, 6.0 * k);
+        p.fill(bar.inset(-k), STRUCTURE_TRACK);
+        p.fill(bar, 0xFF30_3030);
+        p.fill(Rect::new(bar.x, bar.y, bar.w * full, bar.h), STRUCTURE_FILL);
+    }
+    if let Some(d) = it.decoration.as_ref() {
+        let style = TextStyle::new(Family::Body, 11.0, 0xFFFF_FFFF).edge(0xFF00_0000);
+        p.text(
+            &style,
+            r.x + 3.0 * k,
+            r.y + 1.0 * k,
+            &d.structure.to_string(),
+        );
+    }
+}
+
 impl Windows {
+    /// What a mark key asks: the thing under the pointer, else the one selected, when it is one
+    /// that can be marked.
+    pub(crate) fn mark_request(&self, state: &GameState, asked: ItemMark) -> Option<UiRequest> {
+        let id = self
+            .hovered_item
+            .or_else(|| state.target.as_ref().map(|t| t.id))?;
+        let item = state
+            .pack
+            .iter()
+            .chain(state.side_packs.iter().flat_map(|(_, items)| items.iter()))
+            .find(|i| i.id == id)?;
+        super::pad_items::can_mark(state, item).then(|| super::pad_items::toggle_mark(item, asked))
+    }
+
     /// One item tile: drawn as the game composes it, and answering the pointer as its lists do.
     pub(super) fn item_tile(
         &mut self,
@@ -75,6 +114,9 @@ impl Windows {
             && item.is_some_and(|it| ctx.drag.as_ref().is_some_and(|d| d.item == it.id));
         let item = item.filter(|_| !carried);
         if let Some(it) = item {
+            if ctx.input.hover(&r) {
+                self.hovered_item = Some(it.id);
+            }
             if ctx.input.double_clicked(&r) {
                 // The first press of the pair started a drag that never moved; it goes.
                 *ctx.drag = None;
@@ -104,35 +146,13 @@ impl Windows {
                 }
                 p.outline(tile.inset(2.0 * r.w / 48.0), 2.0 * p.scale, frame);
             }
-            if waiting(it) {
+            if waiting(it) || it.offered {
                 p.fill(Rect::new(r.x, r.y, r.w, r.w), WAITING_WASH);
             }
             if state.target.as_ref().is_some_and(|t| t.id == it.id) {
                 kit::selected_tile(p, Rect::new(r.x, r.y, r.w, r.w));
             }
-            // How full a thing that fills is (a salvage bag), or how much is left of one that
-            // is used up: a gauge along the tile's foot.
-            if structure(it).is_some() {
-                let k = p.scale;
-                // A framed bar thick enough to read, but not on a full one, and what is left as
-                // a number over it.
-                if let Some(full) = gauge(it) {
-                    let bar = Rect::new(r.x + 3.0 * k, r.y + r.w - 9.0 * k, r.w - 6.0 * k, 6.0 * k);
-                    p.fill(bar.inset(-k), STRUCTURE_TRACK);
-                    p.fill(bar, 0xFF30_3030);
-                    p.fill(Rect::new(bar.x, bar.y, bar.w * full, bar.h), STRUCTURE_FILL);
-                }
-                if let Some(d) = it.decoration.as_ref() {
-                    let style = TextStyle::new(crate::art::Family::Body, 11.0, 0xFFFF_FFFF)
-                        .edge(0xFF00_0000);
-                    p.text(
-                        &style,
-                        r.x + 3.0 * k,
-                        r.y + 1.0 * k,
-                        &d.structure.to_string(),
-                    );
-                }
-            }
+            structure_gauge(p, r, it);
         }
         if pressed {
             if let Some(it) = item {
@@ -147,10 +167,7 @@ impl Windows {
                     } else {
                         ItemMark::Keep
                     };
-                    out.requests.push(UiRequest::MarkItems {
-                        items: vec![it.id],
-                        mark: (it.mark != Some(asked)).then_some(asked),
-                    });
+                    out.requests.push(super::pad_items::toggle_mark(it, asked));
                 } else {
                     *ctx.drag = Some(crate::ui::Drag {
                         item: it.id,

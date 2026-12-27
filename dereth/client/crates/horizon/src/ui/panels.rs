@@ -13,6 +13,7 @@ use dereth_client_contract::UiRequest;
 
 use crate::art::{Family, Sprite};
 use crate::draw::{Rect, WHITE};
+use crate::options::PackSort;
 use crate::ui::game::{GameState, Item};
 use crate::ui::input::vk;
 use crate::ui::kit::{self, Ctx, WindowState};
@@ -271,6 +272,22 @@ fn placeholder(mask: u32) -> Option<(&'static str, u32)> {
     })
 }
 
+/// `items` in the order `sort` shows them, those alike left as they lie.
+fn sorted(items: &[Item], sort: PackSort) -> Vec<&Item> {
+    let mut shown: Vec<&Item> = items.iter().collect();
+    let name = |i: &Item| i.name.to_lowercase();
+    let kind = |i: &Item| i.decoration.as_ref().map_or(0, |d| d.obj_type);
+    match sort {
+        PackSort::Carried => {}
+        PackSort::Type => shown.sort_by_cached_key(|i| (kind(i), name(i), i.wcid)),
+        PackSort::Name => shown.sort_by_cached_key(|i| (name(i), i.wcid)),
+        PackSort::Value => {
+            shown.sort_by_cached_key(|i| (std::cmp::Reverse(i.value), name(i)));
+        }
+    }
+    shown
+}
+
 /// The body parts what is worn in slot `mask` would cover, as clothing priority bits; `0` for a
 /// slot that no other piece's coverage can close.
 fn slot_covers(mask: u32) -> u32 {
@@ -373,6 +390,10 @@ pub struct Windows {
     pub focus_spell_details: bool,
     /// A thing to salvage, waiting for the salvage window the Ust was used to open.
     pub salvage_waiting: Option<dereth_primitives::ObjectId>,
+    /// The thing in a pack the pointer was last over, which a mark key marks.
+    pub hovered_item: Option<dereth_primitives::ObjectId>,
+    /// Marked things on their way out of the main pack.
+    pub stow: Option<pad_items::Stow>,
     /// A thing to put on once what is worn in its places has come off.
     pub equip_waiting: Option<pad_items::EquipWaiting>,
     /// A pack picked up with the pad to be put down at another place among the packs, and its
@@ -394,6 +415,8 @@ pub struct Windows {
     /// Whether the packs are in the Character window, under what is worn: the Inventory is then
     /// that window.
     pub one_inventory: bool,
+    /// The order the open pack is shown in.
+    pub pack_sort: PackSort,
     /// The screen's height in layout units, as last drawn.
     canvas_height: f32,
     /// Whether a window's text glitches as it opens.
@@ -876,6 +899,8 @@ impl Windows {
         out: &mut Outcome,
     ) {
         self.canvas_height = p.screen.1 / p.scale;
+        // Set again by the tile the pointer is over, if it is over one.
+        self.hovered_item = None;
         // Before anything the game holds open asks for its window.
         self.world.features = state.in_world.then_some(state.world_services.features);
         self.follow_examine(ctx, state, out);
@@ -1628,6 +1653,46 @@ impl Windows {
             Align::Left,
             name,
         );
+        // The order the pack is shown in, turned by the button at the heading's end.
+        let sort_w = 120.0 * k;
+        if kit::button(
+            p,
+            ctx,
+            Rect::new(body.right() - sort_w, body.y, sort_w, 22.0 * k),
+            &format!("Sort: {}", self.pack_sort.word()),
+            true,
+        ) {
+            out.settings.push((
+                "inventory-sort".to_owned(),
+                self.pack_sort.next().word().to_owned(),
+            ));
+            self.inventory_scroll = 0.0;
+        }
+        let shown = sorted(items, self.pack_sort);
+        // Marked things out of the main pack: into the side pack shown, or any with room.
+        let into = pack_id.filter(|_| self.inventory_bag > 0);
+        let marked = pad_items::stowable(state);
+        let ready = self.stow.is_none()
+            && !marked.is_empty()
+            && pad_items::stow_room(state, into).is_some();
+        if kit::button(
+            p,
+            ctx,
+            Rect::new(
+                body.right() - sort_w - 126.0 * k,
+                body.y,
+                120.0 * k,
+                22.0 * k,
+            ),
+            "Stow Marked",
+            ready,
+        ) {
+            self.stow = Some(pad_items::Stow {
+                into,
+                items: marked,
+                sent: None,
+            });
+        }
         let cols = 8;
         #[allow(clippy::cast_precision_loss)]
         let grid_w = cols as f32 * pitch;
@@ -1701,17 +1766,23 @@ impl Windows {
                 ctx.input.nav.note_hidden(rect);
                 break;
             }
+            let item = shown.get(i).copied();
             if let Some(pack) = pack_id {
+                // A drop on a thing is a drop where it lies in the pack, whatever order it is
+                // shown in: a stack dropped on its like still joins it.
+                let at = item.map_or(items.len(), |it| {
+                    items.iter().position(|x| x.id == it.id).unwrap_or(i)
+                });
                 ctx.drops.push((
                     rect,
-                    Some(Self::slot_drop(ctx, state, pack, items, i).into()),
+                    Some(Self::slot_drop(ctx, state, pack, items, at).into()),
                 ));
             }
             // The pad's focus starts on the first thing in the pack.
             if i == 0 {
                 ctx.input.nav.home(rect);
             }
-            self.item_tile(p, ctx, state, rect, items.get(i), out);
+            self.item_tile(p, ctx, state, rect, item, out);
         }
         p.list.pop_clip();
         // The splitter, while a stack is selected, wherever it is.
@@ -2083,7 +2154,8 @@ mod count_tests {
 mod slot_tests {
     //! Behaviour: none (experimental Horizon interface)
     use super::{
-        covering, placeholder, Item, HELD_SLOTS, LEFT_SLOTS, RIGHT_SLOTS, SIGIL_SLOTS, TOP_SLOTS,
+        covering, placeholder, sorted, Item, PackSort, HELD_SLOTS, LEFT_SLOTS, RIGHT_SLOTS,
+        SIGIL_SLOTS, TOP_SLOTS,
     };
     use dereth_rules::slots::loc;
 
@@ -2118,6 +2190,25 @@ mod slot_tests {
         assert_eq!(ours, doll);
         assert_eq!(slots_of(loc::CHEST_WEAR | loc::UPPER_ARM_WEAR), ["Shirt"]);
         assert_eq!(slots_of(loc::CHEST_ARMOR), ["Chest Armour"]);
+    }
+
+    #[test]
+    fn a_pack_is_shown_in_the_order_asked_for_and_kept_as_it_lies() {
+        let item = |name: &str, value| Item {
+            name: name.into(),
+            value,
+            ..Item::default()
+        };
+        let pack = [item("opal", 5), item("Dagger", 50), item("bread", 1)];
+        let names = |sort| {
+            sorted(&pack, sort)
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(PackSort::Carried), ["opal", "Dagger", "bread"]);
+        assert_eq!(names(PackSort::Name), ["bread", "Dagger", "opal"]);
+        assert_eq!(names(PackSort::Value), ["Dagger", "opal", "bread"]);
     }
 
     #[test]

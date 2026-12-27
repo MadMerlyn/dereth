@@ -131,6 +131,8 @@ W.PAGES = {
 		{ "CombineSalvage", "Combine salvage bags", "toggle" },
 		{ "AutoStack", "Stack", "toggle" },
 		{ "AutoCram", "Cram into side packs", "toggle" },
+		{ "SellPack", "Sell loot to side pack (0: main)", "number", { 0, 8, 1 } },
+		{ "SalvagePack", "Salvage loot to side pack (0: main)", "number", { 0, 8, 1 } },
 		{ "MinFreeSlots", "Pack full below (slots)", "number", { 0, 50, 1 } },
 		{ "OnFullPack", "When the pack is full", "choice", { "stop", "recall", "vendor", "keep" } },
 		{ "CorpseOpenTimeoutSeconds", "Open again after (s)", "number", { 1, 120, 1 } },

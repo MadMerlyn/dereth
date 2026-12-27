@@ -1111,7 +1111,9 @@ sell at a vendor (below); a Read rule's is read (used) once the corpse is done; 
 kept for the player.
 What a Sell rule takes is also marked (`items.mark`), so it shows gray in the Horizon pack, and
 what waits to be salvaged shows red. An item marked **Keep** is never sold, salvaged or drained
-by Tank, whatever the profile says.
+by Tank, whatever the profile says. **Sell loot to side pack** and **Salvage loot to side pack**
+(on **Loot**) put those into a side pack as they are picked up, 1 being the first; a full pack
+leaves them in the main one.
 
 **Salvage** [adv, tips, log 0.1.0.4, 0.3.0.11, 0.3.0.10]: what Salvage rules took is salvaged with
 the pack's salvaging tool (an Ust) once the corpse is looted and before the next one; an item

@@ -253,6 +253,11 @@ pub mod dereth {
     /// Tell the plugins the object under the pointer in the world, changing nothing else: no
     /// selection, no use. It has no default key.
     pub const PICK_FOR_PLUGINS: super::ActionId = super::ActionId(0x2000_000D);
+    /// Mark the item under the pointer, or selected, to be sold; again takes the mark off (the
+    /// Horizon interface). It has no default key.
+    pub const MARK_FOR_SALE: super::ActionId = super::ActionId(0x2000_000E);
+    /// The same, to keep it from being sold or salvaged automatically.
+    pub const MARK_TO_KEEP: super::ActionId = super::ActionId(0x2000_000F);
 
     /// The first of the keys the player gives plugins' commands: each of these actions stands for
     /// one command line of one plugin, which the plugin host keeps by the action's index. They have
@@ -730,6 +735,8 @@ pub mod names {
             super::dereth::MOVEMENT_HOLD_SIDESTEP.0,
             "MovementHoldSidestep",
         ),
+        (super::dereth::MARK_FOR_SALE.0, "MarkForSale"),
+        (super::dereth::MARK_TO_KEEP.0, "MarkToKeep"),
         (super::dereth::TOGGLE_TRADE_PANEL.0, "ToggleTradePanel"),
         (
             super::dereth::TOGGLE_SPELL_RESEARCH_PANEL.0,

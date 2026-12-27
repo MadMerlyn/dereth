@@ -345,6 +345,7 @@ impl HorizonUi {
         let resolved = crate::effects::resolved(self.options.text_glitch, since, self.time);
         self.windows.code_rain = self.options.code_rain;
         self.windows.one_inventory = self.options.one_inventory;
+        self.windows.pack_sort = self.options.inventory_sort;
         self.windows.text_glitch = self.options.text_glitch;
         match self.screen {
             Screen::Lobby | Screen::Entering | Screen::Creation => {
@@ -693,6 +694,20 @@ pub fn takes_action(action: u32) -> bool {
         || action == hud::ACTION_USE
         || action == hud::ACTION_NEXT_MONSTER
         || action == hud::ACTION_PREVIOUS_MONSTER
+        || mark_action(action).is_some()
+}
+
+/// The mark a key asks for.
+pub(crate) fn mark_action(action: u32) -> Option<dereth_client_contract::ItemMark> {
+    use dereth_client_contract::actions::dereth as own;
+    use dereth_client_contract::ItemMark;
+    if action == own::MARK_FOR_SALE.0 {
+        Some(ItemMark::Sell)
+    } else if action == own::MARK_TO_KEEP.0 {
+        Some(ItemMark::Keep)
+    } else {
+        None
+    }
 }
 
 /// The requests that put `spell_id` at `index` on a tab holding `rows`. A spell the tab already
