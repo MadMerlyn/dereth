@@ -370,6 +370,9 @@ function B.next_self(margin, base)
 			local lower = l >= m and on ~= nil and on > 0 and on < w.spell.level
 			if l < m or lower then
 				w.upgrade = lower and on or nil
+				w.why = lower and string.format("level %d is on, %d can be cast", on, w.spell.level)
+					or l <= 0 and "not on the character"
+					or string.format("%d s left, recast under %d", math.floor(l), math.floor(m))
 				-- Done once it has more than the usual margin left (not the earlier one).
 				w.margin = base or m
 				return w
@@ -717,6 +720,10 @@ function B.needed(idle)
 		w.key = w.key or w.family
 		w.tries = 0
 		B.step = w
+		-- Why a self buff is cast, for the log (a force buff casts everything).
+		if w.why ~= nil and B.force == nil then
+			B.note("buff: %s wanted: %s", w.spell.name, w.why)
+		end
 	elseif B.force ~= nil then
 		B.note("force buff: done, %d buffs cast", B.force.cast)
 		B.force = nil

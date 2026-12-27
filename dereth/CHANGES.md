@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Tank: the log says why each self buff is recast.
 - Tank: keeps the wand in hand while buffing instead of swapping back to your weapon between buffs.
 - Tank: BuffSpells set to "none" means the default self buffs, not no self buffs.
 - Horizon: with a vendor or trade window open, Shift+click an item in your packs to add it to the sell list or your offer.
