@@ -2964,6 +2964,20 @@ impl Backend {
         self.save();
     }
 
+    /// Give a saved account the name it is listed by beside its world; an empty one takes it away.
+    pub fn set_account_label(&mut self, slug: &str, username: &str, label: &str) {
+        let label = label.trim();
+        if let Some(a) = self
+            .state
+            .accounts
+            .iter_mut()
+            .find(|a| a.world_slug == slug && a.username.eq_ignore_ascii_case(username))
+        {
+            a.label = (!label.is_empty()).then(|| label.to_owned());
+        }
+        self.save();
+    }
+
     pub fn set_remember(&mut self, slug: &str, username: &str, remember: bool) {
         if !remember {
             self.forget_secret(&target(slug, username));
@@ -7422,6 +7436,24 @@ mod tests {
         );
         let (saved, _) = LauncherState::load(&dir.join("state"));
         assert_eq!(saved.recent.len(), 1, "and the history on disk with it");
+    }
+
+    /// A name given to a saved account is kept with it, on disk too, and an empty one removes it.
+    #[test]
+    fn a_saved_account_keeps_the_name_the_player_gives_it() {
+        let (mut b, dir) = backend("account-label");
+        b.state.upsert_account(Account {
+            world_slug: "eulmore".into(),
+            username: "Player".into(),
+            label: None,
+            remember: false,
+            created_by_launcher: false,
+        });
+        b.set_account_label("eulmore", "player", "  Second  ");
+        let (saved, _) = LauncherState::load(&dir.join("state"));
+        assert_eq!(saved.accounts[0].label.as_deref(), Some("Second"));
+        b.set_account_label("eulmore", "Player", " ");
+        assert_eq!(b.state.accounts[0].label, None);
     }
 
     /// The first start asks which interface the Dereth client plays in, until the launcher keeps

@@ -1738,6 +1738,19 @@ function sameCombo(a, b) {
     && a.client === b.client && (a.client !== "dereth" || (a.dat_set_id ?? null) === (b.dat_set_id ?? null));
 }
 
+// The name the player gave a saved account, if any.
+function accountLabel(slug, account) {
+  const name = (account ?? "").toLowerCase();
+  return ui.snap.state.accounts.find((a) => a.world_slug === slug && a.username.toLowerCase() === name)?.label ?? "";
+}
+
+// A world's name, followed by the account's own name where it has one.
+function worldTitle(slug, account) {
+  const world = worldBy(slug)?.name ?? slug;
+  const label = accountLabel(slug, account);
+  return label ? `${world} - ${label}` : world;
+}
+
 // Every favourite, then the recent combinations that are not favourites.
 function homeEntries() {
   const s = ui.snap.state;
@@ -1771,7 +1784,7 @@ function home() {
         : `<button class="btn icon-btn" data-fav="${i}" title="Add to favorites">☆</button>`;
       return `<div class="row ${i === ui.homeSel ? "sel" : ""} ${e.fav ? "fav" : ""}" data-home="${i}" data-dbl-home="${i}">
           ${bead(w?.state ?? "unknown")}
-          <div class="grow"><div class="name">${esc(w?.name ?? e.world_slug)}</div>
+          <div class="grow"><div class="name">${esc(worldTitle(e.world_slug, e.account))}</div>
           <div class="sub">${esc(e.account || "no account yet")} · ${esc(clientShort(e.client))} · ${esc(era)}</div></div>
           <div class="end">${w ? playersCount(w, end) : esc(end)}</div>
           <div class="pin">${pin}</div>
@@ -1779,7 +1792,7 @@ function home() {
     }).join("") + `</div>`;
   }
   const runningLine = running.length
-    ? `<p class="small good">Running: ${running.map((r) => `${esc(worldBy(r.world_slug)?.name ?? r.world_slug)} / ${esc(r.account)}`).join(", ")}</p>`
+    ? `<p class="small good">Running: ${running.map((r) => `${esc(worldTitle(r.world_slug, r.account))} / ${esc(r.account)}`).join(", ")}</p>`
     : "";
   // A launcher from Auberean's package fetches Dereth's client when it is first wanted, and one from
   // Dereth's Auberean; Asheron's Call 2 plays over the player's own install, chosen here first.
@@ -2154,7 +2167,7 @@ function worldPage() {
   const accountField = f.adding
     ? `<div class="pair"><input id="acct-name" class="field" autocomplete="off" placeholder="account name" value="${esc(f.account)}">
         ${w.view.accounts.length ? `<button class="btn" data-act="known-accounts">Known accounts</button>` : ""}</div>`
-    : `<div class="pair"><select id="account" class="field">${w.view.accounts.map((a) => `<option ${a.username === f.account ? "selected" : ""}>${esc(a.username)}</option>`).join("")}</select>
+    : `<div class="pair"><select id="account" class="field">${w.view.accounts.map((a) => `<option value="${esc(a.username)}" ${a.username === f.account ? "selected" : ""}>${esc(a.username)}${a.label ? ` (${esc(a.label)})` : ""}</option>`).join("")}</select>
         <button class="btn" data-act="add-account">+ Add account</button></div>`;
   const note = worldNotice();
 
@@ -2791,7 +2804,8 @@ function accounts() {
       : shown === null ? `<div class="sub muted">No password is saved for it.</div>`
       : `<div class="sub"><span class="addr">${esc(shown)}</span> <button class="btn mini-btn" data-copy="${esc(shown)}">Copy</button></div>`;
     const show = ac2Realm && offered("kept_passwords") ? `<button class="btn" data-show-password="${i}">${shown === undefined ? "Show password" : "Hide password"}</button>` : "";
-    return `<div class="row static"><div class="grow"><div class="name">${esc(worldBy(a.world_slug)?.name ?? a.world_slug)} · ${esc(a.username)}</div>${password}</div>
+    return `<div class="row static"><div class="grow"><div class="name">${esc(worldTitle(a.world_slug, a.username))} · ${esc(a.username)}</div>${password}</div>
+        <input id="account-label-${i}" class="field mini-field" data-account-label="${i}" maxlength="40" value="${esc(ui.labelDraft?.[i] ?? a.label ?? "")}" placeholder="Name (optional)" aria-label="Name for this account">
         ${show}<button class="btn" data-forget-account="${i}" title="Forget this account">Forget</button></div>`;
   }).join("") || `<p class="muted">No accounts yet. They are added the first time you sign in to a world.</p>`;
   return `<div class="column wide" style="height:100%">
@@ -3597,6 +3611,8 @@ document.addEventListener("dblclick", async (ev) => {
 document.addEventListener("input", (ev) => {
   const t = ev.target;
   if (t.id === "search") { ui.search = t.value; render(); return; }
+  // Kept while it is typed, so a redraw does not lose it.
+  if (t.dataset.accountLabel) { (ui.labelDraft ??= {})[t.dataset.accountLabel] = t.value; return; }
   if (ui.addServer && t.id.startsWith("srv-")) { ui.addServer[t.id.slice(4)] = t.value; return; }
   if (t.id === "art-source") {
     const was = !ui.art.add.trim();
@@ -3649,6 +3665,13 @@ document.addEventListener("change", async (ev) => {
   }
   if (ui.addServer && (t.id === "srv-ruleset" || t.id === "srv-emulator" || t.id === "srv-era")) { ui.addServer[t.id.slice(4)] = t.value; return; }
   if (t.id === "world-era") { await act("set_custom_world_era", { slug: t.dataset.slug, era: t.value || null }); return; }
+  if (t.dataset?.accountLabel) {
+    const i = t.dataset.accountLabel;
+    const a = ui.snap.state.accounts[Number(i)];
+    if (ui.labelDraft) delete ui.labelDraft[i];
+    if (a) await act("set_account_label", { slug: a.world_slug, username: a.username, label: t.value });
+    return;
+  }
   if (t.id === "discord-presence") { await act("set_discord_presence", { on: t.checked }); return; }
   if (t.dataset?.retailFix) { await act("set_retail_fix", { name: t.dataset.retailFix, on: t.checked }); return; }
   if (t.id === "update-components") { await act("set_update_components", { on: t.checked }); return; }

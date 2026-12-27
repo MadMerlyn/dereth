@@ -728,6 +728,11 @@ fn forget_account(b: State<'_, Shared>, slug: String, username: String) {
 }
 
 #[tauri::command]
+fn set_account_label(b: State<'_, Shared>, slug: String, username: String, label: String) {
+    lock(&b).set_account_label(&slug, &username, &label);
+}
+
+#[tauri::command]
 fn set_remember(b: State<'_, Shared>, slug: String, username: String, remember: bool) {
     lock(&b).set_remember(&slug, &username, remember);
 }
@@ -1415,6 +1420,7 @@ fn main() {
             remove_favourite,
             set_world_favorite,
             forget_account,
+            set_account_label,
             set_remember,
             forget_all_passwords,
             forget_all_accounts,

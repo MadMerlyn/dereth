@@ -979,6 +979,7 @@
       if (favorite) state.favorite_worlds.push(slug);
     },
     forget_account: ({ slug, username }) => { state.accounts = state.accounts.filter((a) => !(a.world_slug === slug && a.username === username)); vault.delete(`${slug}/${username}`); },
+    set_account_label: ({ slug, username, label }) => { const a = state.accounts.find((x) => x.world_slug === slug && x.username === username); if (a) a.label = label.trim() || null; },
     set_remember: ({ slug, username, remember }) => { const a = state.accounts.find((x) => x.world_slug === slug && x.username === username); if (a) a.remember = remember; if (!remember) vault.delete(`${slug}/${username}`); },
     forget_all_passwords: () => { vault.clear(); state.accounts.forEach((a) => (a.remember = false)); },
     forget_all_accounts: () => { vault.clear(); state.accounts = []; state.favourites = []; state.recent = []; },

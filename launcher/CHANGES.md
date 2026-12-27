@@ -9,6 +9,7 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+- Give a saved account a name on the Accounts page, and it is listed beside its world.
 
 ## 0.5.23 (2026-12-24)
 
