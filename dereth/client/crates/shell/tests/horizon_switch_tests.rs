@@ -188,7 +188,7 @@ impl Client {
         );
         assert_eq!(
             self.app.hud.horizon_active,
-            shell == Interface::Horizon,
+            shell.plays_as() == Interface::Horizon,
             "the HUD's Horizon receivers follow the shell"
         );
         shell
@@ -296,6 +296,51 @@ fn the_horizon_choice_comes_up_on_its_own_art_with_nothing_to_build_first() {
         c.frame();
     }
     assert_eq!(c.shown(), Interface::Horizon);
+    c.finish();
+    let _ = std::fs::remove_dir_all(&state);
+}
+
+#[test]
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn phosphor_and_horizon_take_each_other_s_place_and_keep_settings_of_their_own() {
+    let state = std::env::temp_dir().join(format!("dereth-switch-phosphor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).expect("a scratch settings folder");
+    let mut c = Client::new(&state);
+    for to in [
+        Interface::Phosphor,
+        Interface::Horizon,
+        Interface::Phosphor,
+        Interface::Modern,
+        Interface::Phosphor,
+        Interface::Modern,
+        Interface::Horizon,
+    ] {
+        c.choose(to);
+        for _ in 0..3 {
+            c.frame();
+        }
+        assert_eq!(c.shown(), to);
+        if to == Interface::Modern {
+            continue;
+        }
+        let ui = &c.shell.horizon.ui.as_ref().expect("brought up").ui;
+        let phosphor = to == Interface::Phosphor;
+        assert_eq!(ui.options.console, phosphor);
+        assert_eq!(
+            ui.art.skin().blocks().is_some(),
+            phosphor,
+            "each is drawn with its own skin"
+        );
+        assert_eq!(
+            ui.hud
+                .settings_dir
+                .as_deref()
+                .is_some_and(|d| d.ends_with("phosphor")),
+            phosphor
+        );
+        assert!(c.shell.horizon.next.is_none());
+    }
     c.finish();
     let _ = std::fs::remove_dir_all(&state);
 }

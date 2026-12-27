@@ -51,11 +51,23 @@ pub enum Interface {
     Classic,
     /// Horizon, the client's own interface.
     Horizon,
+    /// Phosphor: Horizon arranged and drawn as a terminal.
+    Phosphor,
 }
 
 impl Interface {
     /// Every interface, in the order the options list them.
-    pub const ALL: [Self; 3] = [Self::Modern, Self::Classic, Self::Horizon];
+    pub const ALL: [Self; 4] = [Self::Modern, Self::Classic, Self::Horizon, Self::Phosphor];
+
+    /// The interface whose rows, keys and rules this one has: its own, but Phosphor's, which are
+    /// Horizon's.
+    #[must_use]
+    pub const fn plays_as(self) -> Self {
+        match self {
+            Self::Phosphor => Self::Horizon,
+            own => own,
+        }
+    }
 
     /// The preference value.
     #[must_use]
@@ -64,6 +76,7 @@ impl Interface {
             Self::Modern => 0,
             Self::Classic => 1,
             Self::Horizon => 2,
+            Self::Phosphor => 3,
         }
     }
 
@@ -73,6 +86,7 @@ impl Interface {
         match v {
             1 => Self::Classic,
             2 => Self::Horizon,
+            3 => Self::Phosphor,
             _ => Self::Modern,
         }
     }
@@ -84,6 +98,7 @@ impl Interface {
             Self::Modern => "Modern",
             Self::Classic => "Classic",
             Self::Horizon => "Horizon",
+            Self::Phosphor => "Phosphor",
         }
     }
 
@@ -368,7 +383,12 @@ mod tests {
             rows.iter()
                 .map(|r| (r.label.as_str(), r.value))
                 .collect::<Vec<_>>(),
-            [("Modern", 0), ("Classic", 1), ("Horizon", 2)]
+            [
+                ("Modern", 0),
+                ("Classic", 1),
+                ("Horizon", 2),
+                ("Phosphor", 3)
+            ]
         );
     }
 

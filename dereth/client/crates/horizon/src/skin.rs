@@ -38,15 +38,12 @@ pub fn folder(settings: &Path, name: &str) -> Option<PathBuf> {
     is_name(name).then(|| settings.join(FOLDER).join(name))
 }
 
-fn read(dir: &Path, name: &str) -> Option<Vec<u8>> {
-    files::read(&dir.join(name))
-        .ok()
-        .filter(|b| b.len() <= LARGEST)
-}
+/// A skin's file by its name, wherever the skin is kept.
+type Read<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
 /// The pieces in `dir`: its atlases, with its own manifest or laid out as the client's are.
-fn pieces(dir: &Path, own: &Pieces) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let written = read(dir, MANIFEST);
+fn pieces(read: Read<'_>, own: &Pieces) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let written = read(MANIFEST);
     let manifest = match &written {
         Some(bytes) => Manifest::parse(bytes)?,
         None => Manifest::parse(own.get(MANIFEST).ok_or("the client has no pieces")?)?,
@@ -67,7 +64,7 @@ fn pieces(dir: &Path, own: &Pieces) -> Result<Vec<(String, Vec<u8>)>, String> {
     }
     let mut out = Vec::new();
     for (path, right, bottom) in atlases {
-        let Some(bytes) = read(dir, &path) else {
+        let Some(bytes) = read(&path) else {
             // Laid out as the client's, an atlas the skin lacks is the client's own.
             if written.is_none() {
                 continue;
@@ -85,8 +82,8 @@ fn pieces(dir: &Path, own: &Pieces) -> Result<Vec<(String, Vec<u8>)>, String> {
 }
 
 /// The fonts in `dir`: a table and every glyph page it counts.
-fn fonts(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let Some(table) = read(dir, FONTS) else {
+fn fonts(read: Read<'_>) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let Some(table) = read(FONTS) else {
         return Ok(Vec::new());
     };
     let parsed = FontTable::parse(&table)?;
@@ -105,7 +102,7 @@ fn fonts(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
         let path = u16::try_from(page)
             .map(font_page_path)
             .map_err(|_| format!("{FONTS} counts too many pages"))?;
-        let bytes = read(dir, &path).ok_or_else(|| format!("{path} is missing"))?;
+        let bytes = read(&path).ok_or_else(|| format!("{path} is missing"))?;
         decode_png(&bytes).map_err(|e| format!("{path}: {e}"))?;
         out.push((path, bytes));
     }
@@ -116,10 +113,95 @@ fn fonts(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
 /// why.
 #[must_use]
 pub fn over(own: &Pieces, dir: &Path) -> (Pieces, Vec<String>) {
+    let read = |name: &str| {
+        files::read(&dir.join(name))
+            .ok()
+            .filter(|b| b.len() <= LARGEST)
+    };
+    laid_over(own, &read, &dir.display().to_string())
+}
+
+/// The Phosphor skin's files, which the client carries for the interface of that name. The page
+/// in a browser fetches its art instead and carries none.
+#[cfg(not(target_arch = "wasm32"))]
+const PHOSPHOR: &[(&str, &[u8])] = &[
+    (
+        "atlas-1-0.png",
+        include_bytes!("../../../../../skins/Phosphor/atlas-1-0.png"),
+    ),
+    (
+        "atlas-2-0.png",
+        include_bytes!("../../../../../skins/Phosphor/atlas-2-0.png"),
+    ),
+    (
+        "atlas-3-0.png",
+        include_bytes!("../../../../../skins/Phosphor/atlas-3-0.png"),
+    ),
+    (
+        "atlas-4-0.png",
+        include_bytes!("../../../../../skins/Phosphor/atlas-4-0.png"),
+    ),
+    (
+        "atlas-4-1.png",
+        include_bytes!("../../../../../skins/Phosphor/atlas-4-1.png"),
+    ),
+    (
+        "font-0.png",
+        include_bytes!("../../../../../skins/Phosphor/font-0.png"),
+    ),
+    (
+        "font-1.png",
+        include_bytes!("../../../../../skins/Phosphor/font-1.png"),
+    ),
+    (
+        "font-2.png",
+        include_bytes!("../../../../../skins/Phosphor/font-2.png"),
+    ),
+    (
+        "font-3.png",
+        include_bytes!("../../../../../skins/Phosphor/font-3.png"),
+    ),
+    (
+        "font-4.png",
+        include_bytes!("../../../../../skins/Phosphor/font-4.png"),
+    ),
+    (
+        "font-5.png",
+        include_bytes!("../../../../../skins/Phosphor/font-5.png"),
+    ),
+    (
+        "fonts.json",
+        include_bytes!("../../../../../skins/Phosphor/fonts.json"),
+    ),
+    (
+        "manifest.json",
+        include_bytes!("../../../../../skins/Phosphor/manifest.json"),
+    ),
+    (
+        "skin.json",
+        include_bytes!("../../../../../skins/Phosphor/skin.json"),
+    ),
+];
+#[cfg(target_arch = "wasm32")]
+const PHOSPHOR: &[(&str, &[u8])] = &[];
+
+/// `own`, the client's art, with the Phosphor skin it carries over it.
+#[must_use]
+pub fn phosphor(own: &Pieces) -> (Pieces, Vec<String>) {
+    let read = |name: &str| {
+        PHOSPHOR
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, bytes)| bytes.to_vec())
+    };
+    laid_over(own, &read, "this client")
+}
+
+fn laid_over(own: &Pieces, read: Read<'_>, place: &str) -> (Pieces, Vec<String>) {
     let mut art = own.clone();
     let mut left_out = Vec::new();
     let mut taken = 0;
-    for part in [pieces(dir, own), fonts(dir)] {
+    for part in [pieces(read, own), fonts(read)] {
         match part {
             Ok(files) => {
                 for (name, bytes) in files {
@@ -130,7 +212,7 @@ pub fn over(own: &Pieces, dir: &Path) -> (Pieces, Vec<String>) {
             Err(why) => left_out.push(why),
         }
     }
-    if let Some(bytes) = read(dir, SKIN) {
+    if let Some(bytes) = read(SKIN) {
         match Skin::parse(&bytes) {
             Ok(_) => {
                 art.insert(SKIN, bytes);
@@ -140,7 +222,7 @@ pub fn over(own: &Pieces, dir: &Path) -> (Pieces, Vec<String>) {
         }
     }
     if taken == 0 && left_out.is_empty() {
-        left_out.push(format!("{} holds no skin", dir.display()));
+        left_out.push(format!("{place} holds no skin"));
     }
     (art, left_out)
 }
@@ -241,6 +323,20 @@ mod tests {
             crate::options::HorizonOptions::parse("skin=../x").skin,
             None
         );
+    }
+
+    #[test]
+    fn the_phosphor_interface_carries_the_whole_of_its_skin() {
+        let (art, left_out) = phosphor(&own());
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../skins/Phosphor");
+        for file in std::fs::read_dir(folder).unwrap().flatten() {
+            let name = file.file_name().into_string().unwrap();
+            if !name.ends_with(".txt") {
+                let bytes = std::fs::read(file.path()).unwrap();
+                assert_eq!(art.get(&name), Some(&bytes[..]), "{name}");
+            }
+        }
     }
 
     /// The skins the repository carries are whole: nothing of them is left out, every piece the

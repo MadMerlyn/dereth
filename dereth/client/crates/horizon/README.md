@@ -74,6 +74,15 @@ the default, picks the largest step the window offers, up to 200%: 100% at 1080p
 and 200% on a 4K monitor. A chosen step the window doesn't offer is kept, and Auto's is used until
 the window offers it again.
 
+## Phosphor
+
+Phosphor is this interface arranged as a terminal's framed boxes (`src/ui/hud/console.rs`) and
+drawn in the Phosphor skin, which the client carries. It is a choice of interface of its own and
+plays with Horizon's keys. Its settings, its HUD layouts and its remembered looks are in the
+`phosphor` folder beside the preferences, starting from Horizon's settings; `skin=Phosphor Amber`
+in its `horizon.txt` lays another skin over its own, and `chat-rain=false` stops the glyphs that
+fall beside the chat.
+
 ## Skins
 
 A skin is a folder in the `skins` folder beside the preferences, chosen by a `skin=<folder's name>`

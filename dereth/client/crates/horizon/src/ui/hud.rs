@@ -23,6 +23,7 @@ use crate::ui::paint::{Align, Painter, TextStyle};
 use crate::ui::panels::{WindowId, Windows};
 use crate::ui::Outcome;
 
+pub mod console;
 pub mod cross;
 mod lamps;
 pub mod pad;
@@ -66,6 +67,8 @@ pub struct Hud {
     /// When the player's level last changed, for the banner.
     level_seen: u32,
     level_banner_at: Option<f64>,
+    /// The elements stand as Phosphor arranges them ([`console`]).
+    pub console: bool,
     /// Where the player has put each element.
     pub layout: crate::ui::layout::HudLayout,
     /// The elements a plugin hides ([`crate::retail_ui`]), by their layout names.
@@ -624,20 +627,28 @@ impl Hud {
             p.art.set_glitch(glitch);
         });
         self.log.dock = self.layout.map_rect("chat", self.log.dock, p.scale);
-        element!("parameter", self.parameter_bar(p, ctx, state));
-        element!("stance", self.stance_gauge(p, ctx, state, out));
         self.drop_slots.clear();
+        let foot = self.console && ctx.input.pad.mode.is_none();
+        if foot {
+            element!("foot", self.console_foot(p, ctx, state, out));
+        } else {
+            element!("parameter", self.parameter_bar(p, ctx, state));
+            element!("stance", self.stance_gauge(p, ctx, state, out));
+        }
         // In gamepad mode the cross hotbars stand where the shortcut bar would.
         if ctx.input.pad.mode.is_some() {
             self.cross_bars(p, ctx, state, out);
-        } else {
+        } else if !foot {
             element!("hotbars", self.hotbars(p, ctx, state, out));
         }
         element!("jump", self.jump_bar(p, state));
         let placed: Vec<(Rect, u32)> = self
             .drop_slots
             .iter()
-            .map(|(r, s)| (self.layout.map_rect("hotbars", *r, p.scale), *s))
+            .map(|(r, s)| {
+                let name = if foot { "foot" } else { "hotbars" };
+                (self.layout.map_rect(name, *r, p.scale), *s)
+            })
             .collect();
         self.drop_slots = placed;
         element!("exp", self.exp_bar(p, ctx, state));
@@ -847,9 +858,9 @@ impl Hud {
         p.text(&number, x + 152.0 * k - w, top, &n);
     }
 
-    fn parameter_bar(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, state: &GameState) {
-        let k = p.scale;
-        let (sw, sh) = p.screen;
+    /// Follow health, mana and stamina: a drop shows at once, and the lighter chunk behind it
+    /// catches up.
+    fn follow_vitals(&mut self, ctx: &Ctx<'_>, state: &GameState) {
         let targets = [
             state.health.ratio(),
             state.mana.ratio(),
@@ -858,13 +869,18 @@ impl Hud {
         #[allow(clippy::cast_possible_truncation)]
         let step = (ctx.dt as f32 * 1.5).min(1.0);
         for (shown, target) in self.shown.iter_mut().zip(targets) {
-            // A drop shows at once; the lighter chunk behind it catches up.
             *shown = if target < *shown {
                 (*shown - step * 0.6).max(target)
             } else {
                 target
             };
         }
+    }
+
+    fn parameter_bar(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, state: &GameState) {
+        let k = p.scale;
+        let (sw, sh) = p.screen;
+        self.follow_vitals(ctx, state);
         let total = 3.0 * 164.0 * k;
         let x0 = sw / 2.0 - total / 2.0;
         // Centred along the foot of the screen, under the hotbars.
@@ -1057,12 +1073,23 @@ impl Hud {
             8 => "Magic",
             _ => "Combat",
         };
+        let pad = ctx.input.pad.mode.is_some();
+        // Phosphor's row of them, in its box.
+        let row = (self.console && !pad).then(|| {
+            console::Boxes::new(p.screen, k)
+                .stance(state.combat_mode == dereth_client_contract::combat_mode::MAGIC)
+        });
         // Above the spell bar's place (and the jump bar over it), whatever stance.
-        let toggle = Rect::new(
-            sw / 2.0 + 12.0 * k - 75.0 * k,
-            sh - 198.0 * k,
-            150.0 * k,
-            30.0 * k,
+        let toggle = row.map_or_else(
+            || {
+                Rect::new(
+                    sw / 2.0 + 12.0 * k - 75.0 * k,
+                    sh - 198.0 * k,
+                    150.0 * k,
+                    30.0 * k,
+                )
+            },
+            |(toggle, _, _)| toggle,
         );
         let label = if peace { "Peace" } else { combat };
         if kit::button(p, ctx, toggle, label, true) {
@@ -1084,8 +1111,9 @@ impl Hud {
         // As thick as the jump bar.
         // With the pad, the cross hotbars hold the attack heights, and the power bar sits
         // narrower between their halves, level with the middle of their bottom slots.
-        let pad = ctx.input.pad.mode.is_some();
-        let bar = if pad {
+        let bar = if let Some((_, bar, _)) = row {
+            bar
+        } else if pad {
             Rect::new(
                 sw / 2.0 + 12.0 * k - 90.0 * k,
                 sh - 98.0 * k,
@@ -1145,11 +1173,16 @@ impl Hud {
         let heights = [(3, "Low"), (2, "Medium"), (1, "High")];
         for (i, (h, name)) in heights.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
-            let b = Rect::new(
-                bar.right() - (3.0 - i as f32) * (bw + gap) + gap,
-                bar.bottom() + 6.0 * k,
-                bw,
-                bh,
+            let b = row.map_or_else(
+                || {
+                    Rect::new(
+                        bar.right() - (3.0 - i as f32) * (bw + gap) + gap,
+                        bar.bottom() + 6.0 * k,
+                        bw,
+                        bh,
+                    )
+                },
+                |(_, _, heights)| heights[i],
             );
             let on = state.combat_bar.requested_attack_height == *h;
             if kit::button_lit(p, ctx, b, name, true, on) {
@@ -1213,7 +1246,12 @@ impl Hud {
         // Above the stance button, in every stance and with the keyboard or the pad alike.
         // The hotbars' slots span twelve of 46 units, centred 12 units right of the middle.
         let w = 12.0 * 46.0 * k * 1.2;
-        let bar = Rect::new(sw / 2.0 + 12.0 * k - w / 2.0, sh - 222.0 * k, w, 16.0 * k);
+        let bar = if self.console {
+            console::Boxes::new(p.screen, k)
+                .jump(state.combat_mode == dereth_client_contract::combat_mode::MAGIC)
+        } else {
+            Rect::new(sw / 2.0 + 12.0 * k - w / 2.0, sh - 222.0 * k, w, 16.0 * k)
+        };
         let fill = power.clamp(0.0, 1.0);
         if !kit::own_gauge(p, bar, fill, 0xFFE8_B84A) {
             p.fill(bar, 0x60FF_FFFF);
@@ -1243,15 +1281,25 @@ impl Hud {
         // The spell bar is up only while the character fights with magic, as the game's spell
         // bar is.
         let magic = state.combat_mode == dereth_client_contract::combat_mode::MAGIC;
-        let bars: &[(f32, u32)] = if magic {
-            &[(sh - 86.0 * k, 1), (sh - 134.0 * k, 2)]
+        let (x0, first) = if self.console {
+            console::Boxes::new(p.screen, k).slots(magic)
         } else {
-            &[(sh - 86.0 * k, 1)]
+            (x0, sh - 86.0 * k)
+        };
+        let bars: &[(f32, u32)] = if magic {
+            &[(first, 1), (first - 48.0 * k, 2)]
+        } else {
+            &[(first, 1)]
         };
         let small = TextStyle::new(Family::Numerals, 10.0, 0xFFFF_FFFF).edge(0xFF00_0000);
         let number = TextStyle::new(Family::Numerals, 14.0, 0xFFEE_E1C5).edge(0xFF00_0000);
-        // The padlock, beside the shortcut bar's number.
-        let lock = Rect::new(x0 - 44.0 * k, sh - 86.0 * k + 8.0 * k, 16.0 * k, 22.0 * k);
+        // The padlock, beside the shortcut bar's number; in Phosphor's box, which shows no
+        // number, at the box's edge.
+        let lock = if self.console {
+            Rect::new(x0 - 21.0 * k, first + 11.0 * k, 16.0 * k, 22.0 * k)
+        } else {
+            Rect::new(x0 - 44.0 * k, sh - 86.0 * k + 8.0 * k, 16.0 * k, 22.0 * k)
+        };
         let over = ctx.input.hover(&lock);
         let ink: Argb = match (self.lock_hotbars, over) {
             (_, true) => 0xFFFF_FFFF,
@@ -1333,7 +1381,7 @@ impl Hud {
                     Align::Centre,
                     &(self.spell_tab + 1).to_string(),
                 );
-            } else {
+            } else if !self.console {
                 p.text_in(
                     &number,
                     Rect::new(x0 - 24.0 * k, y, 20.0 * k, slot),
@@ -1557,6 +1605,10 @@ impl Hud {
 
     fn exp_bar(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, state: &GameState) {
         use dereth_ui_kit::hud::{experience_band, experience_band_rect, Experience};
+        if self.console {
+            self.console_experience(p, ctx, state);
+            return;
+        }
         // Centred along the top of the screen, its figures above it, clear of the server line at
         // the top right.
         let bar = experience_band_rect(p.screen, p.scale, 290.0);
@@ -1598,10 +1650,25 @@ impl Hud {
         };
         let k = p.scale;
         let (sw, _) = p.screen;
-        let w = 440.0 * k;
-        let x = sw / 2.0 - w / 2.0 + 60.0 * k;
-        // Under the experience bar.
-        let y = 68.0 * k;
+        // An object's picture before the bar, as the game's item lists compose it, on its own
+        // tile and with no slot frame; a creature or a person shows none.
+        let icon = t
+            .look
+            .as_ref()
+            .and_then(|i| p.art.ac_item(i))
+            .or_else(|| t.icon.and_then(|d| p.art.ac_icon(d)))
+            .filter(|_| t.relation == Relation::Object);
+        // Under the experience bar, the picture hung before it; or in Phosphor's box, the picture
+        // inside it.
+        let (x, y, w) = if self.console {
+            let r = console::Boxes::new(p.screen, k).target();
+            console::framed(p, r);
+            let hung = if icon.is_some() { 52.0 * k } else { 0.0 };
+            (r.x + 15.0 * k + hung, r.y + 44.0 * k, r.w - 30.0 * k - hung)
+        } else {
+            let w = 440.0 * k;
+            (sw / 2.0 - w / 2.0 + 60.0 * k, 68.0 * k, w)
+        };
         let name_colour: Argb = match t.relation {
             Relation::Hostile => 0xFFF3_D36C,
             Relation::Engaged => 0xFFFF_7B52,
@@ -1615,7 +1682,7 @@ impl Hud {
             label = format!("Lv{l} {label}");
         }
         p.text(&name, x, y - 26.0 * k, &label);
-        let bar = Rect::new(x, y, w, 14.0 * k);
+        let bar = Rect::new(x, y, w, if self.console { 26.0 } else { 14.0 } * k);
         if let Some((full, s)) = target_health(t) {
             let fill: Argb = match t.relation {
                 Relation::Hostile | Relation::Engaged => 0xFFD6_4B3A,
@@ -1626,14 +1693,6 @@ impl Hud {
             let pw = p.measure(&pct, &s);
             p.text(&pct, bar.right() - pw, y - 22.0 * k, &s);
         }
-        // An object's picture before the bar, as the game's item lists compose it, on its own
-        // tile and with no slot frame; a creature or a person shows none.
-        let icon = t
-            .look
-            .as_ref()
-            .and_then(|i| p.art.ac_item(i))
-            .or_else(|| t.icon.and_then(|d| p.art.ac_icon(d)))
-            .filter(|_| t.relation == Relation::Object);
         if let Some(icon) = icon {
             let ir = Rect::new(x - 52.0 * k, y - 28.0 * k, 40.0 * k, 40.0 * k);
             p.sprite(&icon, ir, WHITE);
@@ -1648,7 +1707,14 @@ impl Hud {
         let k = p.scale;
         let (sw, _) = p.screen;
         let size = 32.0 * k;
-        let right = sw - 260.0 * k;
+        let (right, top) = if self.console {
+            (
+                sw - console::MARGIN * k,
+                console::Boxes::new(p.screen, k).status_row(),
+            )
+        } else {
+            (sw - 260.0 * k, 44.0 * k)
+        };
         let count_style = TextStyle::new(Family::Numerals, 12.0, 0xFFFF_FFFF).edge(0xFF00_0000);
         // Every icon of the row an even step apart: an icon, or the widest figure under one
         // ("300%"), whichever is wider, and a gap.
@@ -1673,7 +1739,7 @@ impl Hud {
                     .unwrap_or(f64::MAX)
                     .total_cmp(&b.remaining.unwrap_or(f64::MAX))
             });
-            let r = Rect::new(x, 44.0 * k, size, size);
+            let r = Rect::new(x, top, size, size);
             x -= pitch;
             // The interface's own icon for the group; else the first effect's, marked green
             // or red along its foot.
@@ -1807,8 +1873,13 @@ impl Hud {
         let k = p.scale;
         let (sw, _) = p.screen;
         let d = 196.0 * k;
-        let x = sw - d - 26.0 * k;
-        let y = 44.0 * k;
+        let (x, y) = if self.console {
+            let r = console::Boxes::new(p.screen, k).radar();
+            console::framed(p, r);
+            (r.x + (r.w - d) / 2.0, r.y + 18.0 * k)
+        } else {
+            (sw - d - 26.0 * k, 44.0 * k)
+        };
         let r = Rect::new(x, y, d, d);
         let centre = (x + d / 2.0, y + d / 2.0);
         // The radar stands north up, or turns with the character; turning, it follows over a
@@ -1966,6 +2037,16 @@ impl Hud {
                 24.0 * k,
                 24.0 * k,
             );
+            // Side by side in the corner of Phosphor's box.
+            #[allow(clippy::cast_precision_loss)]
+            let br = if self.console {
+                br.offset(
+                    (18.0 - (1 - i) as f32 * 26.0) * k,
+                    (72.0 - i as f32 * 26.0) * k,
+                )
+            } else {
+                br
+            };
             let name = if i == 0 {
                 "minimap.zoom-plus"
             } else {
@@ -1995,8 +2076,17 @@ impl Hud {
             );
             p.text_in(
                 &small,
-                Rect::new(x, y + d + 10.0 * k, d, 16.0 * k),
-                Align::Centre,
+                Rect::new(
+                    x + if self.console { -8.0 * k } else { 0.0 },
+                    y + d + if self.console { 18.0 } else { 10.0 } * k,
+                    d,
+                    16.0 * k,
+                ),
+                if self.console {
+                    Align::Left
+                } else {
+                    Align::Centre
+                },
                 &s,
             );
         }
@@ -2026,7 +2116,13 @@ impl Hud {
         };
         let sw = p.screen.0;
         let k = p.scale;
-        if let Some(lines) = dereth_ui_kit::hud::link_line(p, &*ctx.input, sw, 5.0 * k, &link) {
+        let (right, top) = if self.console {
+            let under = console::Boxes::new(p.screen, k).link_line();
+            (sw - (console::MARGIN - 8.0) * k, under)
+        } else {
+            (sw, 5.0 * k)
+        };
+        if let Some(lines) = dereth_ui_kit::hud::link_line(p, &*ctx.input, right, top, &link) {
             self.tip("Connection", lines);
         }
     }
@@ -2048,7 +2144,7 @@ impl Hud {
         }
         let k = p.scale;
         let x = 22.0 * k;
-        let mut y = 86.0 * k;
+        let mut y = if self.console { 140.0 } else { 86.0 } * k;
         type Vitals = (
             crate::ui::game::Vital,
             crate::ui::game::Vital,
@@ -2203,10 +2299,19 @@ impl Hud {
             shown.len(),
             dereth_ui_kit::hud::MENU_MARGIN,
         );
+        let bar = if self.console {
+            console::Boxes::new(p.screen, k).menu(shown.len())
+        } else {
+            bar
+        };
         let own_art = p.art.has_piece("window.tl");
         if own_art {
             // So the gold reads against any ground.
-            kit::plain_ground(p, bar);
+            if self.console {
+                console::framed(p, bar);
+            } else {
+                kit::plain_ground(p, bar);
+            }
         }
         for (place, &i) in shown.iter().enumerate() {
             let (name, items) = &menus[i];
@@ -2265,7 +2370,7 @@ impl Hud {
                 }
             }
             if self.menu_open == Some(i) {
-                // The sub-menu, rising above the medallion.
+                // The sub-menu, rising above the medallion, or under it at the top of the screen.
                 let style = TextStyle::new(Family::Body, 14.0, 0xFFFF_FFFF).edge(0xFF00_0000);
                 let row_h = 26.0 * k;
                 let w = items
@@ -2277,7 +2382,12 @@ impl Hud {
                 let h = row_h * items.len() as f32 + 2.0 * pad;
                 let margin = (dereth_ui_kit::hud::MENU_MARGIN * k).round();
                 let mx = (r.x - w / 2.0 + r.w / 2.0).min(sw - w - margin);
-                let menu = Rect::new(mx, bar.y - h - 6.0 * k, w, h);
+                let my = if self.console {
+                    bar.bottom() + 6.0 * k
+                } else {
+                    bar.y - h - 6.0 * k
+                };
+                let menu = Rect::new(mx, my, w, h);
                 kit::plain_ground(p, menu);
                 for (j, (label, action)) in items.iter().enumerate() {
                     let row = Rect::new(

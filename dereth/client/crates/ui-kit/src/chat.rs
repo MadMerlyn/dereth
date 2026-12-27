@@ -193,6 +193,56 @@ struct LogSelection {
     dragging: bool,
 }
 
+/// The glyphs that fall down a terminal's side.
+const RAIN: &[u8] = b"01<>+=*#$%&{}[]/|";
+
+/// Glyphs falling down `r` in three columns, each at a pace of its own: a bright head and a tail
+/// that fades out above it.
+fn rain(p: &mut Painter<'_>, r: Rect, time: f64) {
+    const TAIL: i64 = 14;
+    let k = p.scale;
+    p.fill(
+        Rect::new(r.x, r.y, 2.0 * k, r.h),
+        crate::draw::with_alpha(crate::hud::ENTRY_RULE, 0.35),
+    );
+    let style = TextStyle::new(Family::Numerals, 12.0, crate::hud::EXPERIENCE);
+    let step = 14.0 * k;
+    let rows = dereth_primitives::num::to_i32((r.h / step).ceil()).max(1);
+    let cycle = i64::from(rows) + TAIL + 4;
+    p.list.push_clip(r);
+    for (column, pace) in [(0_i64, 5.0), (1, 8.0), (2, 4.0)] {
+        #[allow(clippy::cast_possible_truncation)]
+        let fallen = (time * pace) as i64 + column * 17;
+        let (head, fall) = (fallen % cycle, fallen / cycle);
+        for behind in 0..TAIL {
+            let row = head - behind;
+            if row < 0 || row >= i64::from(rows) {
+                continue;
+            }
+            let pick = usize::try_from(row * 7 + column * 5 + fall * 3).unwrap_or(0) % RAIN.len();
+            #[allow(clippy::cast_precision_loss)]
+            let fade = 1.0 - behind as f32 / TAIL as f32;
+            let shade = if behind == 0 {
+                crate::draw::WHITE
+            } else {
+                crate::draw::with_alpha(style.colour, 0.75 * fade)
+            };
+            #[allow(clippy::cast_precision_loss)]
+            let at = (
+                r.x + (8.0 + 17.0 * column as f32) * k,
+                r.y + row as f32 * step,
+            );
+            p.text(
+                &style.colour(shade),
+                at.0,
+                at.1,
+                char::from(RAIN[pick]).encode_utf8(&mut [0; 4]),
+            );
+        }
+    }
+    p.list.pop_clip();
+}
+
 impl LogSelection {
     /// Its two ends, the earlier first.
     fn ends(&self) -> ((usize, usize), (usize, usize)) {
@@ -203,6 +253,20 @@ impl LogSelection {
         }
     }
 }
+
+/// How a docked window drawn as a terminal stands ([`ChatLog::terminal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Terminal {
+    /// The highest its top may go, in screen pixels.
+    pub ceiling: f32,
+    /// Whether glyphs fall down its side.
+    pub rain: bool,
+}
+
+/// How wide the falling glyphs' strip is, in layout units, and the room round the lines in a
+/// terminal's frame.
+const RAIN_WIDTH: f32 = 60.0;
+const TERMINAL_PAD: f32 = 12.0;
 
 /// One wrapped row of a log window: its colour, its text and links, the line it is from and
 /// where in that line it starts.
@@ -260,6 +324,9 @@ pub struct ChatLog<L, const N: usize> {
     resizing: Option<(usize, (f32, f32))>,
     /// The HUD Layout window is open: the popped-out tabs are moved and sized as its elements.
     pub editing: bool,
+    /// The docked window is a terminal's: framed, its input line always shown, its foot where it
+    /// stands and its top moved by the corner there.
+    pub terminal: Option<Terminal>,
     /// Where the docked window would stand with no HUD layout: what the popped-out tabs' column
     /// stands over.
     home: Rect,
@@ -306,6 +373,7 @@ impl<L, const N: usize> Default for ChatLog<L, N> {
             sizes: [None; N],
             resizing: None,
             editing: false,
+            terminal: None,
             home: Rect::default(),
             dock_drawn: Rect::default(),
             controls: Vec::new(),
@@ -450,6 +518,9 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
     /// How large log window `slot` starts: the docked window as it stands, a popped-out tab as
     /// the docked window's lines and a tab over them.
     fn default_size(&self, slot: usize, k: f32) -> (f32, f32) {
+        if slot == 0 && self.terminal.is_some() {
+            return (self.home.w, self.home.h);
+        }
         let h = if slot == 0 { 230.0 } else { 24.0 + 180.0 };
         (self.home.w, h * k)
     }
@@ -632,11 +703,18 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         }
         let x = home.x;
         self.home = home;
-        let y = self.home.y;
-        // Made larger or smaller from its corner, it keeps its top-left where it starts.
+        // Made larger or smaller from its corner, it keeps its top-left where it starts; a
+        // terminal, its bottom left.
         let (w, h) = self.window_size(0, k);
         let least = Self::smallest(0, k);
-        let (w, h) = (w.min(sw - x).max(least.0), h.min(sh - y).max(least.1));
+        let room = self
+            .terminal
+            .map_or(sh - home.y, |t| home.bottom() - t.ceiling);
+        let (w, h) = (w.min(sw - x).max(least.0), h.min(room).max(least.1));
+        let y = match self.terminal {
+            Some(_) => home.bottom() - h,
+            None => home.y,
+        };
         let r = Rect::new(x, y + 24.0 * k, w, h - 24.0 * k);
         // The docked log is a panel of its own for the pad's focus, which the Back button
         // brings to it.
@@ -644,15 +722,31 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             .nav
             .layer(Rect::new(x, y, w, h), "Chat", crate::nav::PanelKind::Chat);
         // The strip the input line sits in shows only while the line is open.
-        let strip = if self.typing.is_some() { 0.0 } else { 26.0 * k };
+        let strip = if self.typing.is_some() || self.terminal.is_some() {
+            0.0
+        } else {
+            26.0 * k
+        };
         let shown = Rect::new(x, y, w, h - strip);
-        let grip = self.resize_grip(p, ctx, 0, shown, strip, out);
+        let grip = match self.terminal {
+            Some(t) => self.top_grip(p, ctx, shown, t.ceiling, out),
+            None => self.resize_grip(p, ctx, 0, shown, strip, out),
+        };
         // Active while the pointer is over it or its line is being typed.
         let active = self.typing.is_some() || ctx.input.hover(&Rect::new(x, y, w, h - strip));
-        p.fill(
-            Rect::new(r.x, r.y, r.w, r.h - strip),
-            ground(game.opacity(None, active)),
-        );
+        if self.terminal.is_some() {
+            // Never so clear that the lines are lost against the world.
+            kit::panel(p, shown, 0.7 + 0.3 * game.opacity(None, active));
+            let rule = 2.0 * k;
+            let colour = crate::draw::with_alpha(crate::hud::ENTRY_RULE, 0.5);
+            p.fill(Rect::new(r.x, r.y - rule, r.w, rule), colour);
+            p.fill(Rect::new(r.x, r.bottom() - 32.0 * k, r.w, rule), colour);
+        } else {
+            p.fill(
+                Rect::new(r.x, r.y, r.w, r.h - strip),
+                ground(game.opacity(None, active)),
+            );
+        }
         let windows = game.windows();
         // The docked tabs: the windows not popped out.
         let docked: Vec<usize> = (0..windows.len().min(N))
@@ -697,9 +791,47 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             r.w - 16.0 * k,
             r.h - (38.0 + GRIP) * k + 4.0 * k,
         );
+        let text_area = match self.terminal {
+            Some(t) => {
+                let pad = TERMINAL_PAD * k;
+                let side = if t.rain { RAIN_WIDTH * k } else { 0.0 };
+                let foot = r.bottom() - 32.0 * k;
+                if t.rain {
+                    let strip = Rect::new(r.right() - side, r.y, side - 2.0 * k, foot - r.y);
+                    rain(p, strip, ctx.time);
+                }
+                Rect::new(
+                    r.x + pad,
+                    r.y + 6.0 * k,
+                    r.w - 2.0 * pad - side,
+                    foot - r.y - 12.0 * k,
+                )
+            }
+            None => text_area,
+        };
         if !docked.is_empty() {
             let tab = self.tab;
             self.draw_lines(p, ctx, game, &windows[tab], tab, text_area, &body, out);
+        }
+        if self.terminal.is_some() && self.typing.is_none() {
+            // The line waiting to be typed on: whom it speaks to, and a cursor.
+            let line = Rect::new(r.x, r.bottom() - 30.0 * k, r.w, 28.0 * k);
+            let (focus, colour) = game.focus_line();
+            let style = TextStyle::new(Family::Body, 12.0, colour);
+            let focus = p.fit(&style, &focus, MODE_NAME_MOST * k);
+            let end = p.text(
+                &style,
+                line.x + 10.0 * k,
+                line.y + 6.0 * k,
+                &format!("{focus}>"),
+            );
+            if (ctx.time * 2.0).fract() < 0.5 {
+                let at = line.x + 14.0 * k + end;
+                p.fill(Rect::new(at, line.y + 6.0 * k, 8.0 * k, 15.0 * k), colour);
+            }
+            if ctx.over(&line) && ctx.input.clicked(&line) {
+                self.open(self.told.clone());
+            }
         }
         self.input_line(p, ctx, game, r, &body, out);
         // The pad's focus rests on the input line, where CONFIRM opens it.
@@ -770,10 +902,74 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         grip
     }
 
+    /// A terminal's corner, at its top right: dragged, it moves the top and the right side, the
+    /// top no higher than `ceiling`, and the foot stays. Where the corner is.
+    fn top_grip(
+        &mut self,
+        p: &Painter<'_>,
+        ctx: &mut Ctx<'_>,
+        shown: Rect,
+        ceiling: f32,
+        out: &mut Vec<ChatEvent>,
+    ) -> Rect {
+        let k = p.scale;
+        let side = (GRIP + 4.0) * k;
+        let grip = Rect::new(shown.right() - side, shown.y, side, side);
+        let (mx, my) = ctx.input.mouse;
+        if self.resizing.is_none() && ctx.input.pressed[0] && ctx.input.hover(&grip) {
+            ctx.input.pressed[0] = false;
+            ctx.input.captured = true;
+            self.menu = None;
+            self.resizing = Some((0, (shown.right() - mx, shown.y - my)));
+        }
+        if let Some((_, (ox, oy))) = self.resizing.filter(|(s, _)| *s == 0) {
+            let least = Self::smallest(0, k);
+            let widest = (p.screen.0 - shown.x).max(least.0);
+            let tallest = (shown.bottom() - ceiling).max(least.1);
+            let size = (
+                (mx + ox - shown.x).clamp(least.0, widest),
+                (shown.bottom() - my - oy).clamp(least.1, tallest),
+            );
+            let size = (size.0 / k, size.1 / k);
+            self.sizes[0] = Some(size);
+            ctx.input.captured = true;
+            if !ctx.input.down[0] {
+                self.resizing = None;
+                out.push(ChatEvent::Size {
+                    slot: 0,
+                    size: Some(size),
+                });
+            }
+        }
+        if ctx.input.hover(&grip) || self.resizing.is_some_and(|(s, _)| s == 0) {
+            ctx.input.pointer_over = Some(crate::input::PointerOver::Size);
+        }
+        self.controls.push(("Resize 1".to_owned(), grip));
+        grip
+    }
+
     /// The mark of a log window's corner it is sized by: a fine bronze angle, lit under the
     /// pointer or while it is held.
     fn grip_mark(&self, p: &mut Painter<'_>, ctx: &Ctx<'_>, slot: usize, grip: Rect) {
         let lit = ctx.input.hover(&grip) || self.resizing.is_some_and(|(s, _)| s == slot);
+        if slot == 0 && self.terminal.is_some() {
+            // Three strokes, one under another, in the top corner.
+            let k = p.scale;
+            let colour = if lit {
+                crate::hud::GRIP_LIT
+            } else {
+                crate::hud::GRIP_MARK
+            };
+            for (i, w) in [9.0, 6.0, 3.0].into_iter().enumerate() {
+                #[allow(clippy::cast_precision_loss)]
+                let y = grip.y + (4.0 + 3.0 * i as f32) * k;
+                p.fill(
+                    Rect::new(grip.right() - (4.0 + w) * k, y, w * k, 1.5 * k),
+                    colour,
+                );
+            }
+            return;
+        }
         crate::hud::grip_mark(p, grip, lit);
     }
 

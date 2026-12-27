@@ -244,6 +244,9 @@ pub struct ChatLog {
     pub tab_names: TabNames,
     /// How opaque the windows' grounds are, from this interface's settings.
     pub opacity: ChatOpacity,
+    /// It stands as Phosphor arranges it, and whether glyphs fall down its side.
+    pub console: bool,
+    pub rain: bool,
 }
 
 impl std::ops::Deref for ChatLog {
@@ -446,6 +449,22 @@ impl ChatLog {
             (480.0 * k).min(foot_left - x - 12.0 * k).max(least),
             home_h,
         );
+        // As Phosphor has it: a terminal, its foot at the screen's.
+        let home = if self.console {
+            let boxes = crate::ui::hud::console::Boxes::new(p.screen, k);
+            self.log.terminal = Some(dereth_ui_kit::chat::Terminal {
+                ceiling: boxes.log_ceiling(),
+                rain: self.rain,
+            });
+            let mut at = boxes.log();
+            if ctx.input.pad.mode.is_some() {
+                at.w = at.w.min(foot_left - at.x - 12.0 * k).max(least);
+            }
+            at
+        } else {
+            self.log.terminal = None;
+            home
+        };
         let game = Game {
             state,
             names: &self.tab_names,

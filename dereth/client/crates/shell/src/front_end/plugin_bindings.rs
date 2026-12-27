@@ -58,7 +58,7 @@ pub(crate) struct PluginKeys {
 
 /// The rows of the key page `interface` shows, as the actions a plugin may give a key.
 fn rows(interface: Interface) -> Vec<&'static presentation::Row> {
-    match interface {
+    match interface.plays_as() {
         Interface::Horizon => presentation::horizon_page_rows().collect(),
         i => presentation::ROWS
             .iter()

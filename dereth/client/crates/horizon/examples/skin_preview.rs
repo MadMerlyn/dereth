@@ -2,7 +2,7 @@
 //! skin: the HUD over a dark ground, with the windows named open.
 //!
 //! `cargo run -p dereth-horizon --example skin_preview -- OUT.png [SKIN_FOLDER|-] [ICON.png|-]
-//! [WINDOW ...]`
+//! [WINDOW ...] [--phosphor] [--magic] [--tall-log]`
 
 use std::path::Path;
 use std::sync::Arc;
@@ -229,8 +229,18 @@ fn main() -> Result<(), String> {
         // Kept as the picture the game's data has for every icon of the state above.
         art.cached("ac:00000001", || Some(picture));
     }
-    let mut ui = HorizonUi::new(art.clone(), HorizonOptions::default());
-    for name in args.iter().skip(3) {
+    let asked = |flag: &str| args.iter().any(|a| a == flag);
+    let mut chat_sizes = [None; 5];
+    if asked("--tall-log") {
+        chat_sizes[0] = Some((480.0, 700.0));
+    }
+    let options = HorizonOptions {
+        console: asked("--phosphor"),
+        chat_sizes,
+        ..HorizonOptions::default()
+    };
+    let mut ui = HorizonUi::new(art.clone(), options);
+    for name in args.iter().skip(3).filter(|a| !a.starts_with("--")) {
         let id = WindowId::ALL
             .into_iter()
             .find(|id| format!("{id:?}").eq_ignore_ascii_case(name))
@@ -239,6 +249,9 @@ fn main() -> Result<(), String> {
     }
     let (mut list, mut input) = (DrawList::default(), InputFrame::default());
     let mut state = state();
+    if asked("--magic") {
+        state.combat_mode = 8;
+    }
     #[allow(clippy::cast_precision_loss)]
     let screen = (SCREEN.0 as f32, SCREEN.1 as f32);
     // Long enough for what fades and slides in to have come to rest.

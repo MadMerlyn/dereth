@@ -52,7 +52,12 @@ pub const PREFERENCES_FILE: &str = dereth_client_contract::persist::preferences:
 const CLIENT_DIR: &str = "client";
 
 /// The interfaces the launcher offers, in the order it lists them.
-pub const OFFERED: [Interface; 3] = [Interface::Horizon, Interface::Modern, Interface::Classic];
+pub const OFFERED: [Interface; 4] = [
+    Interface::Horizon,
+    Interface::Phosphor,
+    Interface::Modern,
+    Interface::Classic,
+];
 
 /// The one chosen when the question opens: the one a client started without the launcher starts a
 /// new player in.
@@ -63,6 +68,7 @@ pub const FIRST_CHOICE: Interface = NEW_PLAYER;
 pub const fn description(interface: Interface) -> &'static str {
     match interface {
         Interface::Horizon => "Dereth's own interface, with hotbars, a minimap and nameplates.",
+        Interface::Phosphor => "Horizon as a retro terminal: glowing text in framed boxes.",
         Interface::Modern => {
             "The interface the game had from its 2005 redesign to the end of retail."
         }
@@ -260,7 +266,7 @@ mod tests {
     fn horizon_is_offered_first_and_chosen_to_begin_with_as_a_new_player_starts_in_it() {
         assert_eq!(
             offers().iter().map(|o| o.name).collect::<Vec<_>>(),
-            ["Horizon", "Modern", "Classic"]
+            ["Horizon", "Phosphor", "Modern", "Classic"]
         );
         assert_eq!(FIRST_CHOICE, Interface::Horizon);
         assert_eq!(FIRST_CHOICE, OFFERED[0]);

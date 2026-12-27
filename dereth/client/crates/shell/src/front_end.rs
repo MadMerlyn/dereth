@@ -1692,6 +1692,8 @@ impl<H: Host> ClientShell<H> {
         use dereth_client_contract::options::interface::Interface;
         if self.classic.active {
             Interface::Classic
+        } else if self.horizon.active && self.horizon.phosphor {
+            Interface::Phosphor
         } else if self.horizon.active {
             Interface::Horizon
         } else {
@@ -1746,12 +1748,13 @@ impl<H: Host> ClientShell<H> {
         match shown {
             Interface::Modern => self.leave_modern(cx),
             Interface::Classic => self.leave_classic(cx),
-            Interface::Horizon => self.leave_horizon(cx),
+            Interface::Horizon | Interface::Phosphor => self.leave_horizon(cx),
         }
+        self.horizon.take_next(cx);
         match want {
             Interface::Modern => self.enter_modern(cx),
             Interface::Classic => self.enter_classic(cx),
-            Interface::Horizon => self.enter_horizon(cx),
+            Interface::Horizon | Interface::Phosphor => self.enter_horizon(cx),
         }
         cx.note_interface_shown(want);
         // The interface shown now never saw the press that turned the camera with the pointer:
@@ -1788,11 +1791,18 @@ impl<H: Host> ClientShell<H> {
                     )?);
                 }
             }
-            Interface::Horizon => {
-                if let Some(ui) = self.horizon.ui.as_mut() {
-                    ui.shown_again();
-                } else {
-                    self.horizon.ui = Some(horizon::build_horizon(cx)?);
+            Interface::Horizon | Interface::Phosphor => {
+                let phosphor = want == Interface::Phosphor;
+                match self.horizon.ui.as_mut() {
+                    Some(ui) if self.horizon.phosphor == phosphor => ui.shown_again(),
+                    // The other of the two is up: this one waits until that one is put away.
+                    Some(_) => {
+                        self.horizon.next = Some(horizon::build_horizon(cx, phosphor)?);
+                    }
+                    None => {
+                        self.horizon.ui = Some(horizon::build_horizon(cx, phosphor)?);
+                        self.horizon.phosphor = phosphor;
+                    }
                 }
                 // Creation and the barber read the creation tables the screens read.
                 let tables = self
@@ -1800,7 +1810,8 @@ impl<H: Host> ClientShell<H> {
                     .ui
                     .as_ref()
                     .and_then(crate::ui::UiShell::chargen_tables);
-                if let Some(ui) = self.horizon.ui.as_mut() {
+                let coming = self.horizon.next.as_mut().or(self.horizon.ui.as_mut());
+                if let Some(ui) = coming {
                     ui.set_chargen_tables(tables);
                 }
             }
@@ -2692,7 +2703,7 @@ impl<H: Host> Shell for ClientShell<H> {
         match self.shown_interface() {
             Interface::Modern => self.compose_plugins_modern(cx),
             Interface::Classic => self.compose_plugins_classic(cx),
-            Interface::Horizon => {}
+            Interface::Horizon | Interface::Phosphor => {}
         }
         let (front, services) = self.front_and_services();
         front.compose(cx, services);

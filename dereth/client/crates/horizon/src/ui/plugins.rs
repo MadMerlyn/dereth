@@ -48,6 +48,9 @@ pub struct PluginSeat {
     keys: Vec<(String, String)>,
     /// What the player did on them that the presentation does not see (the pad's menu).
     inputs: Vec<Input>,
+    /// Where the plugin bar stands until the player moves it, where the interface has a place for
+    /// it.
+    pub bar_home: Option<(f32, f32)>,
     /// The plugin bar.
     bar: Bar,
     /// Where the HUDs' controls and the bar were last frame.
@@ -277,13 +280,13 @@ impl PluginSeat {
             self.hits.extend(rects.iter().copied());
         }
         if !self.frame.bar.is_empty() {
-            let (bar, clicked) = self.bar.draw(
-                p,
-                &mut ctx.kit,
-                &self.frame.bar,
-                self.frame.bar_at,
-                BarLook::Kit,
-            );
+            let mut place = self.frame.bar_at;
+            if place == dereth_plugin_ui::bar::UNMOVED {
+                place.at = self.bar_home.unwrap_or(place.at);
+            }
+            let (bar, clicked) =
+                self.bar
+                    .draw(p, &mut ctx.kit, &self.frame.bar, place, BarLook::Kit);
             if let Some(plugin) = clicked {
                 self.inputs.push(Input::Bar { plugin });
             }

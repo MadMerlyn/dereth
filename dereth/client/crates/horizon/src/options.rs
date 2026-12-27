@@ -33,6 +33,11 @@ pub enum StartScreen {
 /// The interface's settings, and how a run starts it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HorizonOptions {
+    /// The interface stands as Phosphor arranges it. Which interface was chosen says so, not the
+    /// settings file.
+    pub console: bool,
+    /// Glyphs fall down the side of Phosphor's log.
+    pub chat_rain: bool,
     /// The skin the interface is drawn with ([`crate::skin`]); `None` for the client's own art.
     pub skin: Option<String>,
     /// The font the player chose, and how large text is against the interface's own size.
@@ -92,6 +97,8 @@ impl Default for HorizonOptions {
     /// gamepad mode the left stick moves where the camera looks (the pad's own setting).
     fn default() -> Self {
         Self {
+            console: false,
+            chat_rain: true,
             skin: None,
             font: crate::typeface::Font::Default,
             text_size: 1.0,
@@ -357,6 +364,7 @@ impl HorizonOptions {
                 "camera-recentre" => parse_number(value, &mut o.orbit.recentre),
                 "minimap-rotates" => o.minimap_rotates = parse_switch(value),
                 "smooth-animation" => o.smooth_animation = parse_switch(value),
+                "chat-rain" => o.chat_rain = parse_switch(value),
                 "smooth-movement" => o.smooth_movement = parse_switch(value),
                 other => {
                     if let Some(slot) = TabNames::slot_of(other) {
@@ -429,6 +437,9 @@ smooth-movement={}
         let _ = writeln!(text, "logout-rain={}", self.logout_rain);
         let _ = writeln!(text, "lock-hotbars={}", self.lock_hotbars);
         let _ = writeln!(text, "text-size={}", self.text_size);
+        if !self.chat_rain {
+            text.push_str("chat-rain=false\n");
+        }
         if let Some(skin) = &self.skin {
             let _ = writeln!(text, "skin={skin}");
         }

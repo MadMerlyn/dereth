@@ -49,6 +49,12 @@ pub struct BarPlace {
     pub width: Option<f32>,
 }
 
+/// Where the bar stands until the player moves it.
+pub const UNMOVED: BarPlace = BarPlace {
+    at: (8.0, 8.0),
+    width: None,
+};
+
 /// The bar's state from one frame to the next.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Bar {

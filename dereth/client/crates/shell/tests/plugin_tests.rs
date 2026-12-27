@@ -478,7 +478,7 @@ impl Client {
     /// tier under Horizon, the plugins' layer under the others.
     fn asking(&self) -> &dereth_plugin_ui::host::Asking {
         match self.shell.shown_interface() {
-            Interface::Horizon => {
+            Interface::Horizon | Interface::Phosphor => {
                 &self
                     .shell
                     .horizon
@@ -544,7 +544,7 @@ impl Client {
         Vec<dereth_ui_kit::nav::Layer>,
     ) {
         let snap = match self.shell.shown_interface() {
-            Interface::Horizon => {
+            Interface::Horizon | Interface::Phosphor => {
                 &self
                     .shell
                     .horizon
@@ -1032,7 +1032,9 @@ commands.add("ask", "is it open", function() print("open?", retail_ui.pages().sp
         let shown = |c: &Client| -> Option<bool> {
             let pages = match interface {
                 Interface::Classic => c.shell.classic.ui.as_ref().expect("Classic").retail_pages(),
-                Interface::Horizon => c.shell.horizon.ui.as_ref().expect("Horizon").retail_pages(),
+                Interface::Horizon | Interface::Phosphor => {
+                    c.shell.horizon.ui.as_ref().expect("Horizon").retail_pages()
+                }
                 _ => super::plugins::modern_pages(&c.shell.modern.ui.as_ref().expect("modern").ui),
             };
             pages
@@ -1109,7 +1111,7 @@ commands.add("ask", "is it open", function() print("open?", retail_ui.pages().fe
             c.frames(3);
         }
         let want: &[&str] = match interface {
-            Interface::Horizon => &[
+            Interface::Horizon | Interface::Phosphor => &[
                 "open?\tnil",
                 "open\tfalse",
                 "open?\tnil",
@@ -1561,7 +1563,7 @@ fn a_plugins_window_and_hud_are_drawn_under_every_interface_and_a_click_on_its_b
         c.choose(interface);
         c.frames(2);
         match interface {
-            Interface::Horizon => {
+            Interface::Horizon | Interface::Phosphor => {
                 let ui = &c.shell.horizon.ui.as_ref().expect("Horizon").ui;
                 assert!(
                     ui.windows
@@ -2574,7 +2576,7 @@ fn players_entry(c: &mut Client) {
             c.key(enter, false);
             c.frame();
         }
-        Interface::Horizon => {
+        Interface::Horizon | Interface::Phosphor => {
             let log_in = c
                 .shell
                 .horizon
@@ -2625,7 +2627,7 @@ fn under_every_interface_the_players_own_entry_still_takes_the_screen_into_the_w
                             == Some(mode::CHARACTER_MANAGEMENT)
                     }
                     Interface::Classic => true,
-                    Interface::Horizon => !c
+                    Interface::Horizon | Interface::Phosphor => !c
                         .shell
                         .horizon
                         .ui
@@ -2817,7 +2819,7 @@ fn carrying_bread(interface: Interface) -> (Client, Server) {
                         == Some(dereth_ui::framework::mode::CHARACTER_MANAGEMENT)
                 }
                 Interface::Classic => true,
-                Interface::Horizon => !c
+                Interface::Horizon | Interface::Phosphor => !c
                     .shell
                     .horizon
                     .ui
@@ -2879,7 +2881,7 @@ impl Client {
                         .map(|x| (f64::from(x + 6), f64::from(y + 6)))
                 })
             }
-            Interface::Horizon => {
+            Interface::Horizon | Interface::Phosphor => {
                 let ui = self
                     .shell
                     .horizon

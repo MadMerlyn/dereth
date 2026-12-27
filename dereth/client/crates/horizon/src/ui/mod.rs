@@ -431,6 +431,10 @@ impl HorizonUi {
                 self.hud.plugin_radar = self.windows.plugins.frame.marks.radar.clone();
                 self.hud.screen_middle = p.screen.0 / 2.0;
                 let hud_from = ctx.input.nav.targets.len();
+                self.hud.console = self.options.console;
+                self.hud.log.console = self.options.console;
+                self.hud.log.rain = self.options.chat_rain;
+                self.windows.console = self.options.console;
                 self.hud
                     .pad_world(&mut ctx, state, &mut self.windows, &mut out);
                 self.hud
@@ -474,6 +478,10 @@ impl HorizonUi {
                             .map(|t| t.rect),
                     )
                     .collect();
+                self.windows.plugins.bar_home = self
+                    .options
+                    .console
+                    .then(|| hud::console::Boxes::new(screen, scale).plugin_bar());
                 self.windows
                     .plugins
                     .huds(&mut p, &mut ctx, &mut self.hud.layout, editing, &game);

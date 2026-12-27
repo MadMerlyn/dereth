@@ -180,7 +180,7 @@ impl Row {
     #[must_use]
     pub fn shown(&self, interface: Interface) -> bool {
         self.not_used(interface).is_none()
-            && !(interface == Interface::Horizon
+            && !(matches!(interface.plays_as(), Interface::Horizon)
                 && (HORIZON_HIDDEN.contains(&self.action_name)
                     || self.map == map::CAMERA_ALTERNATE
                     || self.group == Group::CharacterOptions))
@@ -235,7 +235,7 @@ impl Row {
     /// there.
     #[must_use]
     pub fn label_in(&self, interface: Interface) -> &'static str {
-        match (interface, self.action_name) {
+        match (interface.plays_as(), self.action_name) {
             (Interface::Horizon, "MovementWalkMode") => "Toggle Walk/Run",
             _ => self.label,
         }
@@ -245,7 +245,7 @@ impl Row {
     #[must_use]
     pub const fn not_used(&self, interface: Interface) -> Option<&'static str> {
         match interface {
-            Interface::Modern | Interface::Horizon => self.modern_not_used,
+            Interface::Modern | Interface::Horizon | Interface::Phosphor => self.modern_not_used,
             Interface::Classic => self.classic_not_used,
         }
     }

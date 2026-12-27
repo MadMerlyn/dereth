@@ -317,10 +317,10 @@ impl HorizonFrontEnd {
     pub fn start<S: Shell>(&mut self, cx: &mut Cx<'_, S>) {
         let store = Arc::clone(cx.store());
         self.ui.art.set_ac_store(Arc::clone(&store));
-        self.ui.hud.settings_dir = cx
-            .config()
-            .preferences_file
-            .parent()
+        self.ui.hud.settings_dir = self
+            .settings_path
+            .as_deref()
+            .and_then(std::path::Path::parent)
             .filter(|d| !d.as_os_str().is_empty())
             .map(std::path::Path::to_path_buf);
         self.ui.hud.log_out_text = self.strings.text(
@@ -355,6 +355,11 @@ impl HorizonFrontEnd {
         // This frame's list names the old art's pictures: none of it is drawn from the new art.
         self.list.clear();
         self.ui.art = art;
+    }
+
+    /// Another front end takes this one's place: let go of every picture it drew.
+    pub fn let_go<S: Shell>(&mut self, cx: &mut Cx<'_, S>) {
+        self.overlay.release(cx.present_mut());
     }
 
     /// Whether the game screen is up.

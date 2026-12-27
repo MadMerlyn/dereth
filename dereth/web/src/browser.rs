@@ -295,7 +295,7 @@ pub fn horizon_wanted() -> bool {
     use dereth_client_contract::options::interface::Interface;
     matches!(
         crate::settings::interface(),
-        None | Some(Interface::Horizon)
+        None | Some(Interface::Horizon | Interface::Phosphor)
     )
 }
 

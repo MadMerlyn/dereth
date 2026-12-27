@@ -783,7 +783,7 @@ impl ClientUnits {
     fn view(self) -> Self {
         use dereth_client_contract::options::{interface::Interface, render_scale};
         self.view_of(
-            Interface::chosen() == Interface::Horizon,
+            Interface::chosen().plays_as() == Interface::Horizon,
             render_scale::percent(),
         )
     }

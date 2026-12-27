@@ -334,7 +334,9 @@ pub(super) fn bar_at(host: &PluginHost) -> dereth_plugin_ui::BarPlace {
     #[allow(clippy::cast_precision_loss)]
     let at = v
         .and_then(|v| Some((v.get("x").as_i64()?, v.get("y").as_i64()?)))
-        .map_or((8.0, 8.0), |(x, y)| (x as f32, y as f32));
+        .map_or(dereth_plugin_ui::bar::UNMOVED.at, |(x, y)| {
+            (x as f32, y as f32)
+        });
     #[allow(clippy::cast_precision_loss)]
     let width = v
         .and_then(|v| v.get("w").as_i64())

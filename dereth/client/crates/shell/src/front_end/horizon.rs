@@ -14,6 +14,10 @@ use crate::present::ClientPresentation;
 pub(crate) struct HorizonFace {
     pub ui: Option<HorizonFrontEnd>,
     pub active: bool,
+    /// It is Phosphor, which is Horizon arranged and drawn as a terminal.
+    pub phosphor: bool,
+    /// The other of the two, brought up to take the place of the one shown once that is put away.
+    pub next: Option<HorizonFrontEnd>,
     /// Its key bindings page, carried out on the input manager.
     pub keys: super::horizon_keys::HorizonKeys,
     /// The player has been told the choice of it waits for its art, which is still loading.
@@ -21,6 +25,17 @@ pub(crate) struct HorizonFace {
 }
 
 impl HorizonFace {
+    /// The other of Horizon and Phosphor takes its place, if it was brought up to: the one before
+    /// lets go of its pictures.
+    pub fn take_next<H: Host>(&mut self, cx: &mut Cx<'_, H>) {
+        if let Some(next) = self.next.take() {
+            if let Some(mut before) = self.ui.replace(next) {
+                before.let_go(cx);
+            }
+            self.phosphor = !self.phosphor;
+        }
+    }
+
     /// The Horizon interface, while it is the one shown.
     pub fn active_mut(&mut self) -> Option<&mut HorizonFrontEnd> {
         if self.active {
@@ -40,28 +55,64 @@ impl HorizonFace {
     }
 }
 
+/// The folder Phosphor keeps its settings in, beside the preferences.
+const PHOSPHOR_FOLDER: &str = "phosphor";
+
 /// Bring the Horizon interface up: its own art, as the host hands it over, and its settings from
 /// its settings file. Not yet while the art is loading, and refused, with the host's reason, when
 /// the host cannot get it.
-pub(super) fn build_horizon<H: Host>(cx: &mut Cx<'_, H>) -> Result<HorizonFrontEnd, Refusal> {
+///
+/// Phosphor is the same interface with its own arrangement and skin, its settings and its HUD's
+/// layouts in a folder of their own. Until it has settings, it starts from Horizon's, less the
+/// places and sizes made for another arrangement.
+pub(super) fn build_horizon<H: Host>(
+    cx: &mut Cx<'_, H>,
+    phosphor: bool,
+) -> Result<HorizonFrontEnd, Refusal> {
     let mut pieces = match H::horizon_art() {
         HorizonArt::Ready(pieces) => pieces,
         HorizonArt::Loading => return Err(Refusal::HorizonArtLoading),
         HorizonArt::Unavailable(why) => return Err(Refusal::HorizonArt(why)),
     };
     let preferences = cx.config().preferences_file.clone();
-    let settings = preferences
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(|d| d.join(dereth_horizon::options::FILE_NAME));
-    let mut options = settings
+    let folder = preferences.parent().filter(|d| !d.as_os_str().is_empty());
+    let horizons = folder.map(|d| d.join(dereth_horizon::options::FILE_NAME));
+    let mut settings = horizons.clone();
+    let mut options = horizons
         .as_deref()
         .map(dereth_horizon::options::HorizonOptions::load)
         .unwrap_or_default();
+    if phosphor {
+        settings = folder.map(|d| d.join(PHOSPHOR_FOLDER)).and_then(|d| {
+            dereth_client_runtime::platform::files::make_dirs(&d)
+                .map_err(|e| tracing::warn!("Phosphor's settings are not kept: {e}"))
+                .ok()?;
+            Some(d.join(dereth_horizon::options::FILE_NAME))
+        });
+        match settings
+            .as_deref()
+            .filter(|p| dereth_client_runtime::platform::files::is_file(p))
+        {
+            Some(own) => options = dereth_horizon::options::HorizonOptions::load(own),
+            None => {
+                options.chat_popped = Default::default();
+                options.chat_sizes = Default::default();
+                options.skin = None;
+            }
+        }
+        options.console = true;
+        let (art, left_out) = dereth_horizon::skin::phosphor(&pieces);
+        for why in left_out {
+            tracing::warn!("Phosphor's skin: {why}");
+        }
+        pieces = std::sync::Arc::new(art);
+    }
     // The player's skin, over the client's own art; what of it cannot be used is the client's.
-    if let Some(dir) = options.skin.as_deref().and_then(|name| {
-        dereth_horizon::skin::folder(settings.as_deref().and_then(std::path::Path::parent)?, name)
-    }) {
+    if let Some(dir) = options
+        .skin
+        .as_deref()
+        .and_then(|name| dereth_horizon::skin::folder(folder?, name))
+    {
         let (art, left_out) = dereth_horizon::skin::over(&pieces, &dir);
         for why in left_out {
             tracing::warn!("the skin: {why}");

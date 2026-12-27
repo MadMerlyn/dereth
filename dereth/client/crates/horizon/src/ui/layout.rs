@@ -478,6 +478,7 @@ pub fn element_title(name: &str) -> String {
         "parameter" => "Parameter Bar",
         "stance" => "Stance Gauge",
         "hotbars" => "Hotbars",
+        "foot" => "Vitals and Hotbar",
         "exp" => "EXP Bar",
         "target" => "Target Info",
         "status" => "Status Info",

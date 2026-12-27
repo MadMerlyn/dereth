@@ -89,7 +89,7 @@ impl Shown {
     #[must_use]
     pub const fn on(self, face: Interface) -> bool {
         matches!(
-            (self, face),
+            (self, face.plays_as()),
             (Self::Both, _)
                 | (
                     Self::Only(Interface::Modern),

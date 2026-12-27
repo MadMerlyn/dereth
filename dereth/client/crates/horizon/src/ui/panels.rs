@@ -316,6 +316,8 @@ pub struct CharacterOption {
 /// Every window's state.
 #[derive(Debug, Default)]
 pub struct Windows {
+    /// The interface stands as Phosphor arranges it.
+    pub console: bool,
     /// The windows a plugin hides ([`crate::retail_ui`]): open still, but neither drawn nor
     /// taking the pointer while it does.
     pub retail_hidden: std::collections::BTreeSet<WindowId>,
@@ -703,7 +705,11 @@ impl Windows {
                     .loot
                     .as_ref()
                     .is_some_and(|(_, _, items)| self.splitting_one_of(items)));
-        let r = Self::ground_split_rect(p.scale, p.screen);
+        let r = if self.console {
+            crate::ui::hud::console::Boxes::new(p.screen, p.scale).split()
+        } else {
+            Self::ground_split_rect(p.scale, p.screen)
+        };
         let k = p.scale;
         if self.split.is_none() || shown {
             if self.is_open(WindowId::Layout) {
