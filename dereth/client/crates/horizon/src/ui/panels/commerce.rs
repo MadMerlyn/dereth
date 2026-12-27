@@ -398,7 +398,7 @@ impl Windows {
                     ),
                 );
                 if max > 1 {
-                    let minus = Rect::new(left.right() - 120.0 * k, info_y, 26.0 * k, 22.0 * k);
+                    let minus = Rect::new(left.right() - 168.0 * k, info_y, 26.0 * k, 22.0 * k);
                     let shown = Rect::new(minus.right() + 2.0 * k, info_y, 60.0 * k, 22.0 * k);
                     let plus = Rect::new(shown.right() + 2.0 * k, info_y, 26.0 * k, 22.0 * k);
                     let step = if ctx.input.shift { 10 } else { 1 };
@@ -409,6 +409,10 @@ impl Windows {
                     p.text_in(&text, shown, Align::Centre, &q.to_string());
                     if kit::button(p, ctx, plus, "+", q < max) {
                         self.vendor_quantity = (q + step).min(max);
+                    }
+                    let most = Rect::new(plus.right() + 4.0 * k, info_y, 48.0 * k, 22.0 * k);
+                    if kit::button(p, ctx, most, "Max", q < max) {
+                        self.vendor_quantity = max;
                     }
                 }
             }

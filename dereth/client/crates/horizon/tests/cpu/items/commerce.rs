@@ -191,3 +191,46 @@ fn a_right_click_on_a_row_of_the_vendors_stock_examines_its_item() {
         vec![UiRequest::Select(SWORD), UiRequest::Examine(SWORD)]
     );
 }
+
+#[test]
+fn the_max_button_sizes_the_chosen_row_to_a_whole_stack() {
+    let mut state = shopping(false, Vec::new(), Vec::new());
+    if let Some(shop) = state.shop.as_mut() {
+        shop.stock = vec![ShopRow {
+            amount: -1,
+            max_stack_size: 100,
+            ..row(ARROWS, "Arrows")
+        }];
+    }
+    let mut h = Harness::new(Default::default());
+    h.frame(&state);
+    h.frame(&state);
+    let stock = rows(&h)[0];
+    let click = |h: &mut Harness, r: Rect| {
+        h.move_to(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        h.input.down[0] = true;
+        h.input.pressed[0] = true;
+        let mut out = h.frame(&state).requests;
+        h.input.down[0] = false;
+        h.input.released[0] = true;
+        out.extend(h.frame(&state).requests);
+        out.extend(h.frame(&state).requests);
+        out
+    };
+    let sized = |size| UiRequest::VendorSetObjectStackSize { item: ARROWS, size };
+    let out = click(&mut h, stock);
+    assert!(out.contains(&sized(1)), "chosen, one: {out:?}");
+    // The quantity's buttons are the shortest in the window, and Max is the last of them.
+    let most = h
+        .input
+        .nav
+        .last
+        .targets
+        .iter()
+        .map(|t| t.rect)
+        .filter(|r| (r.h - 22.0).abs() < 0.5 && (r.w - 48.0).abs() < 0.5)
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .expect("the Max button");
+    let out = click(&mut h, most);
+    assert!(out.contains(&sized(100)), "{out:?}");
+}
