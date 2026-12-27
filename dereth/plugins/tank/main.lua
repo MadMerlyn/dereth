@@ -1231,6 +1231,7 @@ on("ui.changed", function(e)
 		return
 	end
 	local name = window.changed(e)
+	if name == "BuyList" and window.note then E.note("%s", window.note) end
 	if e.id == "hunt_at" and (E.destination_error or window.location) then
 		E.destination_error = nil
 		refresh()

@@ -325,6 +325,35 @@ fn the_tank_sells_its_loot_and_buys_its_buy_list_on_its_vendor_trip() {
     );
 }
 
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn an_item_marked_to_keep_is_not_sold_with_the_rest() {
+    let files = data(&[("profiles/sell.utl", &selling_profile())]);
+    let mut objects = vendor();
+    objects.extend(pack());
+    let mut run = tank_in(PluginRun::new(), &files, objects);
+    run.mark_to_keep(DAGGERS[1]);
+    for line in [
+        "/tank set EnableCombat false",
+        "/tank set EnableBuffing false",
+        "/tank set Weapon Long Sword",
+        "/tank profile sell.utl",
+    ] {
+        run.type_line(line);
+    }
+    run.select(VENDOR);
+    run.type_line("/tank vendor set");
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 90.0);
+    let sent = run.sent();
+    assert!(
+        sent.contains(&format!("vendor_sell {VENDOR:#x} {:#x}", DAGGERS[0])),
+        "{sent:?}"
+    );
+    assert_eq!(run.container_of(DAGGERS[1]), Some(SCRIPTED_PLAYER));
+    no_errors(&run);
+}
+
 const BROKER: u32 = 0x8000_0350;
 const HEALER: u32 = 0x8000_0360;
 const ARCHMAGE: u32 = 0x8000_0370;
@@ -1181,6 +1210,16 @@ fn the_tank_takes_what_sell_read_and_user_rules_match() {
         );
     }
     assert_eq!(run.container_of(GEM), Some(CORPSE), "no rule, left");
+    assert_eq!(
+        run.mark_of(DAGGER),
+        Some("sell"),
+        "a Sell rule's item is marked"
+    );
+    assert_eq!(
+        (run.mark_of(BOOK), run.mark_of(RING)),
+        (None, None),
+        "and no other"
+    );
     assert_eq!(sent_count(&run, &format!("use {BOOK:#x}")), 1);
     no_errors(&run);
     note_asserted("plugins.samples.the-tank-takes-what-sell-read-and-user-rules-match");

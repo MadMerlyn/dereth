@@ -42,6 +42,7 @@ game allows. Actions are of two kinds:
 | `craft.recipes` | immediate | a query that changes nothing; one plugin's go at most one a second |
 | `act.confirm`, `social.answer` | immediate | the answer to a question the server is waiting on, often while the act that raised it is still out |
 | `items.inscribe` | immediate | an inscription changes no item's place and keeps the character free |
+| `items.mark` | immediate | the mark is the client's own, and nothing goes to the server |
 | `character.set_option` | immediate | an option the server records, busy or not |
 | `quests.abandon` | immediate | the server takes the contract away at once, busy or not |
 | `act.use`, `act.use_on`, `character.use_shortcut`, `act.close_container` | busy-gated | the server walks to the object and plays the use, busy until it is done, and refuses another use meanwhile |
@@ -117,6 +118,7 @@ Movements, pre-game operations and HTTPS requests are settled by their own signa
 | `items.wield(id [, opts])` | wield or wear the item. With `{ offhand = true }`, put a one-handed melee weapon in the left hand on worlds with dual wield | the player wields it, in the left hand if requested | 10 s | `combat` for a weapon, caster or ammunition; else `craft` |
 | `items.unwield(id)` | a put-in-container to the main pack | as `items.move` | 10 s | as `items.wield` |
 | `items.inscribe(id, text)` | an inscription | at once | 2 s | `craft` |
+| `items.mark(ids, mark)` | nothing (the client marks the items `"sell"`, `"salvage"` or `"keep"`, or with `"none"` takes the mark off; a kept item only takes `"keep"`) | at once | 2 s | `loot` |
 | `items.salvage(ids [, tool])` | the salvage of the items, with the pack's salvaging tool when none is named | every item has left the pack (salvaged into bags), or the use is acknowledged | 10 s | `craft` |
 | `vendor.buy{ … }` | buy these quantities at the open vendor, then clear this order's rows | the vendor answers | 10 s | `vendor` |
 | `vendor.sell(ids)` | sell these items at the open vendor, then clear this order's rows | the vendor answers | 10 s | `vendor` |

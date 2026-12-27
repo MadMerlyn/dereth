@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use dereth_client_contract::feedback::RequestTag;
-use dereth_client_contract::view::{DropTarget, InventoryIntent, PlayerOption, Vital};
+use dereth_client_contract::view::{DropTarget, InventoryIntent, ItemMark, PlayerOption, Vital};
 use dereth_client_contract::UiRequest;
 use dereth_client_runtime::frame_hook::{HookFrame, Outcome};
 use dereth_plugin_api::{AutoDomain, CallError, Value};
@@ -99,6 +99,7 @@ pub enum Kind {
     VendorSell(ObjectId),
     VendorClose(Option<ObjectId>),
     FillComponents,
+    Mark,
     TradeOpen(ObjectId),
     TradeAdd(ObjectId),
     TradeAccept,
@@ -155,6 +156,7 @@ impl Kind {
             Self::VendorSell(_) => "vendor.sell",
             Self::VendorClose(_) => "vendor.close",
             Self::FillComponents => "vendor.fill_components",
+            Self::Mark => "items.mark",
             Self::TradeOpen(_) => "trade.open",
             Self::TradeAdd(_) => "trade.add",
             Self::TradeAccept => "trade.accept",
@@ -197,6 +199,7 @@ impl Kind {
                 | Self::Confirm { .. }
                 | Self::Answer { .. }
                 | Self::Inscribe(_)
+                | Self::Mark
                 | Self::SetOption(..)
                 | Self::AbandonContract(_)
         )
@@ -258,6 +261,7 @@ impl Kind {
             | Self::ClearSelection
             | Self::Inscribe(_)
             | Self::FillComponents
+            | Self::Mark
             | Self::VendorClose(_)
             | Self::SetOption(..)
             | Self::Confirm { .. }
@@ -315,6 +319,20 @@ fn id_of(v: &Value, what: &str) -> Result<ObjectId, CallError> {
         .filter(|i| *i != 0)
         .map(ObjectId)
         .ok_or_else(|| bad(format!("{what} must be an object id")))
+}
+
+/// A plugin does not sell or salvage what is marked to keep.
+fn refuse_kept(frame: &HookFrame<'_>, items: &[ObjectId], what: &str) -> Result<(), CallError> {
+    match items
+        .iter()
+        .find(|id| frame.world.item_marks.get(id) == Some(&ItemMark::Keep))
+    {
+        Some(id) => Err(CallError::Failed(format!(
+            "{what}: {:#x} is marked to keep",
+            id.0
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn ids_of(v: &Value, what: &str) -> Result<Vec<ObjectId>, CallError> {
@@ -741,11 +759,34 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                 Some(AutoDomain::Craft),
             )
         }
+        "items.mark" => {
+            let mut items = ids_of(&arg("ids"), "items.mark's ids")?;
+            if items.is_empty() {
+                return Err(bad("items.mark needs at least one item"));
+            }
+            let mark = match arg("mark").as_str() {
+                Some("none") => None,
+                word => Some(
+                    word.and_then(ItemMark::from_word)
+                        .ok_or_else(|| bad("items.mark takes sell, salvage, keep or none"))?,
+                ),
+            };
+            // A plugin never takes a keep mark off, or writes another over it.
+            if mark != Some(ItemMark::Keep) {
+                items.retain(|id| frame.world.item_marks.get(id) != Some(&ItemMark::Keep));
+            }
+            one(
+                Kind::Mark,
+                UiRequest::MarkItems { items, mark },
+                Some(AutoDomain::Loot),
+            )
+        }
         "items.salvage" => {
             let items = ids_of(&arg("ids"), "items.salvage's ids")?;
             if items.is_empty() {
                 return Err(bad("items.salvage needs at least one item"));
             }
+            refuse_kept(frame, &items, "items.salvage")?;
             let tool = match arg("tool") {
                 Value::Nil => salvage_tool(frame).ok_or_else(|| {
                     CallError::Failed("items.salvage: no salvaging tool in the pack".into())
@@ -832,6 +873,7 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
             if items.is_empty() {
                 return Err(bad("vendor.sell needs at least one item"));
             }
+            refuse_kept(frame, &items, "vendor.sell")?;
             let mut requests: Vec<UiRequest> = items
                 .into_iter()
                 .map(|item| UiRequest::VendorAddToSell { item })
@@ -2322,7 +2364,9 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
         Kind::Inscribe(_) | Kind::FillComponents | Kind::SetOption(..) if matches!(s.q.plan.kind, Kind::SetOption(o, v) if view.player_option(o) != v) => {
             None
         }
-        Kind::Inscribe(_) | Kind::FillComponents | Kind::SetOption(..) => Some(Ok(Value::Nil)),
+        Kind::Inscribe(_) | Kind::FillComponents | Kind::Mark | Kind::SetOption(..) => {
+            Some(Ok(Value::Nil))
+        }
         Kind::SetShortcut(slot, item) => {
             (w.player_system.shortcut_at(slot) == item).then_some(Ok(Value::Nil))
         }

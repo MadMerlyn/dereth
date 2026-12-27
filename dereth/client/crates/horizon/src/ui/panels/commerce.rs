@@ -9,7 +9,7 @@
 //! and Close.
 
 use crate::art::AcArt as _;
-use dereth_client_contract::view::{ShopRow, TradeRow};
+use dereth_client_contract::view::{ItemMark, ShopRow, TradeRow};
 use dereth_client_contract::UiRequest;
 use dereth_primitives::ObjectId;
 use dereth_ui_screens::panels::vendor as retail;
@@ -545,6 +545,30 @@ impl Windows {
                 area.bottom() + 8.0 * k,
                 &retail::transaction_line("Selling", shop.sell_items, shop.sell_transaction),
             );
+            // Everything marked to sell that is not on the list yet goes on it; nothing is sold
+            // until Sell All.
+            let marked: Vec<_> = state
+                .pack
+                .iter()
+                .chain(state.side_packs.iter().flat_map(|(_, items)| items.iter()))
+                .filter(|i| i.mark == Some(ItemMark::Sell) && !i.container && !i.attuned)
+                .filter(|i| shop.sell_list.iter().all(|r| r.item != i.id))
+                .map(|i| i.id)
+                .collect();
+            let aw = 150.0 * k;
+            if kit::button(
+                p,
+                ctx,
+                Rect::new(body.right() - aw, area.bottom() + 4.0 * k, aw, 24.0 * k),
+                &format!("Add Marked ({})", marked.len()),
+                !marked.is_empty(),
+            ) {
+                out.requests.extend(
+                    marked
+                        .into_iter()
+                        .map(|item| UiRequest::VendorAddToSell { item }),
+                );
+            }
             let chosen = self
                 .basket_selected
                 .filter(|id| shop.sell_list.iter().any(|r| r.item == *id));

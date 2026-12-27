@@ -8,7 +8,7 @@ public documentation says VTank does; each such statement names its page by a ke
 | | |
 |---|---|
 | id | `network.dereth.tank`, version 0.5.0, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
 | capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
@@ -641,6 +641,13 @@ location information, so keep it private. Use `/tank monitor off` to stop writin
 marks the character **Offline** and stops further updates. The last file
 stays on disk. Other local plugins can call the read-only `snapshot` service without file export.
 
+## Items and components in Tank setup
+
+On **Items**, the Weapon, Wand, Ammo and Offhand cards show what Tank fights with, each with its
+icon: select an item in the game and click a card to use it, or **Clear** it. **Components** lists
+the spell components the pack has held, with what is held against what to restock to. Changing
+**Restock to** changes the buy list; 0 takes the component off it.
+
 ## What it does
 
 An unattended macro in the manner of VTank, for the way most players used it: leave the character
@@ -1102,6 +1109,9 @@ reads VTank's loot actions (how VTank treats Sell, Read and User rules is not in
 pages): a Keep or Keep # rule's item is kept; a Salvage rule's is salvaged; a Sell rule's is kept to
 sell at a vendor (below); a Read rule's is read (used) once the corpse is done; a User rule's is
 kept for the player.
+What a Sell rule takes is also marked (`items.mark`), so it shows gray in the Horizon pack, and
+what waits to be salvaged shows red. An item marked **Keep** is never sold, salvaged or drained
+by Tank, whatever the profile says.
 
 **Salvage** [adv, tips, log 0.1.0.4, 0.3.0.11, 0.3.0.10]: what Salvage rules took is salvaged with
 the pack's salvaging tool (an Ust) once the corpse is looted and before the next one; an item

@@ -195,7 +195,7 @@ action, what it sends, what ends it and its timeout.
 | `act` | `select(id)`, `clear_selection()`, `close_container([id])`, `use(id)`, `use_on(item, target [, { purpose = "heal" }])`, `appraise(id)`, `confirm(question, yes)` |
 | `craft` | `recipes(items)`: what the character's items make used on one another, where the world answers (`craft.recipes`) |
 | `quests` | `abandon(id)`: give up a contract the character holds, only from the player's click or command ([quests](#quests)); `refresh_flags()`: ask the server for the character's quest flags ([quest flags](#quest-flags)) |
-| `items` | `move(id [, container [, slot]])`, `split(id, count [, container])`, `merge(id, target [, count])`, `drop(id)`, `give(id, target [, count])`, `wield(id)`, `unwield(id)`, `inscribe(id, text)`, `salvage(ids [, tool])` |
+| `items` | `move(id [, container [, slot]])`, `split(id, count [, container])`, `merge(id, target [, count])`, `drop(id)`, `give(id, target [, count])`, `wield(id)`, `unwield(id)`, `inscribe(id, text)`, `mark(ids, mark)`, `salvage(ids [, tool])` |
 | `vendor` | `buy{ {id =, count =}, … }`, `sell(ids)`, `close()`, `fill_components([max_price])` |
 | `trade` | `open(player)`, `add(id)`, `accept()`, `decline()`, `reset()`, `close()` |
 | `social` | `fellowship_create(name [, share_xp])`, `fellowship_quit([disband])`, `fellowship_recruit(id)`, `fellowship_dismiss(id)`, `fellowship_leader(id)`, `fellowship_openness()`, `friend_add(name)`, `friend_remove(id)`, `answer(question, yes)` ([questions put to the character](#actions)) |
@@ -573,6 +573,9 @@ it may go), so `obj.slot == game.slots.missile_ammo` or
 | `melee_weapon`, `shield`, `missile_weapon`, `missile_ammo`, `held`, `two_handed` | weapons, a shield, ammunition and a caster, bits 20 to 25 |
 | `trinket`, `cloak`, `sigil_one`, `sigil_two`, `sigil_three` | bits 26 to 30 |
 | `armor`, `clothing`, `wearable`, `weapon` | groups: the six armor slots; the nine clothing slots and the cloak; both; a melee, missile or two-handed weapon |
+
+From API 0.17, `obj.mark` is what the player or a plugin marked an item for: `"sell"`,
+`"salvage"`, `"keep"` or nil. `vendor.sell` and `items.salvage` refuse an item marked `"keep"`.
 
 From API 0.17, `obj.armor_levels` gives the signed armor levels a successful
 appraisal reports for the head, chest, abdomen, upper arm, lower arm, hand,

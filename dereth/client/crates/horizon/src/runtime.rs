@@ -193,6 +193,8 @@ pub struct HorizonFrontEnd {
     pub in_sight: Option<std::collections::BTreeSet<ObjectId>>,
     /// The interface's settings file.
     settings_path: Option<PathBuf>,
+    /// The item marks, kept between sessions.
+    item_marks: crate::marks::Marks,
     /// The runtime placed the portal space this frame: the swirl is drawn under everything.
     pub portal: bool,
     /// The key bindings as the input manager holds them, which the shell keeps up to date.
@@ -290,6 +292,7 @@ impl HorizonFrontEnd {
             tops: crate::state::Tops::new(),
             wanted_projections: Vec::new(),
             in_sight: None,
+            item_marks: crate::marks::Marks::beside(settings_path.as_deref()),
             settings_path,
             portal: false,
             resolution: None,
@@ -765,6 +768,16 @@ impl HorizonFrontEnd {
         let in_game = self.in_gameplay();
         let chat = hold_early_chat(&mut self.early_chat, in_game, entering, chat);
         let mut state = crate::state::snapshot(cx, chat);
+        match self.item_marks.follow(state.player_id, &state.item_marks) {
+            Ok(requests) => {
+                for request in requests {
+                    self.outbox.emit(request);
+                }
+            }
+            Err(e) => self
+                .errors
+                .push(format!("{}: {e}", crate::marks::FILE_NAME)),
+        }
         if let Some(item) = self.carry_asked.take() {
             self.carry_now(&state, item);
         }

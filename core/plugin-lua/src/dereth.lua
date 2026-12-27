@@ -163,6 +163,9 @@ api.items = {
 	inscribe = function(id, text)
 		return request("items.inscribe", { id = id, text = text })
 	end,
+	mark = function(ids, mark)
+		return request("items.mark", { ids = ids, mark = mark })
+	end,
 	salvage = function(ids, tool)
 		return request("items.salvage", { ids = ids, tool = tool })
 	end,

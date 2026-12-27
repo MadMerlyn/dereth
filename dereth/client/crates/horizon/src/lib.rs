@@ -32,6 +32,7 @@ pub mod draw;
 pub mod effects;
 pub mod font;
 pub mod looks;
+pub mod marks;
 pub mod options;
 pub mod pad;
 pub mod pieces;

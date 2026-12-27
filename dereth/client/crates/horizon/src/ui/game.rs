@@ -263,6 +263,10 @@ pub struct Item {
     pub worn: u32,
     /// Where it can be worn or wielded, as its description says; `0` for a thing that cannot be.
     pub equip_locations: u32,
+    /// The body parts it covers, as clothing priority bits; `0` for what covers none.
+    pub coverage: u32,
+    /// What it is marked for.
+    pub mark: Option<dereth_client_contract::view::ItemMark>,
     /// It cannot be given away or dropped, as its appraisal says (when it has been appraised).
     pub attuned: bool,
     /// Its weenie class.
@@ -633,6 +637,8 @@ pub struct GameState {
     pub pack: Vec<Item>,
     pub side_packs: Vec<(Item, Vec<Item>)>,
     pub equipped: Vec<Item>,
+    /// What is marked, and for what.
+    pub item_marks: std::collections::BTreeMap<ObjectId, dereth_client_contract::view::ItemMark>,
     pub allegiance: Vec<(String, String)>,
     pub fellowship: Vec<(String, Vital, Vital, Vital, bool)>,
     /// The in-game date and time of day, as the game words them.

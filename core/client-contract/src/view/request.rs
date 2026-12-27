@@ -56,6 +56,34 @@ pub enum ChatWindowTitle {
     Table { string_id: u32, table_id: u32 },
 }
 
+/// What the player, or a plugin for them, has marked an item for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ItemMark {
+    Sell,
+    Salvage,
+    /// Never sold or salvaged by anything but the player's own hand.
+    Keep,
+}
+
+impl ItemMark {
+    /// The word it is written and read as.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Sell => "sell",
+            Self::Salvage => "salvage",
+            Self::Keep => "keep",
+        }
+    }
+
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        [Self::Sell, Self::Salvage, Self::Keep]
+            .into_iter()
+            .find(|m| m.word() == word)
+    }
+}
+
 /// What a screen asks for. The binary routes these onward; nothing in this crate ever
 /// sends a network message or mutates a world.
 #[derive(Debug, Clone, PartialEq)]
@@ -757,6 +785,13 @@ pub enum UiRequest {
     VendorFillComponents {
         category: Option<u32>,
         max_price: i32,
+    },
+
+    /// Mark items, or with `None` take their mark off. The client keeps the mark; nothing is
+    /// sent.
+    MarkItems {
+        items: Vec<ObjectId>,
+        mark: Option<ItemMark>,
     },
 
     /// Cast `spell_id` with the from-UI flag set — and

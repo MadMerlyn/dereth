@@ -1422,6 +1422,21 @@ impl GameView for HudView<'_> {
             && carried.pwd.obj_type & container.pwd.hook_item_types.unwrap_or(0) != 0
     }
 
+    fn item_marks(&self) -> Vec<(ObjectId, dereth_client_contract::view::ItemMark)> {
+        self.world
+            .item_marks
+            .iter()
+            .map(|(i, m)| (*i, *m))
+            .collect()
+    }
+
+    fn item_coverage(&self, item: ObjectId) -> u32 {
+        self.world
+            .weenie(item)
+            .and_then(|w| w.pwd.priority)
+            .unwrap_or(0)
+    }
+
     /// The item's `pwd._valid_locations`, for the equipment-slot check.
     /// `None` when the object is not in the table.
     fn item_valid_locations(&self, item: ObjectId) -> Option<u32> {

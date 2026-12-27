@@ -131,6 +131,8 @@ pub struct ObjectSnapshot {
     pub vendor_drag_item_accepted: bool,
     /// [`GameView::trade_drag_item_acceptable`].
     pub trade_drag_item_acceptable: bool,
+    /// [`GameView::item_coverage`].
+    pub item_coverage: u32,
     /// [`GameView::item_valid_locations`].
     pub item_valid_locations: Option<u32>,
     /// Shared equipment drag feedback.
@@ -166,6 +168,8 @@ pub struct SpellSnapshot {
 /// An owned [`GameView`], taken once per frame. See the module header.
 #[derive(Debug, Clone, Default)]
 pub struct GameSnapshot {
+    /// [`GameView::item_marks`].
+    pub item_marks: Vec<(ObjectId, crate::view::ItemMark)>,
     // ---- the nullary reads, one field each --------------------------------------------------
     /// [`GameView::player`].
     pub player: Option<ObjectId>,
@@ -463,6 +467,7 @@ impl GameSnapshot {
                     item_material_type: view.item_material_type(id),
                     vendor_drag_item_accepted: view.vendor_drag_item_accepted(id),
                     trade_drag_item_acceptable: view.trade_drag_item_acceptable(id),
+                    item_coverage: view.item_coverage(id),
                     item_valid_locations: view.item_valid_locations(id),
                     equipment_hover: view.equipment_hover(id),
                     item_useable_self_target: view.item_useable_self_target(id),
@@ -534,6 +539,7 @@ impl GameSnapshot {
             resolved_era_features: Some(view.era_features()),
             resolved_era_ui: Some(view.era_ui()),
             aetheria_slots: view.aetheria_slots(),
+            item_marks: view.item_marks(),
             player: view.player(),
             open_inventory_container: view.open_inventory_container(),
             selection: view.selection(),
@@ -635,6 +641,9 @@ impl GameSnapshot {
 /// The ten open-keyed methods listed in the module header are not overridden and therefore answer
 /// with the trait's own default body.
 impl GameView for GameSnapshot {
+    fn item_marks(&self) -> Vec<(ObjectId, crate::view::ItemMark)> {
+        self.item_marks.clone()
+    }
     fn era(&self) -> Option<&EraView> {
         self.era.as_ref()
     }
@@ -984,6 +993,9 @@ impl GameView for GameSnapshot {
     fn trade_drag_item_acceptable(&self, item: ObjectId) -> bool {
         self.object(item)
             .is_some_and(|o| o.trade_drag_item_acceptable)
+    }
+    fn item_coverage(&self, item: ObjectId) -> u32 {
+        self.object(item).map_or(0, |o| o.item_coverage)
     }
     fn item_valid_locations(&self, item: ObjectId) -> Option<u32> {
         self.object(item)?.item_valid_locations

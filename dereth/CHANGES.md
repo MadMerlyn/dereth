@@ -14,6 +14,10 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Tank: setup shows item icons, with cards for the weapon, wand, ammo and offhand, and a new Components page with restock numbers.
+- Horizon: mark items to sell (Alt+click) or keep (Ctrl+click), and add everything marked to sell to a vendor's sell list at once. Tank marks what it takes to sell or salvage, and never sells or salvages what you keep.
+- Horizon: a slot covered by another piece, like the head under a hooded robe, shows that piece.
+- Horizon: the examine window names an item's salvage material under its value.
 - Horizon: keys you rebind to the game's own no longer change back the next time you play.
 - Horizon: the Key Bindings page can take the modern interface's keys.
 - Horizon: new Text Size and Font settings on the Client page.

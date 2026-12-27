@@ -1082,6 +1082,17 @@ pub trait GameView: std::fmt::Debug {
         true
     }
 
+    /// What is marked, and for what.
+    fn item_marks(&self) -> Vec<(ObjectId, crate::view::ItemMark)> {
+        Vec::new()
+    }
+
+    /// The body parts a piece of clothing or armour covers (its clothing priority bits); `0`
+    /// for anything else. A worn piece keeps off whatever would cover one of them too.
+    fn item_coverage(&self, _item: ObjectId) -> u32 {
+        0
+    }
+
     /// The item's public valid-location mask — what the paper
     /// doll's item-list drag-over reads.
     ///

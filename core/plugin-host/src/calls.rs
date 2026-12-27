@@ -516,6 +516,7 @@ impl Call<'_, '_> {
             "max_uses" => Value::from(d.max_structure.map(u32::from)),
             // A zero timer can still be held until the server clears the
             // group, just as on the inventory icon.
+            "mark" => Value::from(f.world.item_marks.get(&id).map(|m| m.word())),
             "cooldown" => Value::from(
                 d.cooldown_id
                     .filter(|&id| (1..0x8000).contains(&id))

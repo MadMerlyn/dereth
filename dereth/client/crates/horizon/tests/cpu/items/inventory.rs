@@ -31,6 +31,8 @@ fn item(id: ObjectId, name: &str) -> Item {
         stack: Some(1),
         worn: 0,
         equip_locations: 0,
+        coverage: 0,
+        mark: None,
         attuned: false,
         wcid: 0,
         container: false,

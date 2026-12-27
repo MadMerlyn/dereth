@@ -392,6 +392,7 @@ pub const ACTIONS: &[(&str, ApiVersion)] = &[
     ("items.drop", FIRST),
     ("items.give", FIRST),
     ("items.inscribe", FIRST),
+    ("items.mark", V0_17),
     ("items.merge", FIRST),
     ("items.move", FIRST),
     ("items.salvage", FIRST),

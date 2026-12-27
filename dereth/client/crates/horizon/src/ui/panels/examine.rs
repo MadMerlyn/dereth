@@ -2,6 +2,7 @@
 //! details, in the words and order of the game's own examine panel.
 
 use crate::art::AcArt as _;
+use dereth_client_contract::view::ItemMark;
 use dereth_client_contract::UiRequest;
 
 use super::{WindowId, Windows};
@@ -113,7 +114,35 @@ impl Windows {
         let title = TextStyle::new(Family::Body, 16.0, 0xFFFF_FFFF).edge(ctx.colours.edge());
         let sub = TextStyle::new(Family::Body, 12.0, ctx.colours.dim()).edge(ctx.colours.edge());
         let tx = icon_r.right() + 10.0 * k;
-        let tw = head.right() - tx;
+        // A thing carried in a pack can be marked to sell or to keep from here.
+        let carried = state
+            .pack
+            .iter()
+            .chain(state.side_packs.iter().flat_map(|(_, items)| items.iter()))
+            .find(|i| i.id == e.id)
+            .filter(|i| item && !i.container);
+        let mark_w = if carried.is_some() { 96.0 * k } else { 0.0 };
+        if let Some(it) = carried {
+            for (row, mark, label, off) in [
+                (0.0, ItemMark::Sell, "Mark to Sell", "Unmark Sell"),
+                (1.0, ItemMark::Keep, "Keep", "Unkeep"),
+            ] {
+                let on = it.mark == Some(mark);
+                let r = Rect::new(
+                    head.right() - mark_w,
+                    head.y + (2.0 + row * 25.0) * k,
+                    mark_w,
+                    22.0 * k,
+                );
+                if kit::button(p, ctx, r, if on { off } else { label }, true) {
+                    out.requests.push(UiRequest::MarkItems {
+                        items: vec![it.id],
+                        mark: (!on).then_some(mark),
+                    });
+                }
+            }
+        }
+        let tw = head.right() - tx - mark_w;
         let title_lines = p.wrap(&title, &e.title, tw);
         let mut ty = head.y + 2.0 * k;
         for l in title_lines.iter().take(2) {

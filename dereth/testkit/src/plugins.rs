@@ -5460,6 +5460,24 @@ impl PluginRun {
             .collect()
     }
 
+    /// Mark item `id` to keep, as the player does.
+    pub fn mark_to_keep(&mut self, id: u32) {
+        self.objects
+            .world
+            .item_marks
+            .insert(ObjectId(id), dereth_client_contract::view::ItemMark::Keep);
+    }
+
+    /// The word of the client's mark on item `id`.
+    #[must_use]
+    pub fn mark_of(&self, id: u32) -> Option<&'static str> {
+        self.objects
+            .world
+            .item_marks
+            .get(&ObjectId(id))
+            .map(|m| m.word())
+    }
+
     /// Where the scripted world's item `id` is now: its container, or nil.
     #[must_use]
     pub fn container_of(&self, id: u32) -> Option<u32> {

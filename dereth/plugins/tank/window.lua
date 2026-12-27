@@ -12,6 +12,7 @@ local metaedit = require("metaedit")
 local hotkeys = require("hotkeys")
 local buffs = require("buffs")
 local craft = require("craft")
+local components = require("components")
 
 local W = { coverage = require("coverage"), preview = require("preview") }
 
@@ -480,6 +481,7 @@ local pace = buffs.pace
 -- One look through the pack, answering what `pack` holds.
 local function look_through_pack()
 	pace()
+	local counted = components.counter()
 	local seen = empty_pack()
 	local listed = { weapons = {}, offhands = {} }
 	local function add(list, name, key)
@@ -491,6 +493,7 @@ local function look_through_pack()
 	for i, it in ipairs(game.inventory.items()) do
 		if i % 16 == 0 then task.checkpoint() end
 		local class = it.class
+		counted.add(it, class)
 		seen.weapon = seen.weapon or class == "MeleeWeapon" or class == "MissileWeapon"
 		seen.caster = seen.caster or class == "WandStaffOrb"
 		local name = it.name
@@ -498,7 +501,8 @@ local function look_through_pack()
 			local key = string.lower(name)
 			local e = seen.named[key]
 			if e == nil then
-				e = { kind = item_kind(it), n = 0 }
+				local icon = it.icon
+				e = { kind = item_kind(it), n = 0, icon = icon ~= 0 and icon or nil }
 				seen.named[key] = e
 			end
 			e.n = e.n + (it.stack or 1)
@@ -513,6 +517,7 @@ local function look_through_pack()
 			end
 		end
 	end
+	counted.done()
 	return seen
 end
 
@@ -525,10 +530,16 @@ local function in_pack(name)
 	return e.kind, e.n
 end
 
+-- A list cell naming an item, with its icon when the last look through the pack saw one.
+local function item_cell(name)
+	local e = pack.named[string.lower(name or "")]
+	return e and e.icon and { text = name, icon = e.icon } or name
+end
+
 local function buy_rows()
 	local rows = {}
 	for _, r in ipairs(vendors.buy_list()) do
-		table.insert(rows, { r.name, r.count, select(2, in_pack(r.name)), r.shop and r.shop.name or "Default" })
+		table.insert(rows, { item_cell(r.name), r.count, select(2, in_pack(r.name)), r.shop and r.shop.name or "Default" })
 	end
 	return rows
 end
@@ -548,7 +559,7 @@ end
 local function item_rows()
 	local rows = {}
 	for _, e in ipairs(combat_items()) do
-		table.insert(rows, { e.name, (in_pack(e.name)), S.listed("NoBuffItems", e.name) and "no" or "yes" })
+		table.insert(rows, { item_cell(e.name), (in_pack(e.name)), S.listed("NoBuffItems", e.name) and "no" or "yes" })
 	end
 	return rows
 end
@@ -557,7 +568,7 @@ local function consumable_rows()
 	local rows = {}
 	for _, name in ipairs(S.list("Consumables")) do
 		local kind, n = in_pack(name)
-		table.insert(rows, { name, kind, n })
+		table.insert(rows, { item_cell(name), kind, n })
 	end
 	return rows
 end
@@ -584,6 +595,41 @@ local function buff_rows()
 		table.insert(rows, { b.family, b.spell and b.spell.name or (spells.ready() and "none known" or "?"), b.how })
 	end
 	return rows
+end
+
+-- The cards of the Items page: what the settings name to fight with, each with its icon.
+local CARDS = { { "Weapon", "Weapon" }, { "Wand", "CasterWeapon" }, { "Ammo", "Ammo" }, { "Offhand", "Offhand" } }
+
+local function card_text(slot, setting)
+	local name = S.get(setting)
+	return slot .. ": " .. (name ~= "" and name or "none")
+end
+
+local function card_icon(setting)
+	local e = pack.named[string.lower(S.get(setting))]
+	return e and e.icon
+end
+
+local function cards()
+	local nodes = {}
+	for _, c in ipairs(CARDS) do
+		table.insert(nodes, ui.row({
+			ui.button({ id = "use:" .. c[1], text = card_text(c[1], c[2]), icon = card_icon(c[2]), grow = 1,
+				tooltip = "Click to use the item selected in the game" }),
+			ui.button({ id = "unset:" .. c[2], text = "Clear" }),
+		}))
+	end
+	return nodes
+end
+
+local function show_cards(win)
+	for _, c in ipairs(CARDS) do
+		if win:has("use:" .. c[1]) then
+			local card = win:get("use:" .. c[1])
+			card.text = card_text(c[1], c[2])
+			card.icon = card_icon(c[2]) or 0
+		end
+	end
 end
 
 -- Row `row` of `rows` when it is one of them, else nil (a list's chosen row, after the list
@@ -740,7 +786,15 @@ local function show_pack()
 			list.selected = nil
 		end
 	end
+	-- A component not seen before has no row yet: built again, unless an editor is open, whose
+	-- typing a rebuild would lose.
+	if viewing.setup and not viewing.editor and components.stale() and W.E then
+		W.build(W.E)
+		return
+	end
 	if viewing.setup then
+		show_cards(win)
+		components.refresh(win)
 		show("items", item_rows())
 		task.checkpoint()
 		show("consumables", consumable_rows())
@@ -944,13 +998,10 @@ local function pages(E)
 			end
 			if page[1] == "Items" then
 				-- The item selected in the game, taken for a slot at a click.
-				table.insert(nodes, ui.label({ text = "Select an item in the game, then:" }))
+				table.insert(nodes, ui.label({ text = "Select an item in the game, then click a slot:" }))
+				for _, card in ipairs(cards()) do table.insert(nodes, card) end
 				table.insert(nodes, ui.row({
-					ui.button({ id = "use:Weapon", text = "Weapon" }),
 					ui.button({ id = "use:Bow", text = "Bow" }),
-					ui.button({ id = "use:Wand", text = "Wand" }),
-					ui.button({ id = "use:Ammo", text = "Ammo" }),
-					ui.button({ id = "use:Offhand", text = "Offhand", tooltip = "A shield or offhand weapon, taken up beside a melee weapon" }),
 					ui.button({ id = "use:NoBuff", text = "Never buff", tooltip = "Added to the items never buffed" }),
 				}))
 				-- VTank's Items tab: the weapons, casters and shields `auto` rows choose from
@@ -1269,6 +1320,8 @@ local function pages(E)
 		table.insert(settings, node)
 	end
 	table.insert(out, ui.group(settings))
+	-- Last, so the pages before it keep their places.
+	table.insert(out, components.page())
 	return out
 end
 
@@ -1310,6 +1363,7 @@ local displayed_rows
 function W.build(E)
 	displayed_rows = nil
 	E = E or {}
+	W.E = E
 	log_types = E.LOG_TYPES or {}
 	local setup, editor = {}, {}
 	local edit = { Monsters = true, Route = true, Meta = true, Settings = true }
@@ -1373,7 +1427,9 @@ function W.sync_setting(name)
 		local list = win:get("buylist")
 		chosen.buylist, list.selected = nil, nil
 		list.rows = buy_rows()
+		components.refresh(win)
 	end
+	show_cards(win)
 	local id = "s:" .. name
 	if win:has(id) then
 		local entry = entries[name]
@@ -1606,6 +1662,12 @@ function W.changed(e)
 		W.win:get("all").selected = nil
 		return nil
 	end
+	local line = components.changed(W.win, e)
+	if line then
+		W.note = line
+		W.sync_setting("BuyList")
+		return "BuyList"
+	end
 	local shortcut = string.match(e.id or "", "^quick:(.+)$")
 	if shortcut and not switches[shortcut] then
 		local value = e.value == empty_choice[shortcut] and "" or e.value
@@ -1710,6 +1772,14 @@ function W.clicked(E, e)
 		end
 		win:get("monster_name").value = it.name or ""
 		return nil
+	elseif id == "comp_refresh" then
+		look_at_pack()
+		return nil
+	elseif string.match(id, "^unset:") then
+		local setting = string.sub(id, 7)
+		S.set(setting, "")
+		W.sync_setting(setting)
+		return setting .. " cleared"
 	elseif id == "item_add" or id == "item_add_nobuff" then
 		-- VTank's Items tab: the selected item added, a pet to the pets, anything else it fights or
 		-- casts with (or a shield) to the weapons.

@@ -46,7 +46,7 @@ function P.waiting()
 	end
 	for id in pairs(P.pending) do
 		local it = held[id]
-		if it ~= nil and P.salvageable(it) then
+		if it ~= nil and it.mark ~= "keep" and P.salvageable(it) then
 			table.insert(out, it)
 		else
 			P.pending[id] = nil
@@ -139,7 +139,7 @@ function P.bags_to_combine(profile)
 	end
 	local groups = {}
 	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "Salvage" and it.material ~= nil and (it.uses or 0) < FULL then
+		if it.class == "Salvage" and it.mark ~= "keep" and it.material ~= nil and (it.uses or 0) < FULL then
 			local ranges = ranges_for(combine, it.material)
 			local r = ranges and range_of(ranges, it.workmanship)
 			if r ~= nil then

@@ -457,6 +457,7 @@ local function to_sell(profile, vendor_profile, buys, details)
 		local worn = it.wielder ~= nil and it.wielder ~= 0
 		local name = it.name or "Unknown"
 		local protected = worn or packs[it.id] or gear.protected(it) or own[string.lower(name)]
+			or it.mark == "keep"
 		local hit = profile and profile:classify(it)
 		local vhit = vendor_profile and vendor_profile:classify(it)
 		if (hit and hit.action == "sell") or (vhit and vhit.action == "sell") then

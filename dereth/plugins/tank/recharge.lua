@@ -808,6 +808,7 @@ end
 -- A looted item the profile does not keep: when it holds ManaTankMinimumMana or more and an empty
 -- stone is held, take it and drain it into the stone. Answers a line when it did.
 function R.drain_into_stone(item)
+	if item.mark == "keep" then return nil end
 	if S.get("ManaStoneLootCount") <= 0 then
 		return nil
 	end

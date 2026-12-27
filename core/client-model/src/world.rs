@@ -93,6 +93,9 @@ pub struct World {
     pub inventory_mask: u32,
     /// The occupied clothing-priority bits.
     pub clothing_priority_mask: u32,
+    /// What the player, or a plugin for them, has marked to sell, salvage or keep. The client's
+    /// own: the server knows nothing of it.
+    pub item_marks: std::collections::BTreeMap<ObjectId, dereth_client_contract::view::ItemMark>,
     /// The pending split's class id, stack size and time: the 10 s pending-split window.
     pub pending_split: Option<crate::inventory::PendingSplit>,
     /// The unblock retry state: the blocking and blocked ids, the blocked side and the attempt
@@ -317,6 +320,7 @@ impl World {
             inv_slots: dereth_rules::slots::InvSlotModule::new(),
             inventory_mask: 0,
             clothing_priority_mask: 0,
+            item_marks: std::collections::BTreeMap::new(),
             pending_split: None,
             unblock: crate::inventory::equip::UnblockState::default(),
             combat: crate::combat::CombatState::default(),

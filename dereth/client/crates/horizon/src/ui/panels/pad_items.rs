@@ -3,7 +3,7 @@
 //! own, driven by the pad.
 
 use dereth_client_contract::panels::salvage::SalvageAction;
-use dereth_client_contract::view::DropTarget;
+use dereth_client_contract::view::{DropTarget, ItemMark};
 use dereth_client_contract::UiRequest;
 use dereth_primitives::ObjectId;
 
@@ -38,6 +38,11 @@ pub enum ItemAct {
     PickUp,
     Split,
     Sell,
+    /// Mark it to sell later.
+    MarkSale,
+    /// Mark it to be kept from selling and salvaging.
+    MarkKeep,
+    Unmark,
     Salvage,
     Examine,
     SetToHotbar,
@@ -62,6 +67,9 @@ impl ItemAct {
             Self::SetAsTarget => "Set as Target",
             Self::Equip => "Equip",
             Self::Unequip => "Unequip",
+            Self::MarkSale => "Mark to Sell",
+            Self::MarkKeep => "Keep",
+            Self::Unmark => "Unmark",
             Self::Give => "Give",
             Self::Drop => "Drop",
             Self::Put => "Put",
@@ -308,6 +316,17 @@ pub fn acts(state: &GameState, item: &Item, at: Situation) -> Vec<(ItemAct, bool
             true,
         ));
     }
+    if can_mark(state, item) {
+        if item.mark.is_some() {
+            v.push((ItemAct::Unmark, true));
+        }
+        if item.mark != Some(ItemMark::Sell) {
+            v.push((ItemAct::MarkSale, true));
+        }
+        if item.mark != Some(ItemMark::Keep) {
+            v.push((ItemAct::MarkKeep, true));
+        }
+    }
     let focus = item.container
         && item
             .decoration
@@ -320,6 +339,17 @@ pub fn acts(state: &GameState, item: &Item, at: Situation) -> Vec<(ItemAct, bool
     v.push((ItemAct::SetAsTarget, true));
     v.push((ItemAct::SetToHotbar, true));
     v
+}
+
+/// Whether `item` can be marked: carried in a pack, and no pack itself.
+#[must_use]
+pub fn can_mark(state: &GameState, item: &Item) -> bool {
+    !item.container
+        && state
+            .pack
+            .iter()
+            .chain(state.side_packs.iter().flat_map(|(_, items)| items.iter()))
+            .any(|i| i.id == item.id)
 }
 
 /// The name the pad's split box is known by.
@@ -567,6 +597,16 @@ impl Windows {
             }
             ItemAct::Sell | ItemAct::SellContents => {
                 out.requests.push(UiRequest::VendorAddToSell { item: id });
+            }
+            ItemAct::MarkSale | ItemAct::MarkKeep | ItemAct::Unmark => {
+                out.requests.push(UiRequest::MarkItems {
+                    items: vec![id],
+                    mark: match act {
+                        ItemAct::MarkSale => Some(ItemMark::Sell),
+                        ItemAct::MarkKeep => Some(ItemMark::Keep),
+                        _ => None,
+                    },
+                });
             }
             // Into the salvage window; with it shut, the Ust opens it and the item goes in once
             // it is up.

@@ -2992,6 +2992,8 @@ function take_from(corpse, c)
 					E.tally.kept = E.tally.kept + 1
 					E.logk("Loot", "%s %s (%s)", hit.action == "salvage" and "took to salvage" or hit.action == "sell"
 						and "took to sell" or hit.action == "read" and "took to read" or "kept", item.name, hit.name)
+					-- What a Sell rule took is marked, so the player sees it in the pack.
+					if hit.action == "sell" and items.mark then pawait(items.mark({ id }, "sell")) end
 					if hit.action == "salvage" and not own_body then
 						-- Its appraisal says whether it was tinkered or inscribed, which are kept.
 						if not item.appraised then
@@ -2999,6 +3001,7 @@ function take_from(corpse, c)
 						end
 						if pack.salvageable(item) then
 							pack.take(item)
+							if items.mark then pawait(items.mark({ item.id }, "salvage")) end
 						else
 							E.logk("SalvageList", "%s is tinkered or inscribed: kept, not salvaged", item.name)
 						end

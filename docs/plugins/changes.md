@@ -33,6 +33,8 @@ message that reads differently, or a limit the spec now states as hosts always k
   out and the server has yet to release the items.
 - `items.wield` accepts `offhand = true` for a second one-handed melee weapon on worlds
   with dual wield.
+- `items.mark(ids, mark)` marks items to sell, salvage or keep, and `object.get` exposes
+  `mark`. `vendor.sell` and `items.salvage` refuse an item marked to keep.
 - `magic.spell` and `magic.find` include the spell's range in meters at the character's current skill
   and whether the spell table marks it beneficial.
 - A player enchantment includes the caster's id when the server sends it.

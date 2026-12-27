@@ -269,6 +269,37 @@ fn placeholder(mask: u32) -> Option<(&'static str, u32)> {
     })
 }
 
+/// The body parts what is worn in slot `mask` would cover, as clothing priority bits; `0` for a
+/// slot that no other piece's coverage can close.
+fn slot_covers(mask: u32) -> u32 {
+    use dereth_rules::slots::loc;
+    match mask {
+        loc::UPPER_LEG_WEAR => 0x0000_0002,
+        loc::CHEST_WEAR => 0x0000_0008,
+        loc::UPPER_LEG_ARMOR => 0x0000_0100,
+        loc::LOWER_LEG_ARMOR => 0x0000_0200,
+        loc::CHEST_ARMOR => 0x0000_0400,
+        loc::ABDOMEN_ARMOR => 0x0000_0800,
+        loc::UPPER_ARM_ARMOR => 0x0000_1000,
+        loc::LOWER_ARM_ARMOR => 0x0000_2000,
+        loc::HEAD_WEAR => 0x0000_4000,
+        loc::HAND_WEAR => 0x0000_8000,
+        loc::FOOT_WEAR => 0x0001_0000,
+        _ => 0,
+    }
+}
+
+/// The worn thing that keeps slot `mask` closed: one worn elsewhere that covers what a piece in
+/// this slot would, as a hooded robe closes the head.
+fn covering(equipped: &[Item], mask: u32) -> Option<&Item> {
+    let part = slot_covers(mask);
+    equipped.iter().find(|e| e.coverage & part != 0)
+}
+
+/// The covering thing's icon in a slot it closes, and the wash over it.
+const COVERED_ICON_ALPHA: f32 = 0.45;
+const COVERED_WASH: u32 = 0x9010_0C08;
+
 /// The width of the Character window's column for the figure and its slots, which stand centred
 /// in it, the sheet beside it.
 const DOLL_COLUMN: f32 = 384.0;
@@ -1264,8 +1295,23 @@ impl Windows {
                     }
                 }
             }
-            // An empty slot shows faintly what goes in it.
-            if worn.is_none() {
+            // A slot another piece covers shows that piece, washed out; an empty one shows
+            // faintly what goes in it.
+            let cover = worn
+                .is_none()
+                .then(|| covering(&state.equipped, *mask))
+                .flatten();
+            if let Some(c) = cover {
+                let inner = r.inset(4.0 * r.w / 48.0);
+                if let Some(icon) = p.art.ac_item(c) {
+                    p.sprite(
+                        &icon,
+                        inner,
+                        crate::draw::with_alpha(WHITE, COVERED_ICON_ALPHA),
+                    );
+                }
+                p.fill(inner, COVERED_WASH);
+            } else if worn.is_none() {
                 if let Some((kind, tint)) = placeholder(*mask) {
                     if let Some(ghost) = p.piece(&format!("slot.placeholder.{kind}")) {
                         let at = p
@@ -1282,7 +1328,11 @@ impl Windows {
             }
             if ctx.input.hover(&r) {
                 // The slot's name over what is in it, filled or not.
-                let what = worn.map_or_else(|| "Empty".to_owned(), |w| w.name.clone());
+                let what = match (worn, cover) {
+                    (Some(w), _) => w.name.clone(),
+                    (None, Some(c)) => format!("Covered by {}", c.name),
+                    (None, None) => "Empty".to_owned(),
+                };
                 self.tip = Some(((*name).to_owned(), vec![what]));
             }
         }
@@ -1962,7 +2012,9 @@ mod count_tests {
 #[cfg(test)]
 mod slot_tests {
     //! Behaviour: none (experimental Horizon interface)
-    use super::{placeholder, HELD_SLOTS, LEFT_SLOTS, RIGHT_SLOTS, SIGIL_SLOTS, TOP_SLOTS};
+    use super::{
+        covering, placeholder, Item, HELD_SLOTS, LEFT_SLOTS, RIGHT_SLOTS, SIGIL_SLOTS, TOP_SLOTS,
+    };
     use dereth_rules::slots::loc;
 
     fn slots_of(worn: u32) -> Vec<&'static str> {
@@ -1996,6 +2048,25 @@ mod slot_tests {
         assert_eq!(ours, doll);
         assert_eq!(slots_of(loc::CHEST_WEAR | loc::UPPER_ARM_WEAR), ["Shirt"]);
         assert_eq!(slots_of(loc::CHEST_ARMOR), ["Chest Armour"]);
+    }
+
+    #[test]
+    fn a_piece_that_covers_the_head_closes_the_head_slot() {
+        let robe = Item {
+            worn: loc::CHEST_ARMOR,
+            // Head, chest and abdomen.
+            coverage: 0x4000 | 0x0400 | 0x0800,
+            ..Item::default()
+        };
+        let worn = [robe];
+        assert!(covering(&worn, loc::HEAD_WEAR).is_some());
+        assert!(covering(&worn, loc::ABDOMEN_ARMOR).is_some());
+        assert!(covering(&worn, loc::HAND_WEAR).is_none());
+        assert!(
+            covering(&worn, loc::CHEST_WEAR).is_none(),
+            "a shirt goes under it"
+        );
+        assert!(covering(&worn, loc::NECK_WEAR).is_none());
     }
 
     #[test]

@@ -31,6 +31,7 @@ Every action a plugin asks for by name (`act.request`, which the Lua functions o
 | `items.drop` | API 0.7 or earlier |
 | `items.give` | API 0.7 or earlier |
 | `items.inscribe` | API 0.7 or earlier |
+| `items.mark` | API 0.17 |
 | `items.merge` | API 0.7 or earlier |
 | `items.move` | API 0.7 or earlier |
 | `items.salvage` | API 0.7 or earlier |

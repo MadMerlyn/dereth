@@ -405,6 +405,7 @@ pub fn snapshot<S: Shell>(
             (item(*pack, 0, true), contents)
         })
         .collect();
+    g.item_marks = v.item_marks().into_iter().collect();
     g.equipped = v
         .equipment(me)
         .iter()
@@ -593,7 +594,26 @@ pub fn snapshot<S: Shell>(
         .collect();
     }
     g.chat_opacity = [0x1000_0080, 0x1000_0081].map(|p| v.gameplay_option_float(p));
+    mark_items(&mut g);
     g
+}
+
+/// Flag the tiles of what is marked, wherever they are shown.
+fn mark_items(g: &mut GameState) {
+    let marks = &g.item_marks;
+    for item in g
+        .pack
+        .iter_mut()
+        .chain(
+            g.side_packs
+                .iter_mut()
+                .flat_map(|(_, items)| items.iter_mut()),
+        )
+        .chain(g.equipped.iter_mut())
+        .chain(g.loot.iter_mut().flat_map(|(_, _, items)| items.iter_mut()))
+    {
+        item.mark = marks.get(&item.id).copied();
+    }
 }
 
 /// The Preference string table's enum: the option labels and choices.
@@ -831,6 +851,23 @@ pub fn nearness(distance: f32, outside: bool) -> f32 {
     ((gone - distance) / (gone - whole)).clamp(0.0, 1.0)
 }
 
+/// Put the material a salvageable item breaks down into straight under its value: one with a
+/// workmanship and a material the game names.
+fn add_salvage_line(
+    runs: &mut Vec<(String, bool, u8)>,
+    material: Option<&str>,
+    workmanship: Option<i32>,
+) {
+    let Some(material) = material.filter(|m| !m.is_empty() && workmanship.is_some()) else {
+        return;
+    };
+    let under = runs
+        .iter()
+        .position(|r| r.0.starts_with("Value:"))
+        .map_or(0, |i| i + 1);
+    runs.insert(under, (format!("Salvage: {material}"), true, 0));
+}
+
 /// The examine window's pane for `id`, from the game's appraisal of it, in the words the game's
 /// own examine panel builds: the item's description blocks, or a creature's or a player's
 /// attributes, vitals and extra rows.
@@ -890,6 +927,11 @@ pub fn examined(
                 .into_iter()
                 .map(|r| (r.text, r.same_line, r.color))
                 .collect();
+            add_salvage_line(
+                &mut e.runs,
+                p.description_material.as_deref(),
+                p.workmanship,
+            );
             e.inscription = ex::inscription_text(
                 p.inscribable,
                 p.scribe_name.as_deref(),
@@ -1049,6 +1091,8 @@ pub fn item_of(
         stack: deco.as_ref().map(|d| d.stack_size),
         worn: 0,
         equip_locations: view.equip_locations(id),
+        coverage: view.item_coverage(id),
+        mark: None,
         attuned: view.item_attuned(id),
         wcid: view.item_wcid(id),
         container: deco.as_ref().is_some_and(|d| d.is_container),
@@ -1094,6 +1138,19 @@ fn local_clock(offset_secs: i32) -> Option<String> {
 mod tests {
     //! Behaviour: none (experimental Horizon interface)
     use super::*;
+
+    #[test]
+    fn a_salvageable_item_names_its_material_under_its_value() {
+        let mut runs = vec![
+            ("Value: 1,200".to_owned(), true, 0),
+            ("Burden: 450".to_owned(), true, 0),
+        ];
+        super::add_salvage_line(&mut runs, Some("Steel"), None);
+        super::add_salvage_line(&mut runs, None, Some(7));
+        assert_eq!(runs.len(), 2);
+        super::add_salvage_line(&mut runs, Some("Steel"), Some(7));
+        assert_eq!(runs[1].0, "Salvage: Steel");
+    }
 
     #[test]
     fn the_world_s_address_is_its_host_and_port_however_the_port_was_given() {

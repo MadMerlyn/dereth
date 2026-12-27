@@ -1002,6 +1002,14 @@ feedback,channel: 0x1A, text},
                         self.vendor_buying_tab_requested = vendor;
                     }
                 }
+                UiRequest::MarkItems { items, mark } => {
+                    for item in items {
+                        match mark {
+                            Some(mark) => game.item_marks.insert(item, mark),
+                            None => game.item_marks.remove(&item),
+                        };
+                    }
+                }
                 // **The wire that makes a player able to cast a spell.**
                 //
                 // The spellcasting panel is the client's **only** caller of

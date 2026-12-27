@@ -6,7 +6,7 @@
 //! double-click uses it, and a right-click examines it. While a use is waiting for its target, a
 //! click on a tile gives it that target.
 
-use dereth_client_contract::view::DropTarget;
+use dereth_client_contract::view::{DropTarget, ItemMark};
 use dereth_client_contract::UiRequest;
 use dereth_primitives::ObjectId;
 
@@ -24,6 +24,17 @@ pub const STRUCTURE_FILL: u32 = 0xFF7C_D8F8;
 
 /// The wash over a tile whose thing the game is still busy with.
 pub const WAITING_WASH: u32 = 0xA010_0C08;
+
+/// The wash over a marked tile, when it has one, and the frame round it: gray to sell, red to
+/// salvage, and a frame alone for what is kept.
+#[must_use]
+pub const fn mark_colours(mark: ItemMark) -> (Option<u32>, u32) {
+    match mark {
+        ItemMark::Sell => (Some(0x9070_7070), 0xFFB8_B8B8),
+        ItemMark::Salvage => (Some(0x70C0_2020), 0xFFF0_4038),
+        ItemMark::Keep => (None, 0xFF48_A8F0),
+    }
+}
 
 /// Whether the game is still busy with `item`: moving, dropping, giving or using it.
 #[must_use]
@@ -85,6 +96,14 @@ impl Windows {
         if let Some(it) = item {
             // A thing the game is still moving, dropping, giving or using is dimmed until it
             // answers, as its own tiles ghost one.
+            if let Some(mark) = it.mark {
+                let tile = Rect::new(r.x, r.y, r.w, r.w);
+                let (wash, frame) = mark_colours(mark);
+                if let Some(wash) = wash {
+                    p.fill(tile.inset(3.0 * r.w / 48.0), wash);
+                }
+                p.outline(tile.inset(2.0 * r.w / 48.0), 2.0 * p.scale, frame);
+            }
             if waiting(it) {
                 p.fill(Rect::new(r.x, r.y, r.w, r.w), WAITING_WASH);
             }
@@ -119,6 +138,19 @@ impl Windows {
             if let Some(it) = item {
                 if state.targeting {
                     out.requests.push(UiRequest::ExecuteTargetItem(it.id));
+                } else if (ctx.input.alt || ctx.input.ctrl) && super::pad_items::can_mark(state, it)
+                {
+                    // Alt and a click mark a thing to sell, Ctrl and a click to keep; either
+                    // again takes the mark off.
+                    let asked = if ctx.input.alt {
+                        ItemMark::Sell
+                    } else {
+                        ItemMark::Keep
+                    };
+                    out.requests.push(UiRequest::MarkItems {
+                        items: vec![it.id],
+                        mark: (it.mark != Some(asked)).then_some(asked),
+                    });
                 } else {
                     *ctx.drag = Some(crate::ui::Drag {
                         item: it.id,
