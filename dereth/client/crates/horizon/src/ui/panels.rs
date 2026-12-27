@@ -273,7 +273,7 @@ fn placeholder(mask: u32) -> Option<(&'static str, u32)> {
 /// in it, the sheet beside it.
 const DOLL_COLUMN: f32 = 384.0;
 /// The Character window's height below its title while it holds the packs too.
-const ONE_WINDOW_BELOW: f32 = 720.0;
+const ONE_WINDOW_BELOW: f32 = 750.0;
 
 /// What is held, in a row of its own at the foot.
 const HELD_SLOTS: [(&str, u32); 3] = {
@@ -372,6 +372,9 @@ pub struct Windows {
     inventory_bag: usize,
     actions_tab: usize,
     character_tab: usize,
+    /// The tab shown while the Character window holds the packs too: the gear and packs, then
+    /// the sheet's three.
+    one_tab: usize,
     social_tab: usize,
     /// The front-to-back order windows are drawn in, last on top.
     order: Vec<WindowId>,
@@ -503,6 +506,9 @@ impl Windows {
         if !self.offers(id) {
             return;
         }
+        if self.one_inventory && id == WindowId::Inventory {
+            self.one_tab = 0;
+        }
         let id = self.window_of(id);
         let s = self.states.entry(id).or_default();
         if !s.open {
@@ -548,9 +554,11 @@ impl Windows {
     fn geometry_of(&self, id: WindowId) -> ((f32, f32), (f32, f32)) {
         let (size, pos) = id.geometry();
         match id {
-            WindowId::Character if self.one_inventory => {
-                ((size.0, kit::BODY_TOP + ONE_WINDOW_BELOW), (pos.0, 60.0))
-            }
+            // As wide as the figure's column and the window's frame.
+            WindowId::Character if self.one_inventory => (
+                (DOLL_COLUMN + 24.0, kit::BODY_TOP + ONE_WINDOW_BELOW),
+                (pos.0, 60.0),
+            ),
             WindowId::Plugin(n) => (self.plugin_sizes.get(&n).copied().unwrap_or(size), pos),
             _ => (size, pos),
         }
@@ -664,7 +672,9 @@ impl Windows {
     }
 
     pub fn toggle(&mut self, id: WindowId, now: f64) {
-        if self.is_open(id) {
+        // The Inventory asked for while another tab is up turns to the packs, not away.
+        let turns = self.one_inventory && id == WindowId::Inventory && self.one_tab != 0;
+        if self.is_open(id) && !turns {
             let id = self.window_of(id);
             if let Some(s) = self.states.get_mut(&id) {
                 s.open = false;
@@ -719,7 +729,8 @@ impl Windows {
         state: &GameState,
         out: &mut Outcome,
     ) {
-        let shown = self.is_open(WindowId::Inventory)
+        let shown = (self.is_open(WindowId::Inventory)
+            && (!self.one_inventory || self.one_tab == 0))
             || (self.is_open(WindowId::Loot)
                 && state
                     .loot
@@ -1101,12 +1112,28 @@ impl Windows {
         out: &mut Outcome,
     ) {
         let k = p.scale;
+        // With the packs in this window it is one column, its parts on tabs.
+        let one = self.one_inventory;
+        let mut body = body;
+        if one {
+            let labels = ["Gear", "Attributes", "Skills", "Profile"];
+            #[allow(clippy::cast_precision_loss)]
+            let overlap = 4.0 * k * (labels.len() - 1) as f32;
+            let tabs = Rect::new(body.x, body.y, body.w + overlap, 26.0 * k);
+            kit::tabs_filling(p, ctx, tabs, &labels, &mut self.one_tab);
+            let top = tabs.bottom() + 8.0 * k;
+            body = Rect::new(body.x, top, body.w, body.bottom() - top);
+            if self.one_tab > 0 {
+                self.character_tab = self.one_tab - 1;
+                self.sheet(p, ctx, state, body, out);
+                return;
+            }
+        }
         // The figure with its slots around it; the character's sheet on
         // the right.
         // The figure's column, narrower than its share of the window and centred in it; the
         // whole of it stood in the middle of the window's height.
         // Smaller where the packs stand under the figure.
-        let one = self.one_inventory;
         let slot = if one { 36.0 } else { 42.0 } * k;
         let gap = if one { 4.0 } else { 6.0 } * k;
         let step = slot + gap;
@@ -1261,12 +1288,27 @@ impl Windows {
         }
         if one {
             let top = gear.bottom() + 8.0 * k;
-            let packs = Rect::new(body.x, top, DOLL_COLUMN * k, body.bottom() - top);
+            let packs = Rect::new(body.x, top, body.w, body.bottom() - top);
             self.inventory(p, ctx, state, packs, out);
+            return;
         }
         // The character's sheet beside the figure's column.
         let sheet_x = body.x + (DOLL_COLUMN + 12.0) * k;
         let mid = Rect::new(sheet_x, body.y, body.right() - sheet_x, body.h);
+        self.sheet(p, ctx, state, mid, out);
+    }
+
+    /// The character's sheet in `mid`: its name and level, then the chosen part, with that
+    /// part's tabs over it where the window has none of its own.
+    fn sheet(
+        &mut self,
+        p: &mut Painter<'_>,
+        ctx: &mut Ctx<'_>,
+        state: &GameState,
+        mid: Rect,
+        out: &mut Outcome,
+    ) {
+        let k = p.scale;
         kit::panel(p, mid, 0.5);
         let head =
             TextStyle::new(Family::Heading, 34.0, ctx.colours.heading()).edge(ctx.colours.edge());
@@ -1303,13 +1345,16 @@ impl Windows {
         let margin = 12.0 * k;
         #[allow(clippy::cast_precision_loss)]
         let overlap = 4.0 * k * (labels.len() - 1) as f32;
+        let one = self.one_inventory;
         let tabs = Rect::new(
             mid.x + margin,
-            mid.y + 98.0 * k,
+            mid.y + if one { 72.0 } else { 98.0 } * k,
             mid.w - 2.0 * margin + overlap,
-            26.0 * k,
+            if one { 22.0 } else { 26.0 } * k,
         );
-        kit::tabs_filling(p, ctx, tabs, &labels, &mut self.character_tab);
+        if !one {
+            kit::tabs_filling(p, ctx, tabs, &labels, &mut self.character_tab);
+        }
         let mut y = tabs.bottom() + 14.0 * k;
         let row = |p: &mut Painter<'_>, y: f32, label: &str, value: String| {
             stats::label_and_value(

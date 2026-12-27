@@ -394,6 +394,7 @@ fn with_one_inventory_window_the_inventory_is_the_character_window_with_the_pack
         [WindowId::Character]
     );
     let window = rects[0].1;
+    assert!(window.w < 450.0, "one column: {window:?}");
     // The open pack takes a drop, inside the window and below its middle.
     assert!(
         h.ui.drops
@@ -404,6 +405,25 @@ fn with_one_inventory_window_the_inventory_is_the_character_window_with_the_pack
         "{:?}",
         h.ui.drops
     );
+    // The Skills tab, third of the four along the top, puts the packs away.
+    let packs_shown = |h: &Harness| {
+        h.ui.drops
+            .iter()
+            .any(|(r, d)| matches!(d, Some(Drop::Target(_))) && window.contains(r.x, r.y))
+    };
+    h.move_to(window.x + 252.0, window.y + 45.0);
+    h.press();
+    h.frame(&state);
+    h.release();
+    h.frame(&state);
+    h.frame(&state);
+    assert!(!packs_shown(&h), "{:?}", h.ui.drops);
+    // Asked for again, the Inventory turns back to them and the window stays.
+    h.ui.windows.toggle(WindowId::Inventory, -1.0);
+    h.frame(&state);
+    h.frame(&state);
+    assert!(h.ui.windows.is_open(WindowId::Character));
+    assert!(packs_shown(&h), "{:?}", h.ui.drops);
     h.ui.windows.toggle(WindowId::Inventory, -1.0);
     assert!(!h.ui.windows.is_open(WindowId::Character));
 }
