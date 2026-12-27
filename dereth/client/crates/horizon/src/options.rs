@@ -51,6 +51,8 @@ pub struct HorizonOptions {
     pub logout_rain: bool,
     /// Whether the hotbars are locked: nothing is dragged off them or dropped on them.
     pub lock_hotbars: bool,
+    /// Whether the packs are in the Character window, under what is worn.
+    pub one_inventory: bool,
     /// The interface scale the player chose, 0.5 to 3; `None` until they choose one, which draws
     /// the interface at the largest scale the window offers up to 200% ([`crate::scale`]). A
     /// choice the window does not offer is kept, and drawn at once the window offers it.
@@ -106,6 +108,7 @@ impl Default for HorizonOptions {
             text_glitch: false,
             logout_rain: false,
             lock_hotbars: false,
+            one_inventory: false,
             scale: None,
             screen: StartScreen::default(),
             open: Vec::new(),
@@ -328,6 +331,7 @@ impl HorizonOptions {
                 "text-glitch" => o.text_glitch = parse_switch(value),
                 "logout-rain" => o.logout_rain = parse_switch(value),
                 "lock-hotbars" => o.lock_hotbars = parse_switch(value),
+                "one-inventory" => o.one_inventory = parse_switch(value),
                 "font" => o.font = crate::typeface::Font::parse(value).unwrap_or_default(),
                 "text-size" => {
                     o.text_size = crate::typeface::parse_text_size(value).unwrap_or(1.0);
@@ -436,6 +440,7 @@ smooth-movement={}
         let _ = writeln!(text, "text-glitch={}", self.text_glitch);
         let _ = writeln!(text, "logout-rain={}", self.logout_rain);
         let _ = writeln!(text, "lock-hotbars={}", self.lock_hotbars);
+        let _ = writeln!(text, "one-inventory={}", self.one_inventory);
         let _ = writeln!(text, "text-size={}", self.text_size);
         if !self.chat_rain {
             text.push_str("chat-rain=false\n");

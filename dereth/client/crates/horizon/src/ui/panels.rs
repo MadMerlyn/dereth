@@ -272,6 +272,8 @@ fn placeholder(mask: u32) -> Option<(&'static str, u32)> {
 /// The width of the Character window's column for the figure and its slots, which stand centred
 /// in it, the sheet beside it.
 const DOLL_COLUMN: f32 = 384.0;
+/// The Character window's height below its title while it holds the packs too.
+const ONE_WINDOW_BELOW: f32 = 720.0;
 
 /// What is held, in a row of its own at the foot.
 const HELD_SLOTS: [(&str, u32); 3] = {
@@ -352,6 +354,9 @@ pub struct Windows {
     pub doll: Option<(Rect, usize)>,
     /// Whether code rain falls behind the character and the pack.
     pub code_rain: bool,
+    /// Whether the packs are in the Character window, under what is worn: the Inventory is then
+    /// that window.
+    pub one_inventory: bool,
     /// Whether a window's text glitches as it opens.
     pub text_glitch: bool,
     /// The settings the Options window offers.
@@ -498,6 +503,7 @@ impl Windows {
         if !self.offers(id) {
             return;
         }
+        let id = self.window_of(id);
         let s = self.states.entry(id).or_default();
         if !s.open {
             s.open = true;
@@ -505,6 +511,15 @@ impl Windows {
         }
         self.order.retain(|w| *w != id);
         self.order.push(id);
+    }
+
+    /// The window that shows what `id` names.
+    fn window_of(&self, id: WindowId) -> WindowId {
+        if self.one_inventory && id == WindowId::Inventory {
+            WindowId::Character
+        } else {
+            id
+        }
     }
 
     /// Where each open window is on screen, bottom first, as last placed.
@@ -533,6 +548,9 @@ impl Windows {
     fn geometry_of(&self, id: WindowId) -> ((f32, f32), (f32, f32)) {
         let (size, pos) = id.geometry();
         match id {
+            WindowId::Character if self.one_inventory => {
+                ((size.0, kit::BODY_TOP + ONE_WINDOW_BELOW), (pos.0, 60.0))
+            }
             WindowId::Plugin(n) => (self.plugin_sizes.get(&n).copied().unwrap_or(size), pos),
             _ => (size, pos),
         }
@@ -639,6 +657,7 @@ impl Windows {
     }
 
     pub fn close(&mut self, id: WindowId) {
+        let id = self.window_of(id);
         if let Some(s) = self.states.get_mut(&id) {
             s.open = false;
         }
@@ -646,6 +665,7 @@ impl Windows {
 
     pub fn toggle(&mut self, id: WindowId, now: f64) {
         if self.is_open(id) {
+            let id = self.window_of(id);
             if let Some(s) = self.states.get_mut(&id) {
                 s.open = false;
             }
@@ -789,7 +809,7 @@ impl Windows {
 
     #[must_use]
     pub fn is_open(&self, id: WindowId) -> bool {
-        self.states.get(&id).is_some_and(|s| s.open)
+        self.states.get(&self.window_of(id)).is_some_and(|s| s.open)
     }
 
     pub fn frame(
@@ -811,6 +831,15 @@ impl Windows {
         self.follow_notebook(state, out);
         self.follow_world(ctx, state, out);
         self.follow_learned_spells(ctx, state);
+        // An Inventory window left open when the two became one.
+        if self.one_inventory {
+            if let Some(s) = self.states.get_mut(&WindowId::Inventory) {
+                if std::mem::take(&mut s.open) {
+                    self.open(WindowId::Character, ctx.time);
+                }
+            }
+            self.order.retain(|w| *w != WindowId::Inventory);
+        }
         for id in std::mem::take(&mut self.pending) {
             // Staggered, so a capture that opens several shows each one.
             self.open(id, ctx.time - 1.0);
@@ -1076,17 +1105,23 @@ impl Windows {
         // the right.
         // The figure's column, narrower than its share of the window and centred in it; the
         // whole of it stood in the middle of the window's height.
-        let slot = 42.0 * k;
-        let gap = 6.0 * k;
+        // Smaller where the packs stand under the figure.
+        let one = self.one_inventory;
+        let slot = if one { 36.0 } else { 42.0 } * k;
+        let gap = if one { 4.0 } else { 6.0 } * k;
         let step = slot + gap;
         let rows = 8.0;
         let figure_w = 212.0 * k;
         let gear_w = figure_w + 2.0 * (slot + 10.0 * k);
-        let held_gap = 30.0 * k;
+        let held_gap = if one { 22.0 } else { 30.0 } * k;
         let tall = step + rows * step - gap + 10.0 * k + slot + held_gap + slot;
         let gear = Rect::new(
             body.x + (DOLL_COLUMN * k - gear_w) / 2.0,
-            body.y + ((body.h - tall) / 2.0).max(0.0),
+            if one {
+                body.y
+            } else {
+                body.y + ((body.h - tall) / 2.0).max(0.0)
+            },
             gear_w,
             tall,
         );
@@ -1224,6 +1259,11 @@ impl Windows {
                 self.tip = Some(((*name).to_owned(), vec![what]));
             }
         }
+        if one {
+            let top = gear.bottom() + 8.0 * k;
+            let packs = Rect::new(body.x, top, DOLL_COLUMN * k, body.bottom() - top);
+            self.inventory(p, ctx, state, packs, out);
+        }
         // The character's sheet beside the figure's column.
         let sheet_x = body.x + (DOLL_COLUMN + 12.0) * k;
         let mid = Rect::new(sheet_x, body.y, body.right() - sheet_x, body.h);
@@ -1354,8 +1394,9 @@ impl Windows {
         if self.code_rain {
             crate::effects::code_rain(p, body, ctx.time, 0.28);
         }
-        let slot = 44.0 * k;
-        let gap = 6.0 * k;
+        let one = self.one_inventory;
+        let slot = if one { 40.0 } else { 44.0 } * k;
+        let gap = if one { 5.0 } else { 6.0 } * k;
         let pitch = slot + gap;
         let foot_top = body.bottom() - FOOT_ROOM * k;
         let column = Rect::new(body.x, body.y, slot + 8.0 * k, foot_top - body.y);
@@ -1422,7 +1463,7 @@ impl Windows {
             Align::Left,
             name,
         );
-        let cols = 8;
+        let cols = if one { 7 } else { 8 };
         #[allow(clippy::cast_precision_loss)]
         let grid_w = cols as f32 * pitch;
         let x0 = grid_x + ((body.right() - grid_x) - grid_w).max(0.0) / 2.0;

@@ -378,3 +378,32 @@ fn a_weapon_dropped_on_the_shield_slot_is_asked_for_there_for_the_other_hand() {
         "{requests:?}"
     );
 }
+
+#[test]
+fn with_one_inventory_window_the_inventory_is_the_character_window_with_the_packs_under_the_figure()
+{
+    let (mut h, state) = open(&[]);
+    h.ui.options.one_inventory = true;
+    h.frame(&state);
+    h.ui.windows.toggle(WindowId::Inventory, -1.0);
+    h.frame(&state);
+    h.frame(&state);
+    let rects = h.ui.windows.rects(1.0);
+    assert_eq!(
+        rects.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [WindowId::Character]
+    );
+    let window = rects[0].1;
+    // The open pack takes a drop, inside the window and below its middle.
+    assert!(
+        h.ui.drops
+            .iter()
+            .any(|(r, d)| matches!(d, Some(Drop::Target(_)))
+                && window.contains(r.x, r.y)
+                && r.y > window.y + window.h / 2.0),
+        "{:?}",
+        h.ui.drops
+    );
+    h.ui.windows.toggle(WindowId::Inventory, -1.0);
+    assert!(!h.ui.windows.is_open(WindowId::Character));
+}

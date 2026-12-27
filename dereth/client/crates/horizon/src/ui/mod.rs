@@ -344,6 +344,7 @@ impl HorizonUi {
         };
         let resolved = crate::effects::resolved(self.options.text_glitch, since, self.time);
         self.windows.code_rain = self.options.code_rain;
+        self.windows.one_inventory = self.options.one_inventory;
         self.windows.text_glitch = self.options.text_glitch;
         match self.screen {
             Screen::Lobby | Screen::Entering | Screen::Creation => {
@@ -494,6 +495,7 @@ impl HorizonUi {
                 self.windows.options_page.text_glitch = self.options.text_glitch;
                 self.windows.options_page.logout_rain = self.options.logout_rain;
                 self.windows.options_page.lock_hotbars = self.options.lock_hotbars;
+                self.windows.options_page.one_inventory = self.options.one_inventory;
                 self.windows.options_page.window = screen;
                 self.windows.options_page.orbit = self.options.orbit;
                 self.windows.options_page.pad = self.options.pad;

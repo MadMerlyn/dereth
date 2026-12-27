@@ -23,6 +23,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Tank refills mana while buffing before it is too low to cast Stamina to Mana.
 - Tank: armor buffs are cast once on the character instead of on each piece worn.
 - New interface, Phosphor: Horizon as a retro terminal, with framed panels and a chat window that grows nearly to the top of the screen.
+- Horizon: an option puts your packs in the Character window, under what you wear.
+- Phosphor's chat window drops the same glyphs as the rest of the code rain.
 - Horizon can wear a skin: put its folder in `skins` beside your settings and name it in `horizon.txt`.
 
 ## 0.5.10 (2026-12-24)

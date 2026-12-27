@@ -64,7 +64,7 @@ const FONT_CAPTION: &str = "Font";
 
 /// The boxes under the font: each one's caption, what it does, for its tooltip, and the setting
 /// it writes.
-const EFFECT_BOXES: [(&str, &str, &str); 4] = [
+const EFFECT_BOXES: [(&str, &str, &str); 5] = [
     (
         "Code Rain",
         "Green code falls behind your character and your pack.",
@@ -84,6 +84,11 @@ const EFFECT_BOXES: [(&str, &str, &str); 4] = [
         "Lock Hotbars",
         "Nothing is dragged off the hotbars or dropped on them. The padlock by the bar does the same.",
         "lock-hotbars",
+    ),
+    (
+        "One Inventory Window",
+        "Your packs are in the Character window, under what you wear.",
+        "one-inventory",
     ),
 ];
 
@@ -145,6 +150,8 @@ pub struct OptionsState {
     pub logout_rain: bool,
     /// Whether the hotbars are locked.
     pub lock_hotbars: bool,
+    /// Whether the packs are in the Character window.
+    pub one_inventory: bool,
     /// The window's size in pixels, which says which scales are offered.
     pub window: (f32, f32),
     /// The camera's movement scheme and pointer directions as they stand.
@@ -740,6 +747,7 @@ Press Escape to leave it as it is.",
                             page.text_glitch,
                             page.logout_rain,
                             page.lock_hotbars,
+                            page.one_inventory,
                         ][n];
                         if let Some(on) = kit::checkbox(p, ctx, control, on) {
                             out.settings.push((setting.into(), on.to_string()));
