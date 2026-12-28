@@ -2479,6 +2479,168 @@
           }
         },
         {
+          "description": "An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "object": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "object"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "items.look"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
+          "description": "Give a profile the saved looks its `looks like` rules name; answers the names that are not saved.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "looks": {
+                  "type": "string"
+                },
+                "profile": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "profile",
+                "looks"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.set_looks"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
+          "description": "The looks a looks file holds: each one's name and pieces.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "looks": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "looks"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.looks"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
+          "description": "The looks file's text with an item's colors added under a name; null when the item has no dyes.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "looks": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "object": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "looks",
+                "name",
+                "object"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.save_look"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
+          "description": "The looks file's text without a look; null when it has none of that name.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "looks": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "looks",
+                "name"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.remove_look"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
+          "description": "How far an item is from a saved look, and whether the default rule takes it; null when that cannot be told.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "looks": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "object": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "looks",
+                "name",
+                "object"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.test_look"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
           "description": "Seconds left of the activation the player's last gesture gave.",
           "properties": {
             "args": {

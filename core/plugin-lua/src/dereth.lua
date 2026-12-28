@@ -139,6 +139,10 @@ api.status = {
 }
 
 api.items = {
+	-- The item's dyed areas, each { palette, offset, count, color }, or nil.
+	look = function(id)
+		return hostcall("items.look", type(id) == "table" and id.id or id)
+	end,
 	move = function(id, container, slot)
 		return request("items.move", { id = id, container = container, slot = slot })
 	end,
@@ -1002,6 +1006,10 @@ builtin["dereth.loot"] = function()
 	function profile_methods:needs_appraisal(item)
 		return hostcall("loot.needs_appraisal", self.handle, id_of(item))
 	end
+	-- Give the profile the saved looks its rules name; answers the names not saved.
+	function profile_methods:set_looks(text)
+		return hostcall("loot.set_looks", self.handle, text)
+	end
 	function profile_methods:rules()
 		return hostcall("loot.rules", self.handle)
 	end
@@ -1011,6 +1019,19 @@ builtin["dereth.loot"] = function()
 	end
 	local profile_meta = { __index = profile_methods }
 	return {
+		-- The looks file's text in, and what it holds or the text with a change made.
+		looks = function(text)
+			return hostcall("loot.looks", text)
+		end,
+		save_look = function(text, name, item)
+			return hostcall("loot.save_look", text, name, id_of(item))
+		end,
+		remove_look = function(text, name)
+			return hostcall("loot.remove_look", text, name)
+		end,
+		test_look = function(text, name, item)
+			return hostcall("loot.test_look", text, name, id_of(item))
+		end,
 		load = function(text)
 			assert(type(text) == "string", "loot.load(text): text must be the profile's contents")
 			return setmetatable({ handle = hostcall("loot.load", text) }, profile_meta)

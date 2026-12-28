@@ -61,7 +61,8 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `services` | `services.offer`, `services.withdraw`, `services.reply`, `services.list` |
 | `status` | `status.publish`, `status.read`, `status.read_all`, `status.subscribe`, `status.unsubscribe` |
 | `policy` | `policy.info` |
-| `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine` |
+| `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine`, `loot.set_looks`, `loot.looks`, `loot.save_look`, `loot.remove_look`, `loot.test_look` |
+| `items` | `items.look` |
 | `permissions` | `permissions.activation`, `permissions.has` |
 | `world` | `world.find`, `world.selection`, `world.light_floor`, `world.light` |
 | `audio` | `audio.play` |
@@ -69,7 +70,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-124 operations in 36 namespaces.
+130 operations in 37 namespaces.
 
 ## `console`
 
@@ -955,6 +956,56 @@ A loaded loot profile's salvage combining: the workmanship ranges by material, o
 - WIT: `loot-salvage-combine: func(profile: s64) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))
 - Added in: API 0.7 or earlier
+
+### `loot.set_looks`
+
+Give a profile the saved looks its `looks like` rules name; answers the names that are not saved.
+
+- WIT: `loot-set-looks: func(profile: s64, looks: string) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+### `loot.looks`
+
+The looks a looks file holds: each one's name and pieces.
+
+- WIT: `loot-looks: func(looks: string) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+### `loot.save_look`
+
+The looks file's text with an item's colors added under a name; null when the item has no dyes.
+
+- WIT: `loot-save-look: func(looks: string, name: string, object: s64) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+### `loot.remove_look`
+
+The looks file's text without a look; null when it has none of that name.
+
+- WIT: `loot-remove-look: func(looks: string, name: string) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+### `loot.test_look`
+
+How far an item is from a saved look, and whether the default rule takes it; null when that cannot be told.
+
+- WIT: `loot-test-look: func(looks: string, name: string, object: s64) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+## `items`
+
+### `items.look`
+
+An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.
+
+- WIT: `items-look: func(object: s64) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
 
 ## `permissions`
 

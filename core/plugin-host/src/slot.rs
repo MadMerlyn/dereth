@@ -148,6 +148,8 @@ pub struct SlotState {
     pub activation_until: f64,
     /// The loot profiles the plugin has read, by handle (index).
     pub loot_profiles: Vec<crate::loot::LoadedProfile>,
+    /// The item colours read so far.
+    pub colours: std::cell::RefCell<crate::looks::Cache>,
     /// The metas it is reading a page at a time.
     pub met_reads: crate::metfile::Reads,
     /// Its markers, by id.
@@ -215,6 +217,7 @@ impl SlotState {
             loaded_at: now,
             activation_until: f64::NEG_INFINITY,
             loot_profiles: Vec::new(),
+            colours: std::cell::RefCell::default(),
             met_reads: crate::metfile::Reads::default(),
             markers: BTreeMap::new(),
             batch: None,

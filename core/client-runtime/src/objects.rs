@@ -2032,6 +2032,9 @@ impl ObjectStream {
                     self.stats.unhandled += 1;
                     return;
                 };
+                if let Some(w) = self.world.weenie_mut(m.id) {
+                    w.palettes.clone_from(&m.objdesc.subpalettes);
+                }
                 if self.presences.contains_key(&m.id) {
                     self.stats.objdesc_events += 1;
                     self.redress(m.id, &m.objdesc);

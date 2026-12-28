@@ -180,6 +180,17 @@ fn condition(line: &str) -> Result<Option<Req>, String> {
         "unsupported" => return Ok(Some(Req::Unsupported)),
         _ => {}
     }
+    if let Some(rest) = line.strip_prefix("looks like ") {
+        let (name, within) = match rest.rsplit_once(" within ") {
+            Some((name, within)) => (name, fraction(within)?),
+            None => (rest, crate::looks::DEFAULT_WITHIN),
+        };
+        let name = unquote(name);
+        if name.is_empty() {
+            return Err(unknown());
+        }
+        return Ok(Some(Req::Look(name.to_owned(), within)));
+    }
     // Patterns, which may hold any character, are read before the operators are looked for.
     if let Some(rest) = line.strip_prefix("spells ~ ") {
         let (patterns, count) = rest.rsplit_once(">=").ok_or_else(unknown)?;

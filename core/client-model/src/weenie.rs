@@ -107,6 +107,8 @@ pub struct Weenie {
     pub id: ObjectId,
     /// The public weenie description.
     pub pwd: PublicWeenieDesc,
+    /// The dyes of the object's description: each palette and the area it is laid over.
+    pub palettes: Vec<dereth_protocol::types::Subpalette>,
     /// The object has been declared valid.
     pub valid: bool,
     /// `awaiting_authentication`: the object-description request's "already asked" latch.

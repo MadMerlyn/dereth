@@ -556,6 +556,9 @@ impl World {
             // still follows the shared merge path. Passing `is_update = true` is load-bearing: it
             // enables step 5's desync request and restoration of the old containment. Without it,
             // a dropped item can retain a stale row in its old pack.
+            if let Some(w) = self.tables.weenies.get_mut(id) {
+                w.palettes.clone_from(&p.objdesc.subpalettes);
+            }
             let mut notices = crate::RecordingSink::default();
             if let Some(request) =
                 self.set_weenie_desc(id, p.wdesc.clone(), true, now, &mut notices)
@@ -627,6 +630,7 @@ impl World {
 
         let mut w = Weenie::new(id);
         w.instance_seq = seq;
+        w.palettes.clone_from(&p.objdesc.subpalettes);
         let is_player = self.player == Some(id);
         if is_player {
             // Reset the player description: tear down and recreate its qualities.

@@ -12,9 +12,12 @@
 //! appraised before the profile can decide, so that items it can decide from what every client
 //! sees are never appraised.
 //!
-//! What this client cannot read is never matched: the colour and palette requirements (the client
-//! keeps no palettes for items in containers) and the requirements computed from the character's
-//! buffs. A rule holding one of them never matches.
+//! An item's dyes come with it, so the exact palette requirement and a text profile's
+//! `looks like` are matched without an appraisal.
+//!
+//! What this client cannot read is never matched: VTank's three similar colour requirements (which
+//! compare a sample colour only VTank itself works out) and the requirements computed from the
+//! character's buffs. A rule holding one of them never matches.
 
 use regex::Regex;
 
@@ -91,6 +94,10 @@ enum Req {
     BaseSkill(u32, i64, i64),
     /// A rule switched off in the editor.
     Disabled(bool),
+    /// The palette of the dyed area at this place in the item's list.
+    SlotPalette(usize, u32),
+    /// Colours this close to a saved look's.
+    Look(String, f64),
     /// A requirement this client cannot evaluate: never matches.
     Unsupported,
 }
@@ -106,6 +113,9 @@ pub struct Character {
     /// The names of the spells the matcher may be asked about, by spell id (the host fills in the
     /// spells of the item being matched).
     pub spell_names: std::collections::BTreeMap<u32, String>,
+    /// How far the item being matched is from each saved look the profile names, by the name in
+    /// lower case. A look not saved, or colours not known, has no entry.
+    pub looks: std::collections::BTreeMap<String, f64>,
 }
 
 /// One rule.
@@ -205,6 +215,10 @@ impl Req {
             Self::Disabled(true) => "switched off in the profile (never matches)".to_owned(),
             Self::Disabled(false) => return None,
             Self::Unsupported => "a colour (not read by this client: never matches)".to_owned(),
+            Self::SlotPalette(slot, palette) => {
+                format!("dyed area {slot} has palette {palette:06X}")
+            }
+            Self::Look(name, within) => format!("looks like \"{name}\" (within {within})"),
         })
     }
 }
@@ -222,6 +236,8 @@ pub struct Profile {
 #[derive(Debug, Clone)]
 pub struct LoadedProfile {
     pub profile: Profile,
+    /// The saved looks its rules are compared with.
+    pub looks: crate::looks::Looks,
     pub skills: std::collections::BTreeSet<u32>,
 }
 
@@ -236,7 +252,11 @@ impl From<Profile> for LoadedProfile {
                 _ => None,
             })
             .collect();
-        Self { profile, skills }
+        Self {
+            profile,
+            looks: crate::looks::Looks::default(),
+            skills,
+        }
     }
 }
 
@@ -334,18 +354,14 @@ fn known(ty: i64) -> bool {
     matches!(ty, 0..=17 | 1000..=1004 | 9999)
 }
 
-/// The colour and palette requirements, which name an item's colours.
-const COLOURS: [i64; 4] = [14, 15, 16, 17];
+/// The similar colour requirements: any area, an armor type's areas, one area.
+const COLOURS: [i64; 3] = [14, 15, 16];
 
 fn read_req(ty: i64, l: &mut Lines<'_>) -> Result<Req, ReadError> {
     if COLOURS.contains(&ty) {
-        // Their bodies are read and dropped: the client keeps no palettes for these items.
-        let lines = match ty {
-            14 => 5,
-            15 => 6,
-            16 => 6,
-            _ => 2,
-        };
+        // Their bodies are read and dropped: how VTank samples the colour they compare is not
+        // published.
+        let lines = if ty == 14 { 5 } else { 6 };
         for _ in 0..lines {
             l.line()?;
         }
@@ -401,6 +417,14 @@ fn read_req(ty: i64, l: &mut Lines<'_>) -> Result<Req, ReadError> {
             let skill = l.key()?;
             let min = l.int()?;
             Req::BaseSkill(skill, min, l.int()?)
+        }
+        17 => {
+            let slot = l.int()?;
+            let palette = l.int()?;
+            // As VTank compares them: the low three bytes of each.
+            usize::try_from(slot).map_or(Req::Unsupported, |slot| {
+                Req::SlotPalette(slot, u32::try_from(palette & 0x00FF_FFFF).unwrap_or(0))
+            })
         }
         9999 => Req::Disabled(l.line()? == "true"),
         other => return Err(ReadError(format!("requirement type {other} has no reader"))),
@@ -543,6 +567,20 @@ impl Profile {
             materials.push((material, work_ranges(l.line()?)));
         }
         Ok(SalvageCombine { default, materials })
+    }
+
+    /// The looks the rules name, each once.
+    #[must_use]
+    pub fn look_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for q in self.rules.iter().flat_map(|r| &r.reqs) {
+            if let Req::Look(name, _) = q {
+                if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                    names.push(name);
+                }
+            }
+        }
+        names
     }
 
     /// The first rule `item` meets, or `None`: the item is not looted.
@@ -693,6 +731,14 @@ fn matches(q: &Req, world: &World, ch: &Character, item: ObjectId) -> bool {
             .get(s)
             .is_some_and(|(_, base)| base >= lo && base <= hi),
         Req::Disabled(off) => !off,
+        Req::SlotPalette(slot, palette) => world
+            .weenie(item)
+            .and_then(|w| w.palettes.get(*slot))
+            .is_some_and(|s| s.sub_id & 0x00FF_FFFF == *palette),
+        Req::Look(name, within) => ch
+            .looks
+            .get(&name.to_lowercase())
+            .is_some_and(|d| d <= within),
         Req::DamagePercent | Req::Unsupported => false,
     }
 }

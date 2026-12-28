@@ -329,3 +329,37 @@ fn a_text_profile_names_the_line_it_does_not_read() {
     assert_eq!(c.default, [(1, 6), (7, 7)]);
     assert_eq!(c.materials, [(64, vec![(1, 10)])]);
 }
+
+#[test]
+fn an_exact_palette_requirement_reads_the_item_s_own_dyes() {
+    // The area's place in the item's list, then the palette, as VTank writes type 17.
+    let p = Profile::read(&utl(&[("Trim", 1, &[(17, &["1", "1163"])])])).unwrap();
+    let mut w = World::new();
+    let ch = Character::default();
+    let dyed = |w: &mut World, id: u32, palettes: &[u32]| {
+        let oid = item(w, id, "Coat", item_type::ARMOR, 1);
+        w.tables.weenies.get_mut(oid).unwrap().palettes = palettes
+            .iter()
+            .map(|&sub_id| dereth_protocol::types::Subpalette {
+                sub_id,
+                offset: 0,
+                num_colors: 1,
+            })
+            .collect();
+        oid
+    };
+    // 0x0400048B, whose low three bytes are 1163.
+    let has = dyed(&mut w, 1, &[0x0400_0001, 0x0400_048B]);
+    let elsewhere = dyed(&mut w, 2, &[0x0400_048B, 0x0400_0001]);
+    let short = dyed(&mut w, 3, &[0x0400_048B]);
+    assert!(p.classify(&w, &ch, has).is_some());
+    assert!(p.classify(&w, &ch, elsewhere).is_none(), "another area");
+    assert!(p.classify(&w, &ch, short).is_none(), "no such area");
+    assert!(!p.needs_appraisal(&w, &ch, elsewhere));
+    // The similar color requirements stay unread.
+    let similar = utl(&[("Near", 1, &[(14, &["1", "2", "3", "10", "0.1"])])]);
+    assert!(Profile::read(&similar)
+        .unwrap()
+        .classify(&w, &ch, has)
+        .is_none());
+}

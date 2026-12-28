@@ -307,6 +307,24 @@ interface host {
     /// A loaded loot profile's salvage combining: the workmanship ranges by material, or null.
     loot-salvage-combine: func(profile: s64) -> result<value, string>;
 
+    /// An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.
+    items-look: func(object: s64) -> result<value, string>;
+
+    /// Give a profile the saved looks its `looks like` rules name; answers the names that are not saved.
+    loot-set-looks: func(profile: s64, looks: string) -> result<value, string>;
+
+    /// The looks a looks file holds: each one's name and pieces.
+    loot-looks: func(looks: string) -> result<value, string>;
+
+    /// The looks file's text with an item's colors added under a name; null when the item has no dyes.
+    loot-save-look: func(looks: string, name: string, object: s64) -> result<value, string>;
+
+    /// The looks file's text without a look; null when it has none of that name.
+    loot-remove-look: func(looks: string, name: string) -> result<value, string>;
+
+    /// How far an item is from a saved look, and whether the default rule takes it; null when that cannot be told.
+    loot-test-look: func(looks: string, name: string, object: s64) -> result<value, string>;
+
     /// Seconds left of the activation the player's last gesture gave.
     permissions-activation: func() -> result<f64, string>;
 

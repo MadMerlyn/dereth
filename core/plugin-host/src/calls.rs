@@ -296,6 +296,15 @@ fn bad(msg: impl Into<String>) -> CallError {
     CallError::BadArgs(msg.into())
 }
 
+/// A look's name as the file can hold it.
+fn look_name(name: &str) -> Result<&str, CallError> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 64 || name.contains(['"', '\r', '\n']) {
+        return Err(bad("a look's name is 1 to 64 characters, without quotes"));
+    }
+    Ok(name)
+}
+
 fn arg_str<'v>(args: &'v [Value], i: usize, what: &str) -> Result<&'v str, CallError> {
     args.get(i)
         .and_then(Value::as_str)
@@ -1694,8 +1703,9 @@ impl Call<'_, '_> {
         &self,
         frame: &HookFrame<'_>,
         item: ObjectId,
-        skills: &BTreeSet<u32>,
+        loaded: &crate::loot::LoadedProfile,
     ) -> crate::loot::Character {
+        let skills = &loaded.skills;
         let view = frame.view;
         let mut ch = crate::loot::Character {
             level: frame
@@ -1720,6 +1730,20 @@ impl Call<'_, '_> {
         for s in crate::reads::spells(frame.world, item) {
             if let Some(e) = view.spell(s) {
                 ch.spell_names.insert(s, e.name);
+            }
+        }
+        // The item's colours are read only for a profile that names a look.
+        let names = loaded.profile.look_names();
+        if !names.is_empty() {
+            let areas = crate::looks::areas(frame.world, item);
+            let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
+            for name in names {
+                if let Some((d, _)) = loaded
+                    .looks
+                    .distance(&mut cache, self.data, now, name, &areas)
+                {
+                    ch.looks.insert(name.to_lowercase(), d);
+                }
             }
         }
         ch
@@ -2823,6 +2847,114 @@ impl HostCalls for Call<'_, '_> {
                     i64::try_from(self.slot.loot_profiles.len() - 1).unwrap_or(0),
                 ))
             }
+            "items.look" => {
+                let item = arg_id(args, 0)?;
+                let areas = crate::looks::areas(self.frame(op)?.world, item);
+                if areas.is_empty() {
+                    return Ok(Value::Nil);
+                }
+                let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
+                Ok(Value::List(
+                    areas
+                        .into_iter()
+                        .map(|a| {
+                            let v = Value::map()
+                                .with("palette", i64::from(a.palette))
+                                .with("offset", i64::from(a.offset))
+                                .with("count", i64::from(a.count));
+                            match cache.colour(self.data, now, a) {
+                                Some(c) => v.with("color", crate::looks::hex(c)),
+                                None => v,
+                            }
+                        })
+                        .collect(),
+                ))
+            }
+            "loot.set_looks" => {
+                let looks = crate::looks::Looks::read(arg_str(args, 1, "the looks file's text")?);
+                let at = args.first().and_then(Value::as_i64);
+                let loaded = at
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| self.slot.loot_profiles.get_mut(i))
+                    .ok_or_else(|| bad("not a loot profile of this plugin"))?;
+                let unknown = loaded
+                    .profile
+                    .look_names()
+                    .into_iter()
+                    .filter(|n| looks.get(n).is_none())
+                    .map(Value::from)
+                    .collect();
+                loaded.looks = looks;
+                Ok(Value::List(unknown))
+            }
+            "loot.looks" => {
+                let looks = crate::looks::Looks::read(arg_str(args, 0, "the looks file's text")?);
+                Ok(Value::List(
+                    looks
+                        .0
+                        .into_iter()
+                        .map(|l| {
+                            let pieces = l
+                                .pieces
+                                .into_iter()
+                                .map(|p| Value::from(p.name))
+                                .collect::<Vec<_>>();
+                            Value::map().with("name", l.name).with("pieces", pieces)
+                        })
+                        .collect(),
+                ))
+            }
+            "loot.save_look" => {
+                let mut looks =
+                    crate::looks::Looks::read(arg_str(args, 0, "the looks file's text")?);
+                let name = look_name(arg_str(args, 1, "the look's name")?)?;
+                let item = arg_id(args, 2)?;
+                let world = self.frame(op)?.world;
+                let areas = crate::looks::areas(world, item);
+                if areas.is_empty() {
+                    return Ok(Value::Nil);
+                }
+                let piece = world
+                    .weenie(item)
+                    .map_or_else(String::new, |w| w.pwd.name.replace(['"', '\r', '\n'], " "));
+                looks.save(name, crate::looks::Piece { name: piece, areas });
+                let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
+                Ok(Value::from(
+                    looks.write(|a| cache.colour(self.data, now, a)),
+                ))
+            }
+            "loot.remove_look" => {
+                let mut looks =
+                    crate::looks::Looks::read(arg_str(args, 0, "the looks file's text")?);
+                if !looks.remove(arg_str(args, 1, "the look's name")?) {
+                    return Ok(Value::Nil);
+                }
+                let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
+                Ok(Value::from(
+                    looks.write(|a| cache.colour(self.data, now, a)),
+                ))
+            }
+            "loot.test_look" => {
+                let looks = crate::looks::Looks::read(arg_str(args, 0, "the looks file's text")?);
+                let name = arg_str(args, 1, "the look's name")?;
+                let areas = crate::looks::areas(self.frame(op)?.world, arg_id(args, 2)?);
+                let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
+                Ok(looks
+                    .distance(&mut cache, self.data, now, name, &areas)
+                    .map_or(Value::Nil, |(distance, by)| {
+                        Value::map()
+                            .with("distance", distance)
+                            .with("within", crate::looks::DEFAULT_WITHIN)
+                            .with("takes", distance <= crate::looks::DEFAULT_WITHIN)
+                            .with(
+                                "by",
+                                match by {
+                                    crate::looks::By::Areas => "areas",
+                                    crate::looks::By::MainColours => "main colors",
+                                },
+                            )
+                    }))
+            }
             "loot.rules" => {
                 let p = self.loot_profile(args)?;
                 Ok(Value::List(
@@ -2875,7 +3007,7 @@ impl HostCalls for Call<'_, '_> {
                 let item = arg_id(args, 1)?;
                 let f = self.frame(op)?;
                 let loaded = self.loot_profile(args)?;
-                let ch = self.loot_character(f, item, &loaded.skills);
+                let ch = self.loot_character(f, item, loaded);
                 let p = &loaded.profile;
                 if op == "loot.needs_appraisal" {
                     return Ok(Value::Bool(p.needs_appraisal(f.world, &ch, item)));
