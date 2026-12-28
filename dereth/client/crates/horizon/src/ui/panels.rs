@@ -506,6 +506,8 @@ pub struct Windows {
     skills_scroll: f32,
     /// The chest the loot window shows, while it is open.
     loot_open: Option<dereth_primitives::ObjectId>,
+    /// The loot window's height this frame, in layout units, as tall as what it shows.
+    loot_height: Option<f32>,
     /// What the inventory and the loot window held last frame, while each was open: a
     /// selection among them is let go when its window closes.
     shown_items: [Option<Vec<dereth_primitives::ObjectId>>; 2],
@@ -628,6 +630,7 @@ impl Windows {
                 ((DOLL_COLUMN + 24.0, tall), (pos.0, ONE_WINDOW_MARGIN))
             }
             WindowId::Plugin(n) => (self.plugin_sizes.get(&n).copied().unwrap_or(size), pos),
+            WindowId::Loot => ((size.0, self.loot_height.unwrap_or(size.1)), pos),
             _ => (size, pos),
         }
     }
@@ -957,6 +960,11 @@ impl Windows {
                 }
             }
         }
+        let width = WindowId::Loot.geometry().0 .0;
+        let inside = width - dereth_ui_kit::widgets::window_size_for(p, (0.0, 0.0)).0;
+        self.loot_height = self
+            .loot_body_height(state, inside)
+            .map(|body| dereth_ui_kit::widgets::window_size_for(p, (inside, body)).1);
         self.raise_pressed(ctx.input, p.scale);
         if let Some(r) = ctx.input.pad.raise.take() {
             self.raise_at(r, p.scale);

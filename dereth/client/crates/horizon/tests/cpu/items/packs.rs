@@ -716,3 +716,26 @@ fn an_item_dragged_over_the_vendor_turns_it_to_selling() {
     h.frame(&state);
     assert!(sells(&h), "the sell list takes the drop");
 }
+
+#[test]
+fn the_loot_window_is_as_tall_as_the_rows_of_items_it_shows() {
+    let height = |items: u32| {
+        let mut state = carrying(1);
+        let items = (0..items)
+            .map(|n| item(ObjectId(0x8000_0100 + n), "Gem"))
+            .collect();
+        state.loot = Some((CORPSE, "Corpse of a Drudge".into(), items));
+        let h = open(&state, &[WindowId::Loot]);
+        let rects = h.ui.windows.rects(1.0);
+        rects
+            .iter()
+            .find(|(w, _)| *w == WindowId::Loot)
+            .map(|(_, r)| r.h)
+            .expect("the loot window is up")
+    };
+    let one = height(3);
+    assert!(one < 200.0, "a single row: {one}");
+    assert_eq!(height(0), one, "an empty corpse keeps the row");
+    assert_eq!(height(8), one, "a full row");
+    assert!((height(9) - one - 50.0).abs() < 0.01, "a second row");
+}

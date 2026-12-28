@@ -389,6 +389,20 @@ impl Windows {
         }
     }
 
+    /// The height of the loot window's body, in layout units, that shows the open chest's or
+    /// corpse's items: one row for each row of them, up to six. None while nothing is open.
+    pub(super) fn loot_body_height(&self, state: &GameState, width: f32) -> Option<f32> {
+        let (_, _, items) = state.loot.as_ref()?;
+        #[allow(clippy::cast_precision_loss)]
+        let rows = items.len().max(1).div_ceil(loot_columns(width)).min(6) as f32;
+        let foot = if self.splitting_one_of(items) {
+            LOOT_SPLIT_FOOT
+        } else {
+            LOOT_FOOT
+        };
+        Some(LOOT_HEAD + rows * (LOOT_SLOT + LOOT_GAP) + foot)
+    }
+
     /// The chest's contents as a grid: take an item by dragging it to a pack (or double-click
     /// to use it), put one in by dropping it here.
     pub(super) fn loot(
@@ -405,24 +419,26 @@ impl Windows {
         };
         let title = TextStyle::new(Family::Body, 15.0, 0xFFFF_FFFF).edge(ctx.colours.edge());
         p.text(&title, body.x + 8.0 * k, body.y + 4.0 * k, name);
-        let slot = 44.0 * k;
-        let gap = 6.0 * k;
-        // As many columns as fit the body with room for the frames round the tiles, up to eight.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let cols = (((body.w - 8.0 * k + gap) / (slot + gap)).floor() as usize).clamp(1, 8);
+        let slot = LOOT_SLOT * k;
+        let gap = LOOT_GAP * k;
+        let cols = loot_columns(body.w / k);
         #[allow(clippy::cast_precision_loss)]
         let grid_w = cols as f32 * (slot + gap) - gap;
         // Centred, and never out past the body's left edge (the frames stand a little outside
         // their tiles).
         let x0 = body.x + ((body.w - grid_w) / 2.0).max(4.0 * k);
-        let y0 = body.y + 36.0 * k;
+        let y0 = body.y + LOOT_HEAD * k;
         // The splitter at the foot while the stack being split is in here.
         let splitting = self.splitting_one_of(items);
-        let foot = if splitting { 60.0 } else { 26.0 };
+        let foot = if splitting {
+            LOOT_SPLIT_FOOT
+        } else {
+            LOOT_FOOT
+        };
         let area = Rect::new(body.x, y0, body.w, body.bottom() - y0 - foot * k);
         ctx.drops
             .push((area, Some(DropTarget::Container(*id).into())));
-        let rows = items.len().max(1).div_ceil(cols).max(4);
+        let rows = items.len().max(1).div_ceil(cols);
         // The clip leaves the tiles' frames, which stand a little outside them, whole.
         let margin = 4.0 * k;
         p.list.push_clip(Rect::new(
@@ -472,6 +488,22 @@ impl Windows {
             &format!("{n} item{}", if n == 1 { "" } else { "s" }),
         );
     }
+}
+
+/// The loot window's tiles and the gap between them, the chest's name above them, and what
+/// stands below: the count of items, and the splitter while a stack is being split.
+const LOOT_SLOT: f32 = 44.0;
+const LOOT_GAP: f32 = 6.0;
+const LOOT_HEAD: f32 = 36.0;
+const LOOT_FOOT: f32 = 26.0;
+const LOOT_SPLIT_FOOT: f32 = 60.0;
+
+/// As many columns as fit a loot body `width` wide with room for the frames round the tiles, up
+/// to eight.
+fn loot_columns(width: f32) -> usize {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let cols = ((width - 8.0 + LOOT_GAP) / (LOOT_SLOT + LOOT_GAP)).floor() as usize;
+    cols.clamp(1, 8)
 }
 
 #[cfg(test)]

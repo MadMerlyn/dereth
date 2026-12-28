@@ -249,8 +249,11 @@ pub struct ChatLog<L, const N: usize> {
     pub dock: Rect,
     /// Where the input line's text was drawn.
     text_area: Rect,
-    /// How many lines the log has let go of since it began.
-    dropped: usize,
+    /// Each line's number in order of arrival, beside `lines`: lines leave from anywhere in the
+    /// log, so a selection is held by these numbers.
+    numbers: Vec<usize>,
+    /// The number the next line takes.
+    next: usize,
     /// The text selected in a window's lines.
     selection: Option<LogSelection>,
     /// Where each tab popped out was last put, in layout units, from this interface's settings.
@@ -317,7 +320,8 @@ impl<L, const N: usize> Default for ChatLog<L, N> {
             menu_fresh: false,
             dock: Rect::default(),
             text_area: Rect::default(),
-            dropped: 0,
+            numbers: Vec::new(),
+            next: 0,
             selection: None,
             popped_saved: [None; N],
             placed: [None; N],
@@ -347,20 +351,53 @@ impl<L, const N: usize> Default for ChatLog<L, N> {
 type Places<const N: usize> = ([Option<(f32, f32)>; N], [Option<(f32, f32)>; N]);
 
 impl<L: Clone, const N: usize> ChatLog<L, N> {
-    /// Take this frame's lines, after the log is emptied when the game `cleared` it.
-    pub fn take(&mut self, cleared: bool, new: impl IntoIterator<Item = L>) {
+    /// Take this frame's lines, after the log is emptied when the game `cleared` it. Each of the
+    /// `views` keeps its own newest [`CHAT_HISTORY`] of the lines `shows` says it lists, so a busy
+    /// view does not empty a quiet one; the newest of all are kept whether a view lists them or not.
+    pub fn take(
+        &mut self,
+        cleared: bool,
+        new: impl IntoIterator<Item = L>,
+        views: usize,
+        shows: impl Fn(usize, &L) -> bool,
+    ) {
         if cleared {
-            self.dropped += self.lines.len();
             self.lines.clear();
+            self.numbers.clear();
             self.scroll = [0; N];
             self.selection = None;
         }
-        self.lines.extend(new);
-        if self.lines.len() > CHAT_HISTORY {
-            let extra = self.lines.len() - CHAT_HISTORY;
-            self.lines.drain(..extra);
-            self.dropped += extra;
+        let had = self.lines.len();
+        for line in new {
+            self.push(line);
         }
+        if self.lines.len() > had && self.lines.len() > CHAT_HISTORY {
+            self.trim(views, shows);
+        }
+    }
+
+    fn push(&mut self, line: L) {
+        self.lines.push(line);
+        self.numbers.push(self.next);
+        self.next += 1;
+    }
+
+    fn trim(&mut self, views: usize, shows: impl Fn(usize, &L) -> bool) {
+        let mut listed = vec![0_usize; views];
+        let mut keep = vec![false; self.lines.len()];
+        for (age, i) in (0..self.lines.len()).rev().enumerate() {
+            keep[i] = age < CHAT_HISTORY;
+            for (view, count) in listed.iter_mut().enumerate() {
+                if shows(view, &self.lines[i]) {
+                    keep[i] |= *count < CHAT_HISTORY;
+                    *count += 1;
+                }
+            }
+        }
+        let mut kept = keep.iter();
+        self.lines.retain(|_| kept.next() == Some(&true));
+        let mut kept = keep.iter();
+        self.numbers.retain(|_| kept.next() == Some(&true));
     }
 
     /// The game put `text` in the input: it opens with it when the game gives it the keys
@@ -374,12 +411,11 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
 
     /// The log holds `lines` and nothing else.
     pub fn replace(&mut self, lines: Vec<L>) {
-        self.dropped += self.lines.len();
         self.selection = None;
-        self.lines = lines;
-        if self.lines.len() > CHAT_HISTORY {
-            let extra = self.lines.len() - CHAT_HISTORY;
-            self.lines.drain(..extra);
+        self.lines.clear();
+        self.numbers.clear();
+        for line in lines {
+            self.push(line);
         }
         self.scroll = [0; N];
     }
@@ -1126,7 +1162,7 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         let (a, b) = sel.ends();
         let mut out: Vec<String> = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
-            let at = self.dropped + i;
+            let at = self.numbers[i];
             if at < a.0 || at > b.0 || !game.shows(window, line) {
                 continue;
             }
@@ -1171,7 +1207,7 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             .enumerate()
             .filter(|(_, l)| game.shows(window, l))
         {
-            let at = self.dropped + i;
+            let at = self.numbers[i];
             let (text, links) = game.links(game.text(line));
             let chars: Vec<char> = text.chars().collect();
             let mut from = 0;

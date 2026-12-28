@@ -5,11 +5,11 @@
 //! Behaviour: none (experimental Horizon interface)
 
 use dereth_client_contract::chat::entry::{EntryAction, EntryUpdate};
-use dereth_client_contract::chat::interface::window::MAIN;
+use dereth_client_contract::chat::interface::window::{FLOATY_1, MAIN};
 use dereth_client_contract::chat::mainchat::ChatFocusView;
 use dereth_client_contract::UiRequest;
 use dereth_horizon::draw::Rect;
-use dereth_horizon::ui::game::GameState;
+use dereth_horizon::ui::game::{ChatLine, ChatWindow, GameState};
 use dereth_horizon::ui::input::vk;
 
 use crate::Harness;
@@ -198,7 +198,6 @@ fn control_a_then_c_copies_the_whole_line_and_control_v_pastes_over_it() {
 
 #[test]
 fn a_drag_over_the_log_selects_its_lines_and_control_c_copies_them() {
-    use dereth_horizon::ui::game::ChatLine;
     let mut state = in_world();
     state.new_chat = vec![
         ChatLine {
@@ -284,7 +283,6 @@ fn with_fonts() -> Harness {
 
 #[test]
 fn a_web_address_in_a_line_is_a_link_and_a_click_on_it_asks_to_open_it() {
-    use dereth_horizon::ui::game::ChatLine;
     const URL: &str = "https://example.com/a?b=c";
     let mut state = in_world();
     state.new_chat = vec![ChatLine {
@@ -338,7 +336,6 @@ fn a_web_address_in_a_line_is_a_link_and_a_click_on_it_asks_to_open_it() {
 
 #[test]
 fn a_line_with_a_link_copies_as_its_plain_text() {
-    use dereth_horizon::ui::game::ChatLine;
     let mut state = in_world();
     state.new_chat = vec![ChatLine {
         chat_type: 0,
@@ -574,7 +571,6 @@ fn choosing_tell_to_the_selection_keeps_a_tell_that_names_someone() {
 /// this interface shows the game's feedback, whoever printed it; a line of any other type is not.
 #[test]
 fn a_status_line_is_shown_at_the_top_of_the_screen_and_another_line_is_not() {
-    use dereth_horizon::ui::game::ChatLine;
     let mut h = Harness::new(Default::default());
     let line = |chat_type, text: &str| ChatLine {
         chat_type,
@@ -587,4 +583,65 @@ fn a_status_line_is_shown_at_the_top_of_the_screen_and_another_line_is_not() {
     };
     h.frame(&state);
     assert_eq!(h.ui.hud.notices(), ["not here"]);
+}
+
+#[test]
+fn a_reply_typed_asks_the_game_to_fill_in_who_it_goes_to() {
+    let mut state = in_world();
+    state.chat_draft.clear();
+    let mut h = Harness::new(Default::default());
+    h.frame(&state);
+    open_line(&mut h);
+    h.frame(&state);
+    h.input.chars = "/r ".chars().collect();
+    let typed = h.frame(&state);
+    assert_eq!(
+        typed.requests,
+        [UiRequest::ChatEntry {
+            window: MAIN,
+            text: "/r ".into(),
+            action: EntryAction::ExpandAlias,
+        }]
+    );
+}
+
+#[test]
+fn a_busy_tab_does_not_push_a_quiet_tab_s_lines_out_of_the_log() {
+    let line = |chat_type: u8, text: String| ChatLine {
+        chat_type,
+        text,
+        window: 0,
+    };
+    let mut state = in_world();
+    state.chat_windows = [MAIN, FLOATY_1]
+        .into_iter()
+        .map(|id| ChatWindow {
+            id,
+            filter: 0,
+            title: None,
+        })
+        .collect();
+    let mut h = Harness::new(Default::default());
+    // Speech, which the main tab lists, then far more magic, which the second lists.
+    state.new_chat = vec![line(2, "Cora says, \"hold on\"".into())];
+    h.frame(&state);
+    for n in 0..1000 {
+        state.new_chat = vec![line(7, format!("spell {n}"))];
+        h.frame(&state);
+    }
+    let kept: Vec<&str> =
+        h.ui.hud
+            .log
+            .lines()
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect();
+    assert_eq!(
+        kept.first(),
+        Some(&"Cora says, \"hold on\""),
+        "{}",
+        kept.len()
+    );
+    assert_eq!(kept.last(), Some(&"spell 999"));
+    assert_eq!(kept.len(), 401, "the speech and the newest magic");
 }

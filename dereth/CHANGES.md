@@ -14,7 +14,10 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: each chat tab keeps its own history, so combat and spell messages no longer empty a quiet tab.
+- Horizon: the loot window is one row tall, growing only when a corpse or chest holds more.
 - A buff you cast no longer drops off your spell list after you unequip a weapon that carries the same spell.
+- Horizon: typing /r or /reply fills in who you are replying to, so the reply reaches them wherever they are.
 - Tank: the log says why each self buff is recast.
 - Tank: keeps the wand in hand while buffing instead of swapping back to your weapon between buffs.
 - Tank: BuffSpells set to "none" means the default self buffs, not no self buffs.
@@ -34,7 +37,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: new Text Size and Font settings on the Client page.
 - Horizon: optional Code Rain, Text Glitch and Logout Rain effects.
 - Horizon: the vendor window has a Max button for the quantity.
-- Horizon: right-click a shortcut to examine it, and lock the hotbars with the padlock beside them.\n- Horizon: clicking a spell or shortcut on a moved or resized hotbar no longer takes it off.
+- Horizon: right-click a shortcut to examine it, and lock the hotbars with the padlock beside them.
+- Horizon: clicking a spell or shortcut on a moved or resized hotbar no longer takes it off.
 - Tank refills mana while buffing before it is too low to cast Stamina to Mana.
 - Tank: armor buffs are cast once on the character instead of on each piece worn.
 - New interface, Phosphor: Horizon as a retro terminal, with framed panels and a chat window that grows nearly to the top of the screen.
