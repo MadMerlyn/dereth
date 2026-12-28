@@ -2479,6 +2479,33 @@
           }
         },
         {
+          "description": "What a profile can do, without loading it: its rule count, how many are switched on, and each of those that cannot work, with the reason.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "looks": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "looks"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.check"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
           "description": "Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work.",
           "properties": {
             "args": {

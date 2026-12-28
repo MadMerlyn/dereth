@@ -1024,6 +1024,10 @@ builtin["dereth.loot"] = function()
 	end
 	local profile_meta = { __index = profile_methods }
 	return {
+		-- What a profile's text can do: { rules, on, problems }, each problem { rule, why }.
+		check = function(text, looks)
+			return hostcall("loot.check", text, looks or "")
+		end,
 		-- The looks file's text in, and what it holds or the text with a change made.
 		looks = function(text)
 			return hostcall("loot.looks", text)

@@ -14,6 +14,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Tank: VTank loot rules on buffed damage, armor and bonuses, missile damage and total ratings now work, and text profiles can say the same.
+- Tank: `/tank profile check <file>` names the rules of a loot profile that cannot work.
+- Tank: a long session no longer stops loading its loot profile.
 - Tank: loot rules with "not this word" patterns and other look-arounds now work, and Tank names a rule whose pattern does not.
 - Tank: very large loot profiles load without stalling the game.
 - Tank: loot by colour. `/tank look save <name>` saves a dyed item's colours, and a loot rule `looks like "<name>"` takes what matches.

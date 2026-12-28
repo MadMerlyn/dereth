@@ -6540,6 +6540,8 @@ end
 -- The pattern problems the player has been told of, so each is said once however often the
 -- profile is loaded.
 E.told = {}
+-- The loot profiles read, by their text.
+E.read_profiles = {}
 
 -- Say which of the loot profile's rules hold a pattern that does not work.
 function E.tell_problems(profile, name, state)
@@ -6564,6 +6566,26 @@ function E.prepare_profile(profile, name)
 	end
 	E.note("loot profile %s: %d rules", name, state.rules)
 	E.tell_problems(profile, name, state)
+end
+
+-- Say what the loot profile in file `name` can do, without loading it.
+function E.check_profile(name)
+	if not name:lower():match("%.%w+$") then name = name .. ".utl" end
+	local text = E.read_file("profiles", name)
+	if text == nil then
+		chat.print("[Tank] No loot profile profiles/" .. name)
+		return
+	end
+	local ok, found = pcall(lootlib.check, text, require("looks").text())
+	if not ok then
+		chat.print(string.format("[Tank] %s does not read: %s", name, tostring(found)))
+		return
+	end
+	chat.print(string.format("[Tank] %s: %d rules, %d switched on, %d of those cannot work",
+		name, found.rules, found.on, #found.problems))
+	for _, p in ipairs(found.problems) do
+		chat.print(string.format('[Tank] "%s": %s', p.rule, p.why))
+	end
 end
 
 function E.load_files()
@@ -6607,7 +6629,12 @@ function E.load_files()
 		if text == nil then
 			E.note("no loot profile profiles/%s", l)
 		else
-			local ok, profile = pcall(lootlib.load, text)
+			-- A profile already read is used again: the host keeps each one read, 64 at most.
+			local ok, profile = true, E.read_profiles[text]
+			if profile == nil then
+				ok, profile = pcall(lootlib.load, text)
+				if ok then E.read_profiles[text] = profile end
+			end
 			if ok then
 				E.profile, E.profile_name = profile, l
 				for _, name in ipairs(require("looks").apply(profile)) do

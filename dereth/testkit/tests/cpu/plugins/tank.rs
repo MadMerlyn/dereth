@@ -9413,6 +9413,45 @@ fn the_tank_reads_look_ahead_and_names_a_bad_pattern_once() {
     assert_eq!(run.container_of(OLTHOI), Some(CORPSE));
 }
 
+/// Checking a profile names what cannot work and leaves the profile in use alone, and a profile
+/// loaded over and over is read once.
+#[test]
+fn the_tank_checks_a_profile_without_loading_it() {
+    let files = SharedFiles::default();
+    for (name, text) in [
+        ("profiles/used.txt", "keep All\n    always\n"),
+        (
+            "profiles/other.txt",
+            "keep Good\n    total ratings >= 1\nkeep Bad\n    unsupported\n",
+        ),
+    ] {
+        files
+            .clone()
+            .write(TANK, name, text.as_bytes())
+            .expect("in memory");
+    }
+    let mut run = tank_in(PluginRun::new(), &files, vec![]);
+    run.type_line("/tank profile used.txt");
+    run.advance(0.5);
+    // More loads than a plugin may hold profiles.
+    for _ in 0..70 {
+        run.type_line("/tank profile used.txt");
+        run.advance(0.1);
+    }
+    run.type_line("/tank profile check other.txt");
+    run.advance(0.5);
+    let printed = run.printed();
+    let said = |s: &str| printed.iter().any(|l| l.contains(s));
+    assert!(
+        said("other.txt: 2 rules, 2 switched on, 1 of those cannot work"),
+        "{printed:#?}"
+    );
+    assert!(said("\"Bad\": holds `unsupported`"), "{printed:#?}");
+    assert!(!said("does not read"), "{printed:#?}");
+    // Nothing was loaded in its place.
+    assert!(!said("loot profile other.txt"), "{printed:#?}");
+}
+
 /// A look saved from a coat in the pack, and a loot profile that takes by it: of a corpse's two
 /// coats the one dyed alike is taken, neither is appraised, and a look not saved is told of.
 #[test]

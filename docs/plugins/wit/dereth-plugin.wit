@@ -307,6 +307,9 @@ interface host {
     /// A loaded loot profile's salvage combining: the workmanship ranges by material, or null.
     loot-salvage-combine: func(profile: s64) -> result<value, string>;
 
+    /// What a profile can do, without loading it: its rule count, how many are switched on, and each of those that cannot work, with the reason.
+    loot-check: func(text: string, looks: string) -> result<value, string>;
+
     /// Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work.
     loot-prepare: func(profile: s64) -> result<value, string>;
 

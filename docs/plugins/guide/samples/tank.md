@@ -1125,11 +1125,34 @@ with `#` is a comment.
 | `looks like "GSA"` | its colours are close to the saved look `GSA`; `within 10` sets how close |
 | `least damage >= 30` | its weakest hit |
 | `number 218103822 >= 1`, `fraction 29 >= 1.1`, `text 7 ~ "x"` | any other property, by its number |
+| `palette 0 = 1684` | that dyed area has exactly that palette |
+| `buffed max damage`, `buffed armor level` | with `>=`: the figure as buffed (below) |
+| `buffed melee defense`, `buffed attack bonus`, `buffed elemental damage`, `buffed mana conversion` | the same |
+| `missile damage >= 80` | a missile weapon's buffed max damage, damage bonus and elemental bonus together; -1 without all three |
+| `middle damage >= 50` | the middle of a weapon's least and most damage, the most as buffed |
+| `total ratings >= 60` | its ratings together; -1 when it has none |
 
 Conditions on the character are `skill 44 >= 300`, `base skill 44 200-400`, `pack slots >= 5`,
 `character level >= 100` and `<=`. `combine 1-6,7,8,9,10` sets the workmanship ranges salvage bags
 combine within, and `combine Steel: 1-10` one material's. A profile that does not read is reported
 with its line number.
+
+```text
+keep "Strong weapon"
+    class = Melee Weapon
+    buffed max damage >= 84
+    buffed attack bonus >= 1.3
+```
+
+**As buffed** is the item's own figure, without what the enchantments on it now add, and with what
+its own cantrips will add (Blood Thirst, Impenetrability, Spirit Thirst, Heart Thirst, Defender,
+Mukkir Sense and Hermetic Link). Its other spells add nothing. Hermetic Link's factor is added to
+mana conversion, not multiplied, as loot profiles expect. These are VTank's `.utl` requirements too.
+The calculations were written from a description of how VTank's looter behaves, not from its code.
+
+**What a profile can do.** `/tank profile check <file>` counts a profile's rules and names each rule
+that is switched on and cannot work, with the reason, without loading it. Not read: VTank's two
+tinkered damage requirements and its three similar colour requirements.
 
 **Patterns** are read as VTClassic read them: case matters, and look-ahead, look-behind and
 back-references work (`name ~ "^((?!Olthoi).)*$"` is any name without Olthoi). A pattern that is

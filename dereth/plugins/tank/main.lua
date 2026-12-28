@@ -41,6 +41,7 @@
 --                               quest steps: hand an item to a person, pick one up off the ground,
 --                               use one on something (a route waiting for each, see quest.lua)
 -- /tank profile <file>          the loot profile, from the profiles folder ("none" for none)
+-- /tank profile check <file>    what a loot profile can do, and which rules cannot work
 -- /tank look                    the selected item's colours; `look save <name>` saves them as a
 --                               look for a profile's `looks like`, `look test <name>` says how
 --                               close the item is, `look list` and `look remove <name>`
@@ -1637,6 +1638,8 @@ local function tank_command(args, words)
 					vendors.held(r.name, held), r.shop and (" at " .. r.shop.name) or ""))
 			end
 		end
+	elseif w == "profile" and words[2] == "check" and words[3] ~= nil then
+		E.check_profile(table.concat(words, " ", 3))
 	elseif (w == "route" or w == "profile") and words[2] ~= nil then
 		local name = words[2] == "none" and "" or table.concat(words, " ", 2)
 		changed = w == "route" and "Route" or "LootProfile"
@@ -1648,7 +1651,7 @@ local function tank_command(args, words)
 		E.load_files()
 		chat.print("[Tank] " .. (w == "route" and "Route: " or "Loot profile: ") .. (name ~= "" and name or "none"))
 	else
-		chat.print("[Tank] /tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile <file> | fellow [create <name>] | join [leader|status|cancel]")
+		chat.print("[Tank] /tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | fellow [create <name>] | join [leader|status|cancel]")
 	end
 	-- What a command changed shows in the window (a meta still being read, once it is read).
 	if changed == "Route" or changed == "LootProfile" then
@@ -1670,7 +1673,7 @@ local function tank_command(args, words)
 	refresh()
 end
 
-commands.add("tank", "/tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
+commands.add("tank", "/tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
 
 -- A `/tank` line a meta's chat action or a route's chat waypoint types is answered as the player's
 -- would be (a line a plugin types never reaches its own command).

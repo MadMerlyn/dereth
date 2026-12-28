@@ -2847,6 +2847,24 @@ impl HostCalls for Call<'_, '_> {
                     i64::try_from(self.slot.loot_profiles.len() - 1).unwrap_or(0),
                 ))
             }
+            "loot.check" => {
+                // Read beside the loaded profiles, and dropped: nothing in use changes.
+                let p = crate::loot::Profile::read(arg_str(args, 0, "the profile's text")?)
+                    .map_err(|e| CallError::Failed(e.to_string()))?;
+                let looks = crate::looks::Looks::read(arg_str(args, 1, "the looks file's text")?);
+                p.prepare(|| false);
+                let on = p.rules.iter().filter(|r| !r.off()).count();
+                Ok(Value::map()
+                    .with("rules", i64::try_from(p.rules.len()).unwrap_or(0))
+                    .with("on", i64::try_from(on).unwrap_or(0))
+                    .with(
+                        "problems",
+                        p.cannot_work(&looks)
+                            .into_iter()
+                            .map(|(rule, why)| Value::map().with("rule", rule).with("why", why))
+                            .collect::<Vec<_>>(),
+                    ))
+            }
             "loot.prepare" => {
                 let p = &self.loot_profile(args)?.profile;
                 // A share of a plugin's turn; the rest is compiled by the calls after.
