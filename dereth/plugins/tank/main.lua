@@ -41,6 +41,9 @@
 --                               quest steps: hand an item to a person, pick one up off the ground,
 --                               use one on something (a route waiting for each, see quest.lua)
 -- /tank profile <file>          the loot profile, from the profiles folder ("none" for none)
+-- /tank look                    the selected item's colours; `look save <name>` saves them as a
+--                               look for a profile's `looks like`, `look test <name>` says how
+--                               close the item is, `look list` and `look remove <name>`
 -- /tank vendor                  sell loot, refill supplies, buy notes and return
 -- /tank vendor set|sell|notes    assign the selected merchant, or give its name after the job
 -- /tank notes value [reserve]   buy this denomination from surplus cash (zero switches it off)
@@ -83,6 +86,7 @@ local fellows = require("fellows")
 local quest = require("quest")
 local bb = require("buffbot")
 local pets = require("pets")
+local looks = require("looks")
 
 -- The words after /tank route that change the route rather than load one.
 local ROUTE_EDITS = { new = true, add = true, jump = true, pause = true, chat = true, recall = true,
@@ -1402,6 +1406,17 @@ local function tank_command(args, words)
 		chat.print("[Tank] " .. (canceled or "Paused."))
 	elseif w == "toggle" then
 		toggle()
+	elseif w == "look" then
+		for _, line in ipairs(looks.command(E, words)) do
+			chat.print("[Tank] " .. line)
+		end
+		-- The page's list and squares show what is saved and selected now.
+		local verb = string.lower(words[2] or "")
+		if verb == "" or verb == "save" or verb == "remove" then
+			window.build(E)
+		end
+		refresh()
+		return
 	elseif w == "lootcontainer" then
 		chat.print("[Tank] " .. loot_container())
 	elseif w == "forcebuff" then
@@ -1655,7 +1670,7 @@ local function tank_command(args, words)
 	refresh()
 end
 
-commands.add("tank", "/tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile <file> | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
+commands.add("tank", "/tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
 
 -- A `/tank` line a meta's chat action or a route's chat waypoint types is answered as the player's
 -- would be (a line a plugin types never reaches its own command).

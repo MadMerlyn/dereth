@@ -8,7 +8,7 @@ public documentation says VTank does; each such statement names its page by a ke
 | | |
 |---|---|
 | id | `network.dereth.tank`, version 0.5.0, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
 | capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
@@ -1122,6 +1122,7 @@ with `#` is a comment.
 | `spell ~ "Legendary"` | has a spell whose name matches |
 | `spells ~ "Major" !~ "Ward" >= 2` | how many spells match the first and not the second |
 | `name ~ "Ring$"` | its name matches |
+| `looks like "GSA"` | its colours are close to the saved look `GSA`; `within 10` sets how close |
 | `least damage >= 30` | its weakest hit |
 | `number 218103822 >= 1`, `fraction 29 >= 1.1`, `text 7 ~ "x"` | any other property, by its number |
 
@@ -1129,6 +1130,42 @@ Conditions on the character are `skill 44 >= 300`, `base skill 44 200-400`, `pac
 `character level >= 100` and `<=`. `combine 1-6,7,8,9,10` sets the workmanship ranges salvage bags
 combine within, and `combine Steel: 1-10` one material's. A profile that does not read is reported
 with its line number.
+
+### Looting by colour
+
+A look is the colours of a dyed piece, saved under a name, and `looks like` takes what matches it:
+
+```text
+keep "Amuli that looks like GSA"
+    name ~ "^Amuli (Coat|Leggings)$"
+    looks like "GSA"
+```
+
+| command | what it does |
+|---|---|
+| `/tank look` | the selected item's dyed areas: each one's colour, palette number and entries |
+| `/tank look save GSA` | saves its look as `GSA`; more items saved under one name can each match |
+| `/tank look test GSA` | how far it is from `GSA`, and whether a rule without `within` takes it |
+| `/tank look list` | the looks saved |
+| `/tank look remove GSA` | forgets one |
+
+The Setup window's **Looks** page does the same, with a square of each of the selected item's
+colours. Looks are kept in `profiles/saved.looks` in the data folder, a readable file every
+character shares.
+
+**How close.** The number is how different two colours look: 0 is the same dye, about 2 is hard to
+tell apart, 5 (the default) takes the same dye and near twins, 10 lets in clearly different shades
+of one colour, and unrelated colours are 20 to 50 and more.
+
+**What is compared.** A piece dyed over the same areas as a saved one (a coat against a coat) is
+compared area by area, and every area has to be close enough. A different piece (leggings against a
+coat) is compared by main colours: the two dyes covering the most of each, where each has to find
+one close to it in the other. So a plain gold piece does not look like a gold and brown one.
+
+The colours come with the item, so nothing is appraised for this. A rule naming a look that is not
+saved never matches, and Tank says so when the profile loads. In `.utl` profiles, VTank's **Slot
+Exact Palette** requirement is read the same way. Its three similar colour requirements are not:
+they compare a sample colour that only VTank itself works out, so rules holding them never match.
 
 ### Looting
 

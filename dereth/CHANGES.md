@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Tank: loot by colour. `/tank look save <name>` saves a dyed item's colours, and a loot rule `looks like "<name>"` takes what matches.
 - Plugins: loot profiles can read an item's dyes, and VTank's Slot Exact Palette requirement now works.
 - Horizon: what you pick up with the key or move to the backpack now goes into the pack you have open in the inventory.
 - Horizon: Chitin Hive's spellbook, social and settings icons are now a book, two people and a gear.

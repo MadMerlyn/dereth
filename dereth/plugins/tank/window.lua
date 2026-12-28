@@ -13,6 +13,7 @@ local hotkeys = require("hotkeys")
 local buffs = require("buffs")
 local craft = require("craft")
 local components = require("components")
+local looks = require("looks")
 
 local W = { coverage = require("coverage"), preview = require("preview") }
 
@@ -1332,6 +1333,7 @@ local function pages(E)
 	table.insert(out, ui.group(settings))
 	-- Last, so the pages before it keep their places.
 	table.insert(out, components.page())
+	table.insert(out, looks.page())
 	return out
 end
 
@@ -1771,6 +1773,14 @@ end
 function W.clicked(E, e)
 	local win = W.win
 	local id = e.id or ""
+	local told = looks.clicked(E, id, win)
+	if told ~= nil then
+		for _, line in ipairs(told) do
+			chat.print("[Tank] " .. line)
+		end
+		W.rebuild = id ~= "look_test"
+		return told[1]
+	end
 	local route_words = function(...)
 		return { "route", ... }
 	end

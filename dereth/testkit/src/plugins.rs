@@ -5362,6 +5362,21 @@ impl PluginRun {
         self.player_requests.push(request);
     }
 
+    /// Dye object `id`: each palette over its own area of eight entries, from the first.
+    pub fn dye(&mut self, id: u32, palettes: &[u32]) {
+        let dyes = (0_u8..)
+            .zip(palettes)
+            .map(|(offset, &sub_id)| dereth_protocol::types::Subpalette {
+                sub_id,
+                offset,
+                num_colors: 1,
+            })
+            .collect();
+        if let Some(w) = self.objects.world.weenie_mut(ObjectId(id)) {
+            w.palettes = dyes;
+        }
+    }
+
     /// Select object `id`, as a click in the world does.
     pub fn select(&mut self, id: u32) {
         self.objects.world.selected = Some(ObjectId(id));

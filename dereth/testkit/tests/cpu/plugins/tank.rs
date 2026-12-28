@@ -9332,3 +9332,124 @@ fn a_hunter_with_no_caster_rests_only_once_stamina_is_low() {
         );
     }
 }
+
+/// Two dyes of one color each, as the game's data files would hold their palettes.
+#[derive(Debug)]
+struct TwoDyes;
+
+impl dereth_plugin_host::gamedata::PluginGameData for TwoDyes {
+    fn read_cell(&self, _: u32) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn read_portal(&self, id: u32) -> Option<Vec<u8>> {
+        let color: u32 = match id {
+            0x0400_0001 => 0xFFD2_9407,
+            0x0400_0002 => 0xFF24_4DA4,
+            _ => return None,
+        };
+        let mut bytes = id.to_le_bytes().to_vec();
+        bytes.extend(64_u32.to_le_bytes());
+        for _ in 0..64 {
+            bytes.extend(color.to_le_bytes());
+        }
+        Some(bytes)
+    }
+}
+
+/// A look saved from a coat in the pack, and a loot profile that takes by it: of a corpse's two
+/// coats the one dyed alike is taken, neither is appraised, and a look not saved is told of.
+#[test]
+fn the_tank_loots_by_a_saved_look() {
+    const MONSTER: u32 = 0x8000_0080;
+    const CORPSE: u32 = 0x8000_0081;
+    const MINE: u32 = 0x8000_00E0;
+    const ALIKE: u32 = 0x8000_0083;
+    const OTHER: u32 = 0x8000_0084;
+    let profile = "keep Alike\n    name ~ Coat\n    looks like \"GSA\"\n\
+                   keep Unsaved\n    looks like \"Nobody\"\n";
+    let files = SharedFiles::default();
+    files
+        .clone()
+        .write(TANK, "profiles/looks.txt", profile.as_bytes())
+        .expect("in memory");
+    let mut run = tank_in(
+        PluginRun::new().with_game_data(Box::new(TwoDyes)),
+        &files,
+        vec![
+            monster(MONSTER, "Drudge Skulker", 42.2, 33.8001),
+            held(MINE, "Shadow Coat", item_type::ARMOR),
+        ],
+    );
+    run.dye(MINE, &[0x0400_0001]);
+    run.select(MINE);
+    for line in [
+        "/tank look",
+        "/tank look save GSA",
+        "/tank look test GSA",
+        "/tank look list",
+        "/tank set EnableNav false",
+        "/tank set EnableBuffing false",
+        "/tank profile looks.txt",
+    ] {
+        run.type_line(line);
+        run.advance(0.5);
+    }
+    let printed = run.printed();
+    let said = |s: &str| printed.iter().any(|l| l.contains(s));
+    assert!(said("area 0: #D29407, palette 04000001"), "{printed:#?}");
+    assert!(
+        said("Saved the look of Shadow Coat as GSA."),
+        "{printed:#?}"
+    );
+    assert!(said("Shadow Coat is 0.0 from GSA"), "{printed:#?}");
+    assert!(said("GSA: Shadow Coat"), "{printed:#?}");
+    assert!(said("No look is saved as Nobody."), "{printed:#?}");
+    assert!(!said("No look is saved as GSA."), "{printed:#?}");
+
+    // The Setup window's Looks page does the same.
+    run.set(TANK, "setup.look_name", "Page".into());
+    run.click(TANK, "setup.look_save");
+    run.advance(0.5);
+    let printed = run.printed();
+    assert!(
+        printed
+            .iter()
+            .any(|l| l.contains("Saved the look of Shadow Coat as Page.")),
+        "{printed:#?}"
+    );
+    run.click(TANK, "setup.look_show");
+    run.set(TANK, "setup.look_name", "Page".into());
+    run.click(TANK, "setup.look_remove");
+    run.advance(0.5);
+    assert!(
+        logged(&run, "Removed the look Page."),
+        "{:#?}",
+        run.console(TANK)
+    );
+    assert!(!logged(&run, "error"), "{:#?}", run.console(TANK));
+
+    run.type_line("/tank start");
+    kill(
+        &mut run,
+        MONSTER,
+        corpse(CORPSE, "Drudge Skulker", 42.2, 33.8001),
+        vec![
+            inside(OTHER, "Blue Coat", item_type::ARMOR, CORPSE),
+            inside(ALIKE, "Gold Coat", item_type::ARMOR, CORPSE),
+        ],
+    );
+    run.dye(ALIKE, &[0x0400_0001]);
+    run.dye(OTHER, &[0x0400_0002]);
+    run.advance(15.0);
+    assert_eq!(
+        run.container_of(ALIKE),
+        Some(SCRIPTED_PLAYER),
+        "{:#?}",
+        run.console(TANK)
+    );
+    assert_eq!(run.container_of(OTHER), Some(CORPSE));
+    for id in [ALIKE, OTHER] {
+        assert_eq!(sent_count(&run, &format!("appraise {id:#x}")), 0);
+    }
+}

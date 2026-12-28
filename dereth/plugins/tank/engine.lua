@@ -6579,6 +6579,10 @@ function E.load_files()
 			if ok then
 				E.profile = profile
 				E.note("loot profile %s: %d rules", l, #profile:rules())
+				for _, name in ipairs(require("looks").apply(profile)) do
+					E.note("loot profile %s: no look is saved as %s, so its rule never matches", l, name)
+					chat.print(string.format("[Tank] No look is saved as %s. Select an item: /tank look save %s", name, name))
+				end
 			else
 				E.note("loot profile %s does not read: %s", l, tostring(profile))
 			end
