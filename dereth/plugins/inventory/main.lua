@@ -1,7 +1,7 @@
 -- Inventory: the inventory tools of Mag-Tools, for every character of the world.
 --
--- - The log: what each character holds and wears, kept for the world (log.lua), and searched from
---   any of them: by words of an item's name, its spells or its set.
+-- - The log: what each character holds and wears, a file a character (log.lua), and searched
+--   from any of them: by words of an item's name, its spells or its set.
 -- - Item information: when the player appraises what they selected, a line of what it is
 --   (info.lua).
 -- - Stacking (partial stacks merged), packing by rules (an item put in the pack its name's rule
@@ -12,7 +12,9 @@
 --
 -- /inv                       open the window
 -- /inv find <words>          the items of every character holding the words
--- /inv log                   log this character now
+-- /inv scan                  log this character now (/inv log too)
+-- /inv auto [on|off]         scan this character's inventory by itself, or not (no word: flip)
+-- /inv refresh               read every character's log again
 -- /inv chars                 the characters logged
 -- /inv forget <character>    forget a character's log
 -- /inv info <item>           the information of a logged item, by part of its name
@@ -32,6 +34,7 @@ local Suits = require("suits")
 
 -- The settings: name -> default.
 local DEFAULTS = {
+	AutoScan = true,
 	Info = true,
 	Appraise = true,
 	AutoStack = false,
@@ -68,6 +71,7 @@ local function setting_name(name)
 end
 
 local refresh
+local auto_changed
 
 -- Set a setting from a value or the text typed for it; answers the line to tell.
 local function set(name, value)
@@ -90,8 +94,14 @@ local function set(name, value)
 	local s = settings()
 	s[n] = value
 	store.character.inv_settings = s
+	if n == "AutoScan" then
+		auto_changed(value)
+	end
 	if refresh then
 		refresh()
+	end
+	if n == "AutoScan" then
+		return "Auto scan: " .. (value and "On" or "Off")
 	end
 	return string.format("%s = %s", n, tostring(value))
 end
@@ -118,6 +128,10 @@ local win = ui.window({
 	title = "Inventory",
 	width = 64,
 	height = 26,
+	ui.row({
+		ui.toggle({ id = "AutoScan", text = "Auto scan: On", value = true }),
+		ui.button({ id = "scan", text = "Scan now" }),
+	}),
 	ui.tabs({
 		id = "tabs",
 		ui.group({
@@ -132,10 +146,11 @@ local win = ui.window({
 		}),
 		ui.group({
 			title = "Characters",
-			ui.list({ id = "chars", columns = { "Character", "Items", "Level", "Logged" }, rows = {}, grow = 1 }),
+			ui.list({ id = "chars", columns = { "Character", "Items", "Level", "Last recorded" }, rows = {}, grow = 1 }),
 			ui.row({
 				ui.button({ id = "lognow", text = "Log this character now" }),
 				ui.button({ id = "forget", text = "Forget the one chosen" }),
+				ui.button({ id = "reread", text = "Refresh" }),
 			}),
 		}),
 		ui.group({
@@ -184,8 +199,11 @@ win:close()
 
 local results = {}
 local chosen_char = nil
+-- The characters the Characters page lists.
+local listed = ""
 
 local function show_results(text)
+	L.wait()
 	results = L.find(text, I.set_name)
 	local rows = {}
 	for i, f in ipairs(results) do
@@ -206,11 +224,20 @@ refresh = function()
 	for _, k in ipairs({ "Info", "Appraise", "AutoStack", "AutoPack", "PackRules", "AutoTrade", "SuitSet", "SuitSpells", "SuitFrom" }) do
 		win:get(k).value = s[k]
 	end
-	local rows = {}
+	win:get("AutoScan").value = s.AutoScan
+	win:get("AutoScan").text = "Auto scan: " .. (s.AutoScan and "On" or "Off")
+	local rows, names = {}, {}
 	for _, c in ipairs(L.summaries()) do
+		table.insert(names, c.name)
 		table.insert(rows, { c.name, c.items or 0, c.level or "", c.at and os.date("%Y-%m-%d %H:%M", c.at) or "" })
 	end
 	win:get("chars").rows = rows
+	-- Rows that moved leave nothing chosen.
+	names = table.concat(names, "\n")
+	if names ~= listed then
+		listed, chosen_char = names, nil
+		win:get("chars").selected = nil
+	end
 	local gear = {}
 	for _, name in ipairs(T.set_names()) do
 		local names = {}
@@ -247,6 +274,7 @@ end
 
 -- Build the best suits by the settings (inside a task); answers the lines to say.
 local function build()
+	L.wait()
 	local records = {}
 	for _, name in ipairs(L.characters()) do
 		table.insert(records, L.record(name))
@@ -290,6 +318,7 @@ end
 
 -- Lock the first logged piece holding `words` (inside a task); answers the line to say.
 local function lock(words)
+	L.wait()
 	local found = L.find(words, I.set_name)
 	for _, f in ipairs(found) do
 		if (f.item.loc or 0) ~= 0 then
@@ -307,6 +336,7 @@ local function unlock(words)
 		store.character.inv_suit_locks = {}
 		return "no piece locked"
 	end
+	L.wait()
 	local all, n = locks(), 0
 	for _, f in ipairs(L.find(words, I.set_name)) do
 		local key = f.character .. ":" .. tostring(f.item.id)
@@ -353,19 +383,112 @@ end
 -- The work: the log, appraisals, stacking and packing, trading. One task does it, a step every
 -- quarter second (appraisals four a second, under the host's five).
 
--- The log is taken again five seconds after the first change since it was last taken.
-local dirty, dirty_at = true, -100
-local LOG_AFTER = 5
+-- The log is taken again five seconds after the first change since it was last taken; while gear
+-- is being appraised, when the last piece is done, or at most once a minute.
+local LOG_AFTER, BATCH_EVERY = 5, 60
+-- Whether this character scans by itself (false until it is in the world).
+local auto = false
+local dirty, dirty_at = false, -100
+-- A record to take before anything else; a scan the player asked for, waiting or under way.
+local record_now, asked = false, false
+-- Counts up to drop a scan under way.
+local scan = 0
+-- When the appraisals under way began or were last recorded, and each item's tries.
+local batch_at, tries = nil, {}
+-- The first entry to the world records without waiting.
+local first_entry = true
 local stack_wanted, pack_wanted, trade_wanted = false, false, false
 -- What stacking and packing leave this pass: a name or an item that failed three times.
 local failures, skip_names, skip_items = {}, {}, {}
 
-local function changed()
-	if not dirty then
+local function drop_scan()
+	scan = scan + 1
+	dirty, record_now, asked, batch_at = false, false, false, nil
+end
+
+local function mark()
+	if auto and not dirty then
 		dirty, dirty_at = true, os.clock()
 	end
+end
+
+local function changed()
+	mark()
 	stack_wanted = stack_wanted or get("AutoStack")
 	pack_wanted = pack_wanted or get("AutoPack")
+end
+
+auto_changed = function(on_now)
+	if not on_now then
+		auto = false
+		drop_scan()
+	elseif not auto then
+		auto, tries = true, {}
+		dirty, dirty_at, record_now = true, -100, true
+	end
+end
+
+-- Scan now, whether automatic scanning is on or off.
+local function scan_now()
+	asked, tries = true, {}
+end
+
+-- Take this character's list and write it (inside the work task). `forced`: the player asked.
+local function record(forced)
+	local at = scan
+	local function cancelled()
+		return at ~= scan
+	end
+	dirty = false
+	local rec = L.take(cancelled)
+	if rec == nil then
+		return
+	end
+	local outcome = L.save(rec, forced, cancelled)
+	if outcome == "written" then
+		print(string.format("logged %s: %d items", rec.name, #rec.items))
+		refresh()
+	elseif outcome == "failed" then
+		refresh()
+	end
+end
+
+-- Appraise the next piece of gear, or record once there is none (inside the work task).
+local function scan_step()
+	if not (auto or asked) then
+		return
+	end
+	if record_now then
+		record_now = false
+		record(false)
+		return
+	end
+	local at = scan
+	local it = get("Appraise") and L.next_unappraised(tries) or nil
+	if at ~= scan then
+		return
+	end
+	if it ~= nil then
+		batch_at = batch_at or os.clock()
+		if auto and dirty and os.clock() - batch_at >= BATCH_EVERY then
+			batch_at = os.clock()
+			record(false)
+			return
+		end
+		tries[it.id] = (tries[it.id] or 0) + 1
+		pawait(act.appraise(it.id))
+		if at == scan then
+			mark()
+		end
+		return
+	end
+	batch_at = nil
+	if asked then
+		asked = false
+		record(true)
+	elseif dirty and os.clock() - dirty_at >= LOG_AFTER then
+		record(false)
+	end
 end
 
 -- A stacking or packing step's outcome: three failures of one name or item leave it this pass.
@@ -409,20 +532,7 @@ local function step()
 		end
 		pack_wanted, skip_items = false, {}
 	end
-	if dirty and os.clock() - dirty_at >= LOG_AFTER then
-		dirty = false
-		local rec = L.take()
-		print(string.format("logged %s: %d items", rec.name, #rec.items))
-		refresh()
-		return
-	end
-	if get("Appraise") then
-		local it = L.next_unappraised()
-		if it ~= nil then
-			pawait(act.appraise(it.id))
-			changed()
-		end
-	end
+	scan_step()
 end
 
 task.spawn(function()
@@ -441,9 +551,54 @@ end)
 ---------------------------------------------------------------------------------------------------
 -- Events.
 
-on("context.begin", function()
-	changed()
+-- Read every character's log again, then show it (inside a task).
+local function reread()
+	L.sync()
 	refresh()
+end
+
+on("context.begin", function()
+	drop_scan()
+	tries = {}
+	local none = L.enter()
+	auto = get("AutoScan")
+	changed()
+	if first_entry then
+		first_entry, dirty_at = false, -100
+	end
+	record_now = auto and none
+	refresh()
+	task.spawn(function()
+		L.sync()
+		-- With scanning off, nothing is written.
+		if auto then
+			L.migrate()
+		end
+		refresh()
+	end)
+end)
+
+on("context.end", function()
+	auto = false
+	drop_scan()
+end)
+
+on("ui.opened", function(e)
+	if e.window == "main" then
+		task.spawn(reread)
+	end
+end)
+
+on("peers.message", function(e)
+	local d = e.data
+	if e.channel ~= "inventory" or type(d) ~= "table" then
+		return
+	end
+	task.spawn(function()
+		if L.changed(d.world, d.character) then
+			refresh()
+		end
+	end)
 end)
 
 for _, name in ipairs({ "inventory.item_added", "inventory.item_removed", "inventory.item_moved" }) do
@@ -456,6 +611,9 @@ end
 local LOGGED = { name = true, stack = true, value = true, burden = true, appraisal = true }
 
 on("world.object_changed", function(e)
+	if not auto then
+		return
+	end
 	local logged = false
 	for _, k in ipairs(e.changed or {}) do
 		logged = logged or LOGGED[k] == true
@@ -467,9 +625,7 @@ on("world.object_changed", function(e)
 	if o ~= nil and (o.container ~= nil or o.wielder == game.player.id) then
 		for _, it in ipairs(game.inventory.items()) do
 			if it.id == e.id then
-				if not dirty then
-					dirty, dirty_at = true, os.clock()
-				end
+				mark()
 				return
 			end
 		end
@@ -537,8 +693,10 @@ on("ui.clicked", function(e)
 		task.spawn(function()
 			show_results(text)
 		end)
-	elseif e.id == "lognow" then
-		dirty, dirty_at = true, -100
+	elseif e.id == "lognow" or e.id == "scan" then
+		scan_now()
+	elseif e.id == "reread" then
+		task.spawn(reread)
 	elseif e.id == "forget" and chosen_char ~= nil then
 		L.forget(chosen_char)
 		chosen_char = nil
@@ -593,14 +751,18 @@ local function rest(args)
 	return string.match(args or "", "^%s*%S+%s+(.-)%s*$")
 end
 
-local USAGE = "/inv [find <words> | log | chars | forget <character> | info <item> | stack | pack | trade | gear [save|wear|remove <name>] | suit [lock|unlock <words> | wear [n]] | set <setting> <value> | settings]"
+local USAGE = "/inv [find <words> | scan | log | auto [on|off] | refresh | chars | forget <character> | info <item> | stack | pack | trade | gear [save|wear|remove <name>] | suit [lock|unlock <words> | wear [n]] | set <setting> <value> | settings]"
 
 commands.add("inv", USAGE, function(args, words)
 	local w = string.lower(words[1] or "")
 	if w == "" then
 		refresh()
 		win:show()
-		say("%d characters logged", #L.characters())
+		task.spawn(function()
+			reread()
+			L.wait()
+			say("%d characters logged", #L.characters())
+		end)
 	elseif w == "find" and words[2] ~= nil then
 		local text = rest(args)
 		task.spawn(function()
@@ -614,12 +776,34 @@ commands.add("inv", USAGE, function(args, words)
 				say("%s: %s%s (%s)", f.character, f.item.n, (f.item.k or 1) > 1 and (" x" .. f.item.k) or "", where_text(f.item.w))
 			end
 		end)
-	elseif w == "log" then
-		dirty, dirty_at = true, -100
+	elseif w == "log" or w == "scan" then
+		scan_now()
 		say("logging this character")
+	elseif w == "auto" then
+		local v = words[2]
+		if v == nil then
+			v = not get("AutoScan")
+		end
+		say("%s", set("AutoScan", v))
+	elseif w == "refresh" then
+		task.spawn(function()
+			reread()
+			L.wait()
+			say("%d characters logged", #L.characters())
+		end)
 	elseif w == "chars" then
-		for _, c in ipairs(L.summaries()) do
-			say("%s: %d items%s", c.name, c.items or 0, c.level and (", level " .. c.level) or "")
+		local function list()
+			for _, c in ipairs(L.summaries()) do
+				say("%s: %d items%s", c.name, c.items or 0, c.level and (", level " .. c.level) or "")
+			end
+		end
+		if L.loading() then
+			task.spawn(function()
+				L.wait()
+				list()
+			end)
+		else
+			list()
 		end
 	elseif w == "forget" and words[2] ~= nil then
 		local name = rest(args)

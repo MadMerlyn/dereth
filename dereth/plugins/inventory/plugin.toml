@@ -1,6 +1,6 @@
 id = "network.dereth.inventory"
 name = "Inventory"
-version = "0.1.0"
+version = "0.2.0"
 api = "0.7"
 entry = "main.lua"
 contexts = ["world"]
@@ -12,6 +12,8 @@ license = "MIT"
 "act.interactive" = "Stacks, packs, trades and puts on a set of gear or a suit when you click or type /inv."
 "auto.craft" = "Merges partial stacks and puts items in their packs as they come, when you turn that on."
 "auto.vendor" = "Sells and buys by a vendor's profile when its wares show, when you turn that on."
+"peers.local" = "Tells your other clients on this machine which character's list changed, so they read it again."
 
 [capabilities]
 required = ["ui.window"]
+optional = ["peers.local"]

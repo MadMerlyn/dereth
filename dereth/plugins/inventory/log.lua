@@ -1,12 +1,19 @@
 -- The inventory log, in the manner of Mag-Tools' inventory logger: what each character holds (its
 -- packs and what it wears), kept for the world, so that any character of it searches them all.
 --
+-- Each character has a file of its own in the data folder (record.lua), and a client writes only
+-- the file of the character it is playing, so clients open together do not overwrite each other.
+-- (Forgetting a character writes a marker in its file.) After a write, the other clients on the
+-- machine are told which file to read again.
+--
 -- A character's log is taken a few seconds after it enters the world, and again a few seconds
--- after its inventory changes. Each item is kept as a record: its name, class, count, where it is
+-- after its inventory changes, while its automatic scanning is on. Each item is kept as a record: its name, class, count, where it is
 -- (worn, or which pack), value and burden, and, once it has been appraised, what its appraisal
 -- tells (armor level, spells, set, workmanship, ratings, what it takes to wield, arcane lore,
 -- tinkers, whether it is attuned). With Appraise on, the gear held that has not been appraised is
 -- appraised, four a second, so its record is whole.
+
+local R = require("record")
 
 local L = {}
 
@@ -30,7 +37,8 @@ local ENCHANTMENT = 0x80000000
 L.GEAR = { Armor = true, Clothing = true, Jewelry = true, MeleeWeapon = true, MissileWeapon = true,
 	WandStaffOrb = true }
 
--- The store's key of a character's log, and of the list of characters logged.
+-- Where the log was kept before: the world store's key of a character's log, and of the list of
+-- characters logged. Read once to move them into files; never written.
 local function key(name)
 	return "inv:" .. string.lower(name)
 end
@@ -114,44 +122,268 @@ local function places()
 	end
 end
 
--- This character's log, taken now (inside a task: a few items a frame).
-function L.take()
+-- The files of this world's characters, as last read: path -> { rec, text }, and `unsaved` when
+-- its last write failed, so the list is only here.
+local cache = {}
+-- The world, once the character is in it.
+local world = nil
+-- The reads under way.
+local loading = 0
+-- Each path's latest read or write: an older one still under way is dropped.
+local ticket = {}
+-- The character's own forgotten marker found as it entered: the one it may write over.
+local seen_marker = nil
+
+local function pause()
+	task.sleep(0)
+end
+
+local function stamp(path)
+	ticket[path] = (ticket[path] or 0) + 1
+	return ticket[path]
+end
+
+-- Tell the other clients that a character's file changed (not what is in it). Optional: without
+-- it they read the files again at login, on opening the window and on Refresh.
+local function tell(name)
+	if host.has("peers.local") then
+		pcall(peers.send, "inventory", { world = world, character = name })
+	end
+end
+
+-- Write `text` as the file of `rec`; answers whether it was written. The list stays in memory
+-- either way.
+local function write(path, rec, text)
+	stamp(path)
+	local ok, why = pcall(files.save_data, path, text)
+	cache[path] = { rec = rec, text = text, unsaved = not ok or nil }
+	if ok then
+		tell(rec.name)
+	else
+		print(string.format("could not save the list of %s: %s", rec.name, tostring(why)))
+	end
+	return ok
+end
+
+-- Read one file into the cache (inside a task). False when it is there but not whole: the last
+-- good copy is kept.
+local function read(path)
+	local mine = stamp(path)
+	local text = files.data(path)
+	local had = cache[path]
+	if text == nil then
+		if had ~= nil and not had.unsaved then
+			cache[path] = nil
+		end
+		return true
+	end
+	if had ~= nil and had.text == text then
+		return true
+	end
+	local rec = R.decode(text, L.RATINGS, pause)
+	if rec == nil then
+		return false
+	end
+	-- A list only in memory gives way only to a newer one.
+	if ticket[path] == mine and not (had and had.unsaved and had.rec.at >= rec.at) then
+		cache[path] = { rec = rec, text = text }
+	end
+	return true
+end
+
+-- Read these files, a file at a time, trying those not whole again shortly: another client may
+-- be writing one.
+local function read_all(paths)
+	for try = 1, 4 do
+		local bad = {}
+		for _, path in ipairs(paths) do
+			if not read(path) then
+				table.insert(bad, path)
+			end
+			task.sleep(0)
+		end
+		if #bad == 0 then
+			return
+		end
+		paths = bad
+		if try < 4 then
+			task.sleep(300)
+		end
+	end
+	for _, path in ipairs(paths) do
+		print("could not read a saved list, left as it is: " .. path)
+	end
+end
+
+local function counted(fn, ...)
+	loading = loading + 1
+	local ok, err = pcall(fn, ...)
+	loading = loading - 1
+	if not ok then
+		print("error: " .. tostring(err))
+	end
+end
+
+-- Read every file of this world again (inside a task).
+function L.sync()
+	if world == nil then
+		return
+	end
+	local folder, paths, there = R.folder(world), {}, {}
+	for _, path in ipairs(files.data_list()) do
+		if string.sub(path, 1, #folder) == folder and string.sub(path, -4) == ".txt" then
+			table.insert(paths, path)
+			there[path] = true
+		end
+	end
+	for path, e in pairs(cache) do
+		if string.sub(path, 1, #folder) ~= folder or not (there[path] or e.unsaved) then
+			cache[path] = nil
+		end
+	end
+	counted(read_all, paths)
+end
+
+-- Another client wrote `name`'s file on `of`: read it again (inside a task). Answers whether it
+-- is this world's.
+function L.changed(of, name)
+	if world == nil or of ~= world or type(name) ~= "string" then
+		return false
+	end
+	counted(read_all, { R.path(world, name) })
+	return true
+end
+
+-- Wait, inside a task, for the reads under way.
+function L.wait()
+	while loading > 0 do
+		task.sleep(50)
+	end
+end
+
+function L.loading()
+	return loading > 0
+end
+
+-- The character entered the world. Answers whether it has no list to be found by yet.
+function L.enter()
+	local now = session.info().world or "unknown"
+	if now ~= world then
+		world, cache = now, {}
+	end
+	seen_marker = nil
+	local name = game.player.name
+	if name == nil then
+		return false
+	end
+	local text = files.data(R.path(world, name))
+	if text == nil then
+		-- A list still in the world store is moved across instead.
+		return store.world[key(name)] == nil
+	end
+	if R.forgotten(text) then
+		seen_marker = text
+		return true
+	end
+	return false
+end
+
+-- Move the lists kept in the world store into files, once each (inside a task): a character with
+-- no file, or with a file older than the store's list. The store is left as it is.
+local function migrate()
+	for _, c in ipairs(store.world[INDEX] or {}) do
+		if type(c) == "table" and type(c.name) == "string" then
+			local path = R.path(world, c.name)
+			local there = files.data(path)
+			local newer = there == nil
+			if there ~= nil then
+				-- A file not whole is left: it may be being written.
+				local rec = R.decode(there, L.RATINGS, pause)
+				newer = rec ~= nil and rec.at < (c.at or 0)
+			end
+			local old = newer and store.world[key(c.name)] or nil
+			if old ~= nil then
+				local rec = { name = old.name or c.name, world = world, at = old.at or c.at or 0,
+					level = old.level, items = old.items or {} }
+				local text = R.encode(rec, L.RATINGS, pause)
+				-- Another client may have written it meanwhile.
+				if files.data(path) == there then
+					write(path, rec, text)
+					-- Under the host's twenty messages a second.
+					task.sleep(60)
+				end
+			end
+			task.sleep(0)
+		end
+	end
+end
+
+function L.migrate()
+	if world ~= nil then
+		counted(migrate)
+	end
+end
+
+-- This character's list, taken now (inside a task: a few items a frame), or nil when
+-- `cancelled` says so.
+function L.take(cancelled)
 	local where = places()
 	local items = {}
 	for i, it in ipairs(game.inventory.items()) do
 		table.insert(items, L.entry(it, where(it)))
 		if i % 5 == 0 then
 			task.sleep(0)
+			if cancelled() then
+				return nil
+			end
 		end
 	end
-	local name = game.player.name
-	local rec = { name = name, at = os.time(), level = game.player_int(P.LEVEL), items = items }
-	task.sleep(0)
-	store.world[key(name)] = rec
-	task.sleep(0)
-	-- The index: each character's name, level, count of items and when it was logged.
-	local kept = {}
-	for _, c in ipairs(store.world[INDEX] or {}) do
-		if type(c) == "table" and string.lower(c.name or "") ~= string.lower(name) then
-			table.insert(kept, c)
+	return { name = game.player.name, world = world, at = os.time(), level = game.player_int(P.LEVEL),
+		items = items }
+end
+
+-- Write this character's list (inside a task). `asked` is a scan the player asked for: written
+-- even when the list is as it was, and over a forgotten marker. Answers "written", "same",
+-- "forgotten", "cancelled" or "failed".
+function L.save(rec, asked, cancelled)
+	if rec.world == nil then
+		return "cancelled"
+	end
+	local path = R.path(rec.world, rec.name)
+	local text = R.encode(rec, L.RATINGS, pause)
+	if cancelled() then
+		return "cancelled"
+	end
+	local there = files.data(path)
+	if there ~= nil and not asked then
+		if R.forgotten(there) then
+			-- Forgotten while it was playing: it comes back when it next enters the world.
+			if there ~= seen_marker then
+				return "forgotten"
+			end
+		elseif R.list_of(there) == R.list_of(text) then
+			return "same"
 		end
 	end
-	table.insert(kept, { name = name, level = rec.level, items = #items, at = rec.at })
-	table.sort(kept, function(a, b)
-		return a.name < b.name
-	end)
-	store.world[INDEX] = kept
-	return rec
+	if not write(path, rec, text) then
+		return "failed"
+	end
+	seen_marker = nil
+	return "written"
 end
 
 -- The characters logged, sorted: { name, level, items, at } each.
 function L.summaries()
 	local out = {}
-	for _, c in ipairs(store.world[INDEX] or {}) do
-		if type(c) == "table" then
-			table.insert(out, c)
+	for _, e in pairs(cache) do
+		local rec = e.rec
+		if not rec.forgotten then
+			table.insert(out, { name = rec.name, level = rec.level, items = #rec.items, at = rec.at })
 		end
 	end
+	table.sort(out, function(a, b)
+		return a.name < b.name
+	end)
 	return out
 end
 
@@ -166,22 +398,31 @@ end
 
 -- A character's log, or nil.
 function L.record(name)
-	return store.world[key(name)]
+	if world == nil or name == nil then
+		return nil
+	end
+	local e = cache[R.path(world, name)]
+	if e == nil or e.rec.forgotten then
+		return nil
+	end
+	return e.rec
 end
 
--- Forget a character's log; answers whether there was one.
+-- Forget a character's log; answers whether there was one. A marker takes the list's place in
+-- its file.
 function L.forget(name)
-	local kept, found = {}, false
-	for _, c in ipairs(L.summaries()) do
-		if string.lower(c.name) == string.lower(name) then
-			found = true
-		else
-			table.insert(kept, c)
-		end
+	if world == nil then
+		return false
 	end
+	local path = R.path(world, name)
+	local rec = L.record(name)
+	local there = files.data(path)
+	local found = rec ~= nil
+		or (there ~= nil and not R.forgotten(there))
 	if found then
-		store.world[key(name)] = nil
-		store.world[INDEX] = kept
+		local marker = { name = rec and rec.name or name, world = world, at = os.time(), forgotten = true,
+			items = {} }
+		write(path, marker, R.encode(marker, L.RATINGS))
 	end
 	return found
 end
@@ -189,16 +430,18 @@ end
 -- The items known appraised, and those known not to be gear, by id: each is looked at once.
 local appraised, not_gear = {}, {}
 
--- The first piece of gear held that has not been appraised, or nil (inside a task: a few dozen
--- items a frame).
-function L.next_unappraised()
+-- The first piece of gear held that has not been appraised, those of `given_up` (by id) aside,
+-- or nil (inside a task: a few dozen items a frame).
+function L.next_unappraised(given_up)
 	for i, it in ipairs(game.inventory.items()) do
 		local id = it.id
 		if not appraised[id] and not not_gear[id] then
 			if it.appraised then
 				appraised[id] = true
 			elseif L.GEAR[it.class] then
-				return it
+				if (given_up[id] or 0) < 3 then
+					return it
+				end
 			else
 				not_gear[id] = true
 			end
