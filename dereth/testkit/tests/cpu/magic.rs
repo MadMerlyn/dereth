@@ -860,6 +860,78 @@ fn a_purge(opcode: u32) -> Inbound {
     })
 }
 
+/// One layer of `spell_id` arriving or, with no duration given, leaving.
+fn a_layer(spell_id: u16, layer: u16, duration: Option<f64>) -> Inbound {
+    use dereth_rules::enchant::ench_type;
+    let id = u32::from(spell_id) | u32::from(layer) << 16;
+    let Some(duration) = duration else {
+        return Inbound::message(&dereth_protocol::qualities::MagicRemoveEnchantment {
+            layered_spell_id: id,
+        });
+    };
+    Inbound::message(&dereth_protocol::qualities::MagicUpdateEnchantment(
+        dereth_protocol::types::qualities::Enchantment {
+            id,
+            category_word: 1,
+            power_level: 1,
+            duration,
+            smod: StatMod {
+                kind: ench_type::ADDITIVE | ench_type::BENEFICIAL,
+                key: 1,
+                value: 1.0,
+            },
+            ..Default::default()
+        },
+    ))
+}
+
+/// The durations of the layers in effect.
+fn durations(c: &HeadlessClient) -> Vec<f64> {
+    c.view()
+        .world()
+        .player_qualities()
+        .map(|q| {
+            q.enchantments
+                .enchantments_in_effect()
+                .iter()
+                .map(|e| e.duration)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A wielded item's lasting spell covers the same spell cast with a duration, and taking the item
+/// off shows the cast one again.
+pub fn an_items_lasting_spell_gives_back_the_timed_one() {
+    let mut c = an_enchanted_player(&[(10, true)]);
+    c.when(a_layer(10, 1, Some(3600.0)))
+        .when(a_layer(10, 2, Some(FOR_EVER)));
+    let covered = durations(&c) == [FOR_EVER] && tally(&c) == (1, 0);
+    c.when(a_layer(10, 2, None));
+    let back = durations(&c) == [3600.0] && tally(&c) == (1, 0);
+
+    // The server ending the covered one while the item is still worn leaves nothing to give back.
+    let mut e = an_enchanted_player(&[(10, true)]);
+    e.when(a_layer(10, 1, Some(3600.0)))
+        .when(a_layer(10, 2, Some(FOR_EVER)))
+        .when(a_layer(10, 1, None))
+        .when(a_layer(10, 2, None));
+    let ended = in_effect(&e).is_empty() && tally(&e) == (0, 0);
+
+    // A purge takes the covered one with the rest of the timed ones.
+    let mut p = an_enchanted_player(&[(10, true)]);
+    p.when(a_layer(10, 1, Some(3600.0)))
+        .when(a_layer(10, 2, Some(FOR_EVER)))
+        .when(a_purge(PURGE))
+        .when(a_layer(10, 2, None));
+    let purged = in_effect(&p).is_empty() && tally(&p) == (0, 0);
+
+    c.assert_behaviour(
+        "enchantments.removal.an-items-lasting-spell-gives-back-the-timed-one-it-covered",
+        |_| covered && back && ended && purged,
+    );
+}
+
 /// `Magic_PurgeEnchantments` and `Magic_PurgeBadEnchantments`, both body-less.
 const PURGE: u32 = 0x02C6;
 const PURGE_BAD: u32 = 0x0312;
@@ -975,6 +1047,7 @@ dereth_testkit::scenarios! {
     scenario_a_component_created_in_the_pack_is_counted_at_once => a_component_created_in_the_pack_is_counted_at_once ["spell-components.one-created-in-the-pack-is-counted-at-once"],
     scenario_the_desired_level_reaches_the_shard_and_the_vendor_buys_the_shortfall => the_desired_level_reaches_the_shard_and_the_vendor_buys_the_shortfall ["spell-components.what-the-player-asks-to-keep-reaches-the-shard-and-the-vendor"],
     scenario_a_purge_leaves_the_permanent_enchantments => a_purge_leaves_the_permanent_enchantments ["enchantments.a-purge-takes-the-timed-ones-and-leaves-the-permanent"],
+    scenario_an_items_lasting_spell_gives_back_the_timed_one => an_items_lasting_spell_gives_back_the_timed_one ["enchantments.removal.an-items-lasting-spell-gives-back-the-timed-one-it-covered"],
     scenario_spell_favorite_moves_model_and_wire => spell_favorite_moves_model_and_wire ["spellbar.favorite.model-and-wire-move-together"],
 }
 

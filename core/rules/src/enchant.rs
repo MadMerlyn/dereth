@@ -182,6 +182,9 @@ pub struct EnchantmentRegistry {
     pub vitae: Option<Enchantment>,
     pub helpful_count: u32,
     pub harmful_count: u32,
+    /// Timed entries a lasting one of the same spell has taken the place of. The server still
+    /// holds them, so each comes back when the lasting one leaves (CD-covered-buff-returns).
+    pub set_aside: Vec<Enchantment>,
 }
 
 impl EnchantmentRegistry {
@@ -201,6 +204,7 @@ impl EnchantmentRegistry {
             vitae: r.vitae.as_ref().map(|e| Enchantment::from_wire(e, now)),
             helpful_count: 0,
             harmful_count: 0,
+            set_aside: Vec::new(),
         }
     }
 
@@ -405,6 +409,8 @@ impl EnchantmentRegistry {
         } else if t & ench_type::ADDITIVE != 0 && replace_in_list(&mut self.add_list, &e) {
             return true;
         }
+        // A layer sent again stands for itself, whatever was set aside under its id.
+        self.set_aside.retain(|x| x.id != e.id);
         // Not present: add.
         let list = if t & ench_type::COOLDOWN != 0 {
             &mut self.cooldown_list
@@ -423,6 +429,7 @@ impl EnchantmentRegistry {
                 .iter_mut()
                 .find(|x| x.spell_id() == e.spell_id() && x.duration > 0.0)
             {
+                self.set_aside.push(*slot);
                 *slot = e;
                 return true;
             }
@@ -468,6 +475,9 @@ impl EnchantmentRegistry {
                 continue;
             };
             let e = list.remove(i);
+            if which != 0 && e.duration <= 0.0 {
+                self.uncover(e.spell_id(), beneficial);
+            }
             // Only the two spell lists were ever counted; a cooldown's removal still calls
             // the spell-totals update, and its `_id & 0xFFFF` is `_cooldown_id + 0x8000`, which the
             // `0x7FFF` gate rejects — so the counter cannot move. Reproduced by passing it through.
@@ -475,7 +485,24 @@ impl EnchantmentRegistry {
             self.update_spell_totals(&e, -1, b);
             return true;
         }
+        // The server has ended an entry that was set aside: nothing in effect changes.
+        self.set_aside.retain(|x| x.id != layered_id);
         false
+    }
+
+    /// Puts back the timed entries of `spell_id` that a lasting one had taken the place of.
+    fn uncover(&mut self, spell_id: u16, beneficial: &dyn Fn(u16) -> Option<bool>) {
+        let (back, kept): (Vec<Enchantment>, Vec<Enchantment>) =
+            std::mem::take(&mut self.set_aside)
+                .into_iter()
+                .partition(|x| x.spell_id() == spell_id);
+        self.set_aside = kept;
+        for e in back {
+            if self.update_enchantment(e) {
+                let b = beneficial(e.spell_id());
+                self.update_spell_totals(&e, 1, b);
+            }
+        }
     }
 
     /// Behavior: the **only** writer of the two
@@ -570,6 +597,8 @@ impl EnchantmentRegistry {
         beneficial: &dyn Fn(u16) -> Option<bool>,
         extra: impl Fn(&Enchantment) -> bool,
     ) -> bool {
+        // What the purge takes must not come back later.
+        self.set_aside.retain(|e| !(e.duration != -1.0 && extra(e)));
         // `_duration != -1.0`, exactly as written: the client compares against the literal.
         let doomed: Vec<Enchantment> = self
             .mult_list
@@ -745,6 +774,7 @@ mod tests {
             vitae: Some(vitae),
             helpful_count: 4,
             harmful_count: 0,
+            set_aside: Vec::new(),
         };
         assert!(reg.purge_enchantments(&all_good));
         assert_eq!(
@@ -792,6 +822,7 @@ mod tests {
             vitae: None,
             helpful_count: 0,
             harmful_count: 4,
+            set_aside: Vec::new(),
         };
         assert!(reg.purge_bad_enchantments(&|_| Some(false)));
         assert_eq!(

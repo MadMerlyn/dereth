@@ -124,6 +124,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "enchantments.removal.an-items-lasting-spell-gives-back-the-timed-one-it-covered",
+        says: "Wielding an item whose lasting spell is one the player has already cast with a \
+               duration shows the item's in its place. Taking the item off shows the cast one \
+               again, unless the server has ended it or a purge has taken it meanwhile.",
+        since: THIS_CLIENT,
+        divergence: "CD-covered-buff-returns",
+        evidence: Evidence::Private("AC-EVID-COVERED-BUFF-RETURNS"),
+        station: "dereth-testkit::cpu::magic::scenario_an_items_lasting_spell_gives_back_the_timed_one",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "enchantments.removal.takes-the-row-out-of-the-pane-the-skill-back-to-base-and-says-so",
         says: "When the shard takes an enchantment away the row leaves the effects pane while the \
                pane stays open, the Skills page puts the skill back to its base number in its plain \

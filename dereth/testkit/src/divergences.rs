@@ -621,6 +621,14 @@ pub static DIVERGENCES: &[Divergence] = &[
               and nothing opens without the player saying so.",
     },
     Divergence {
+        id: "CD-covered-buff-returns",
+        title: "A buff an item's spell covered comes back",
+        change: "A wielded item's lasting spell takes the place of the same spell cast with a \
+                 duration, and taking the item off shows the cast one again. The final client \
+                 dropped it from the list although the server still had it.",
+        why: "The list of active spells stays true, so a buff that is still on is not cast again.",
+    },
+    Divergence {
         id: "CD-device-lost-ends-the-run",
         title: "A lost graphics device is reported, and the client closes",
         change: "When the graphics device is lost (the driver removed or reset it, or the card \
