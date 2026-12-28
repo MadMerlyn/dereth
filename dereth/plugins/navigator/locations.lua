@@ -1,7 +1,7 @@
 -- Locations: the places the Navigator knows, searched by name and type.
 --
--- Nothing comes with the plugin: every place is one the client knows of the world, asked for as
--- the player searches:
+-- A search asks the client what it knows of the world, then the player's atlas if there is one, and the
+-- places the player saved:
 --   * the client's places (`nav.known_places`), the same set its map draws: the towns, landmarks
 --     and houses the game's data names, the lifestones, portals, shops and people the character
 --     has seen, and those the server publishes;
@@ -9,12 +9,14 @@
 --     for each portal that leads indoors and a destination for each that leads to another place
 --     outdoors, entered or reached by that portal;
 --   * the character's recalls, where each has landed it (`nav.recalls`);
---   * the places the player saved by name, kept for this world in `store.world`.
+--   * the places the player saved by name, kept for this world in `store.world`;
+--   * the atlas (`atlas.lua`), left out where the client or the player already has the place.
 -- The client filters and measures its lists itself, nearest first, so a world of thousands of
 -- places and portals costs a search no more than the few it shows. In a dungeon it measures from
 -- where the dungeon is in the world (where a portal into it stands), what is in the dungeon first.
 
 local P = require("places")
+local A = require("atlas")
 
 local L = {}
 
@@ -168,7 +170,41 @@ local function saved_places()
 end
 
 -- How much each source is trusted, most first: of two rows for one place, the one kept.
-local TRUST = { saved = 1, learned = 2, published = 3, data = 4, hint = 5 }
+local TRUST = { saved = 1, learned = 2, published = 3, data = 4, hint = 5, atlas = 6 }
+
+-- How near, in map units, an atlas place and a known one of its name and type are one place: the
+-- atlas rounds its coordinates to a tenth.
+local SAME = 0.25
+
+-- The atlas's places that match, into `out`, leaving out those already in it; measured from where
+-- the character stands, or from `from` indoors. Answers how many more that makes.
+local function atlas_places(want, kind, out, limit, from)
+	local known = {}
+	for _, l in ipairs(out) do
+		if l.place ~= nil and l.place.ns ~= nil then
+			local key = string.lower(l.name) .. "|" .. l.type
+			known[key] = known[key] or {}
+			table.insert(known[key], l.place)
+		end
+	end
+	local origin = P.here()
+	if origin == nil or origin.ns == nil then
+		origin = from ~= nil and from.ns ~= nil and from or nil
+	end
+	local found, total = A.find(want, kind, origin, limit, function(p)
+		for _, at in ipairs(known[string.lower(p.name) .. "|" .. p.type] or {}) do
+			if math.abs(at.ns - p.ns) <= SAME and math.abs(at.ew - p.ew) <= SAME then
+				return true
+			end
+		end
+		return false
+	end)
+	for _, p in ipairs(found) do
+		table.insert(out, { name = p.name, type = p.type, place = { ns = p.ns, ew = p.ew }, source = "atlas",
+			leads = p.to, line = p.line, near = (p.type == "vendor" or p.type == "npc") and L.USE_NEAR or nil })
+	end
+	return total
+end
 
 -- Where a place is, to the metre, for telling two rows of one place apart.
 local function spot(p)
@@ -228,6 +264,7 @@ function L.find(text, kind, limit)
 		local n
 		n, from = client_places(want, kind, out, limit or L.MAX)
 		total = total + n
+		total = total + atlas_places(want, kind, out, limit or L.MAX, from)
 	end
 	out = coalesce(out)
 	-- In a dungeon whose place in the world the client knows, it measured from there.

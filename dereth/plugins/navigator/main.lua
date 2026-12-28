@@ -11,8 +11,9 @@
 -- way, the creatures, where portals set a character down and the portals inside it on it; the
 -- wheel zooms it, a drag moves it, and Reset brings it back to the character.
 --
--- Every place is one the client learned in this world or the player saved: the plugin brings none
--- of its own. The destination, the map's spots and the coordinates seen in chat are kept for the
+-- Places are those the client learned in this world, those the player saved, and those of an atlas
+-- file, when the player supplies one (see CREDITS.md). An arrow at the top of the screen points to the destination.
+-- The destination, the map's spots and the coordinates seen in chat are kept for the
 -- character on its world, so they are there again after a reload, and never for another
 -- character, whatever its name or world.
 --
@@ -26,6 +27,8 @@
 -- /nav here                say where the character is
 -- /nav save <name>         keep where the character stands as a place of the player's own
 -- /nav forget <name>       forget one
+-- /nav info [name]         what the atlas says of a place (the destination's, without a name)
+-- /nav arrow [on|off]      show or hide the arrow
 -- /nav sel                 make the selected object the destination, following it as it moves
 -- /nav obj <name>          make the nearest object whose name holds the text the destination
 -- /nav last                make the last coordinates anyone wrote in chat the destination
@@ -44,6 +47,7 @@ local L = require("locations")
 local C = require("chatcoords")
 local R = require("route")
 local M = require("map")
+local A = require("atlas")
 local board = host.has("status") and status or nil
 
 -- The destination: `{ name, place }` for a place, `{ name, object }` for an object it follows;
@@ -56,6 +60,7 @@ local moving = false -- whether a Go, a travel or a route of this plugin's is un
 local run = 0 -- which Go, travel or route is the latest: an older one's end changes nothing
 local way = nil -- the walking route to the destination, as the dungeon map draws it: `{ points }`
 local status = ""
+local arrow = true -- whether the destination has its arrow
 
 local MAX_RESULTS = 200
 local MAX_CLICKS = 10
@@ -166,7 +171,8 @@ local function remember()
 	if target ~= nil and target.object == nil and target.place ~= nil then
 		t = { name = target.name, place = target.place, travel = target.travel, near = target.near }
 	end
-	w.nav = { id = me(), target = t, clicks = clicks, chat = C.recent, falls = R.fall_share }
+	w.nav = { id = me(), target = t, clicks = clicks, chat = C.recent, falls = R.fall_share,
+		arrow = arrow }
 end
 
 -- The Falls setting, as a share of health (one of the choices', else none), shown in the window.
@@ -354,6 +360,13 @@ local function mark()
 	local t = target
 	if t == nil then
 		return
+	end
+	if arrow and host.has("overlay.arrow") then
+		if t.object then
+			markers.arrow:set({ object = t.object, label = t.name })
+		else
+			markers.arrow:set({ position = t.place, label = t.name })
+		end
 	end
 	if host.has("overlay.world") then
 		if t.object then
@@ -588,6 +601,36 @@ local function find_routes()
 	end)
 end
 
+-- What the atlas says of the place named `name`, or of the destination.
+local function info(name)
+	if A.missing then
+		say("No atlas: " .. A.where("atlas.txt"))
+		return
+	end
+	name = name ~= "" and name or (target and target.name)
+	if name == nil then
+		say("No destination: /nav info <name>.")
+		return
+	end
+	local found = A.find(name, nil, P.here(), 1, function()
+		return false
+	end)
+	local p = found[1]
+	if p == nil then
+		say("The atlas has nothing on " .. name .. ".")
+		return
+	end
+	say(string.format("%s (%s) %s%s", p.name, p.type, P.show(p),
+		p.to and (", leads to " .. P.show(p.to)) or ""))
+	A.note(p.line, function(note, missing)
+		if missing then
+			say("No descriptions: " .. A.where("atlas-notes.txt"))
+		elseif note ~= nil then
+			say(note)
+		end
+	end)
+end
+
 -- What a journey goes to for the words `rest`: coordinates, a cell, a known portal's destination,
 -- or a place by name.
 local function journey_target(rest)
@@ -627,6 +670,7 @@ local function restore()
 	clicks = n.clicks or {}
 	C.recent = n.chat or {}
 	set_falls(n.falls)
+	arrow = n.arrow ~= false
 	if n.target ~= nil and n.target.place ~= nil and target == nil then
 		target = { name = n.target.name, place = n.target.place, travel = n.target.travel or n.target.place,
 			near = n.target.near }
@@ -953,7 +997,7 @@ on("ui.clicked", function(e)
 	end
 end)
 
-commands.add("nav", "get from point A to point B: /nav <place | coordinates | find <text> [type] | nearest <type> | here | known | save <name> | forget <name> | sel | obj <name> | last | routes | go | stop | travel <where> | plan <where> | route <file> | clear>", function(args, words)
+commands.add("nav", "get from point A to point B: /nav <place | coordinates | find <text> [type] | nearest <type> | here | known | save <name> | forget <name> | info [name] | arrow [on|off] | sel | obj <name> | last | routes | go | stop | travel <where> | plan <where> | route <file> | clear>", function(args, words)
 	local verb = words[1] and string.lower(words[1])
 	local rest = string.match(args, "^%s*%S+%s+(.-)%s*$") or ""
 	if verb == nil then
@@ -1018,6 +1062,18 @@ commands.add("nav", "get from point A to point B: /nav <place | coordinates | fi
 	elseif verb == "forget" and rest ~= "" then
 		say(L.forget(rest) and ("Forgot " .. rest .. ".") or ("No saved place " .. rest .. "."))
 		refresh_results()
+	elseif verb == "info" then
+		info(rest)
+	elseif verb == "arrow" then
+		local to = string.lower(rest)
+		if to == "on" or to == "off" then
+			arrow = to == "on"
+		else
+			arrow = not arrow
+		end
+		mark()
+		remember()
+		say(arrow and "Arrow on." or "Arrow off.")
 	elseif verb == "sel" then
 		local o = game.selection()
 		if o then
@@ -1099,5 +1155,12 @@ commands.add("nav", "get from point A to point B: /nav <place | coordinates | fi
 				say("No place or coordinates in " .. args .. ".")
 			end
 		end
+	end
+end)
+
+-- The atlas is read a little at a time; a list already up takes it in once it is all there.
+A.load(function()
+	if shown then
+		refresh_results()
 	end
 end)

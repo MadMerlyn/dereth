@@ -1114,8 +1114,8 @@ fn a_found_plugin_is_listed_off_until_the_player_ticks_it() {
     note_asserted("plugins.load.a-found-plugin-is-listed-off-until-the-player-ticks-it");
 }
 
-/// The Navigator sample: `/nav` with coordinates makes them the destination, a world marker and
-/// a map marker on the place and no arrow, the window naming it; `/nav go` walks there.
+/// The Navigator sample: `/nav` with coordinates makes them the destination, a world marker, a
+/// map marker and the arrow on the place, the window naming it; `/nav go` walks there.
 fn the_navigator_points_at_a_place_and_walks_there() {
     let mut run = PluginRun::new();
     run.load(read_package(&samples().join("navigator")));
@@ -1126,8 +1126,8 @@ fn the_navigator_points_at_a_place_and_walks_there() {
     assert!(
         overlays.contains("world network.dereth.navigator")
             && overlays.contains("map network.dereth.navigator")
-            && !overlays.contains("arrow network.dereth.navigator"),
-        "the markers are up, and no arrow:\n{overlays}"
+            && overlays.contains("arrow network.dereth.navigator"),
+        "the markers and the arrow are up:\n{overlays}"
     );
     assert!(
         run.ui_dump()

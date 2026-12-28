@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Navigator: an arrow points to your destination (`/nav arrow off` hides it). Searches and `/nav info` can also use an atlas of places, an optional file you supply.
 - Tank: a force buff no longer casts a self buff over and over when the cast succeeded.
 - Tank: after you take a portal or recall yourself, it stays where you are instead of going back to its route.
 - Tank: started away from its patrol's dungeon, it fights, heals and buffs where it stands.

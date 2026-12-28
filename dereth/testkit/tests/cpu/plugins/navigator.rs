@@ -24,6 +24,8 @@ dereth_testkit::scenarios! {
     scenario_the_navigators_destination_follows_the_selected_object_and_the_window_shows_where_the_character_is => the_navigators_destination_follows_the_selected_object_and_the_window_shows_where_the_character_is ["plugins.samples.the-navigators-destination-follows-the-selected-object-and-the-window-shows-where-the-character-is"],
     scenario_the_navigator_takes_a_spot_picked_on_the_map_by_a_right_or_double_click => the_navigator_takes_a_spot_picked_on_the_map_by_a_right_or_double_click ["plugins.samples.the-navigator-takes-a-spot-picked-on-the-map-by-a-right-or-double-click"],
     scenario_the_navigator_brings_no_places_of_its_own => the_navigator_brings_no_places_of_its_own ["plugins.samples.the-navigator-brings-no-places-of-its-own"],
+    scenario_the_navigators_arrow_needs_no_atlas_file => the_navigators_arrow_needs_no_atlas_file ["plugins.samples.the-navigator-brings-no-places-of-its-own"],
+    scenario_the_navigator_finds_the_places_of_an_atlas_the_player_supplies => the_navigator_finds_the_places_of_an_atlas_the_player_supplies ["plugins.samples.the-navigator-finds-the-places-of-an-atlas-the-player-supplies"],
     scenario_the_navigator_stops_going_to_a_target_it_was_pointed_away_from_or_cleared => the_navigator_stops_going_to_a_target_it_was_pointed_away_from_or_cleared ["plugins.samples.the-navigator-stops-going-to-a-target-it-was-pointed-away-from-or-cleared"],
     scenario_the_navigators_buttons_are_up_only_when_they_can_act => the_navigators_buttons_are_up_only_when_they_can_act ["plugins.samples.the-navigators-buttons-are-up-only-when-they-can-act"],
     scenario_the_navigators_one_list_holds_saved_chat_and_map_places_under_its_filter_and_deletes_them => the_navigators_one_list_holds_saved_chat_and_map_places_under_its_filter_and_deletes_them ["plugins.samples.the-navigators-one-list-holds-saved-chat-and-map-places-under-its-filter-and-deletes-them"],
@@ -447,8 +449,8 @@ fn the_navigators_destination_follows_the_selected_object_and_the_window_shows_w
         run.overlays()
     );
     assert!(
-        !run.overlays().contains("arrow network.dereth.navigator"),
-        "and no arrow:\n{}",
+        run.overlays().contains("arrow network.dereth.navigator"),
+        "and the arrow:\n{}",
         run.overlays()
     );
     assert!(
@@ -496,7 +498,7 @@ fn the_navigator_takes_a_spot_picked_on_the_map_by_a_right_or_double_click() {
         overlays.contains("label=\"42.3N 33.8E\"")
             && overlays.contains("world network.dereth.navigator")
             && overlays.contains("map network.dereth.navigator")
-            && !overlays.contains("arrow network.dereth.navigator"),
+            && overlays.contains("arrow network.dereth.navigator"),
         "a right click: the markers are on the spot:\n{overlays}"
     );
     run.map_click(&click(42.1, 33.9, MapButton::Left));
@@ -546,10 +548,10 @@ fn the_navigator_brings_no_places_of_its_own() {
     }
     files.sort();
     assert!(
-        files
-            .iter()
-            .all(|f| f == "plugin.toml" || (f.ends_with(".lua") && !f.contains('/'))),
-        "only code and the manifest: {files:?}"
+        files.iter().all(|f| {
+            f == "plugin.toml" || f == "CREDITS.md" || (f.ends_with(".lua") && !f.contains('/'))
+        }),
+        "only code, the manifest and notes: {files:?}"
     );
 
     let mut run = navigator();
@@ -594,6 +596,101 @@ fn the_navigator_brings_no_places_of_its_own() {
         "{lines:?}"
     );
     note_asserted("plugins.samples.the-navigator-brings-no-places-of-its-own");
+}
+
+/// With no atlas file the destination still has its arrow, and `/nav info` says where to put the
+/// file.
+fn the_navigators_arrow_needs_no_atlas_file() {
+    let mut run = navigator();
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    run.type_line("/nav 42.3N 33.8E");
+    run.advance(0.5);
+    let overlays = run.overlays();
+    assert!(
+        overlays.contains("arrow network.dereth.navigator"),
+        "the arrow:\n{overlays}"
+    );
+    let from = run.printed().len();
+    run.type_line("/nav info");
+    run.advance(0.5);
+    let lines = printed_since(&run, from);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("[Nav] No atlas: put atlas.txt in ")
+                && l.contains("plugin-data/network.dereth.navigator")),
+        "where the file goes: {lines:?}"
+    );
+    note_asserted("plugins.samples.the-navigator-brings-no-places-of-its-own");
+}
+
+/// An atlas in the data folder lists places the client has learned nothing of, by name and type,
+/// nearest first; `/nav info` says what it says of one; and a destination has its arrow until
+/// `/nav arrow off`. The places are made up, as many as a whole world's, with Windows line ends.
+fn the_navigator_finds_the_places_of_an_atlas_the_player_supplies() {
+    use dereth_plugin_host::PluginFiles;
+    let mut atlas = String::from(
+        "town\t-7.7\t-66.6\t\t\tTestwick Hollow\r\nlifestone\t-7.6\t-66.5\t\t\tTestwick Hollow\r\n",
+    );
+    let mut notes = String::from("A hollow made up for this test.\r\n\r\n");
+    for n in 0..4000 {
+        atlas.push_str(&format!("landmark\t80.0\t80.0\t\t\tMade Up Cairn {n}\r\n"));
+        notes.push_str(&format!("Cairn {n}. {}\r\n", "Filler words. ".repeat(7)));
+    }
+    assert!(atlas.len() > 150_000 && notes.len() > 400_000);
+    let mut files = dereth_plugin_host::MemoryFiles::default();
+    files
+        .write(ID, "atlas.txt", atlas.as_bytes())
+        .expect("kept");
+    files
+        .write(ID, "atlas-notes.txt", notes.as_bytes())
+        .expect("kept");
+    let mut run = PluginRun::new().with_files(Box::new(files));
+    run.load(read_package(
+        &dereth_testkit::conformance::workspace_root().join("dereth/plugins/navigator"),
+    ));
+    run.scripted_world("Tester", Vec::new());
+    run.advance(10.0);
+
+    let from = run.printed().len();
+    run.type_line("/nav find testwick town");
+    run.advance(0.5);
+    let lines = printed_since(&run, from);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("[Nav] Testwick Hollow (town) 7.7S 66.6W")),
+        "a town of the atlas: {lines:?}"
+    );
+
+    run.type_line("/nav nearest lifestone");
+    run.advance(0.5);
+    let overlays = run.overlays();
+    assert!(
+        overlays.contains("arrow network.dereth.navigator")
+            && overlays.contains("world network.dereth.navigator"),
+        "the nearest lifestone, with its arrow:\n{overlays}"
+    );
+
+    let from = run.printed().len();
+    run.type_line("/nav info Testwick Hollow");
+    run.advance(5.0);
+    let lines = printed_since(&run, from);
+    assert!(
+        lines.iter().any(|l| l.ends_with("made up for this test.")),
+        "its description: {lines:?}"
+    );
+
+    run.type_line("/nav arrow off");
+    run.advance(0.5);
+    let overlays = run.overlays();
+    assert!(
+        !overlays.contains("arrow network.dereth.navigator")
+            && overlays.contains("world network.dereth.navigator"),
+        "no arrow, the marker stays:\n{overlays}"
+    );
+    note_asserted("plugins.samples.the-navigator-finds-the-places-of-an-atlas-the-player-supplies");
 }
 
 /// Going to a target, the character stops when the player points the Navigator somewhere else

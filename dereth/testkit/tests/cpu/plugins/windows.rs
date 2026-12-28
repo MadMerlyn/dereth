@@ -824,8 +824,8 @@ fn the_navigator_finds_a_place_as_it_is_typed_and_goes_there() {
     let overlays = run.overlays();
     assert!(
         overlays.contains("world network.dereth.navigator")
-            && !overlays.contains("arrow network.dereth.navigator"),
-        "the destination marked in the world, with no arrow:\n{overlays}"
+            && overlays.contains("arrow network.dereth.navigator"),
+        "the destination marked in the world, with its arrow:\n{overlays}"
     );
     run.click(NAV, "main.go");
     run.advance(10.0);

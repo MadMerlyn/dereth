@@ -1,6 +1,6 @@
 id = "network.dereth.navigator"
 name = "Navigator"
-version = "0.6.0"
+version = "0.7.0"
 api = "0.17"
 entry = "main.lua"
 description = "Navigator helps you get from point A to point B; it is an autonomous navigation plugin in the vein of GoArrow for Decal."
@@ -14,4 +14,4 @@ license = "MIT"
 
 [capabilities]
 required = ["ui.window"]
-optional = ["overlay.world", "overlay.map", "map.clicks", "nav.moveto", "nav.journey", "nav.path", "game.data", "status"]
+optional = ["overlay.arrow", "overlay.world", "overlay.map", "map.clicks", "nav.moveto", "nav.journey", "nav.path", "game.data", "status"]

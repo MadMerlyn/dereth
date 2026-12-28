@@ -5225,9 +5225,10 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "plugins.samples.the-navigator-brings-no-places-of-its-own",
-        says: "The Navigator sample comes with no places or routes of its own: it finds only what the client \
+        says: "The Navigator sample comes with no places or routes of its own: it finds what the client \
                knows of the world (the towns and houses the game's data names, what it learned and \
-               what the server publishes) and the places the player saved.",
+               what the server publishes), the places the player saved, and those of an atlas file \
+               the player supplies. Without one its arrow still points to the destination.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-NO-SHIPPED-PLACES"),
@@ -5258,6 +5259,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-PLACES"),
         station: "dereth-testkit::cpu::plugins::navigator::scenario_the_navigator_finds_places_by_name_and_type_and_points_at_the_nearest",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-navigator-finds-the-places-of-an-atlas-the-player-supplies",
+        says: "The Navigator sample reads an atlas of places from its data folder and finds them by \
+               name and type beside what the client knows of the world, says what the atlas says of \
+               one, and points an arrow at its destination until the arrow is turned off.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-ATLAS"),
+        station: "dereth-testkit::cpu::plugins::navigator::scenario_the_navigator_finds_the_places_of_an_atlas_the_player_supplies",
         tier: Tier::Cpu,
     },
     behaviour! {

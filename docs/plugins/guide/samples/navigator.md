@@ -5,10 +5,10 @@
 
 | | |
 |---|---|
-| id | `network.dereth.navigator`, version 0.6.0, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands and windows), `places.lua` (coordinates and distances), `locations.lua` (the places it knows), `chatcoords.lua` (coordinates seen in chat), `route.lua` (the route finder), `map.lua` (the dungeon map) |
+| id | `network.dereth.navigator`, version 0.7.0, API 0.17 |
+| files | `plugin.toml`, `main.lua` (commands and windows), `places.lua` (coordinates and distances), `locations.lua` (the places it knows), `chatcoords.lua` (coordinates seen in chat), `route.lua` (the route finder), `map.lua` (the dungeon map), `atlas.lua` (reads the player's atlas), `CREDITS.md` |
 | permissions | `act.interactive` ("Goes to the place you pick when you click Go or type /nav go or /nav travel, through portals and by your recalls where the client makes journeys."), `auto.nav` ("Carries on along a route between points, where the world allows it."), `plugins.call` ("Shows Tank's next patrol waypoints on the dungeon map.") |
-| capabilities | `ui.window` required; `overlay.world`, `overlay.map`, `map.clicks`, `nav.moveto`, `nav.journey`, `nav.path`, `game.data` and `status` optional |
+| capabilities | `ui.window` required; `overlay.arrow`, `overlay.world`, `overlay.map`, `map.clicks`, `nav.moveto`, `nav.journey`, `nav.path`, `game.data` and `status` optional |
 
 ## What it does
 
@@ -23,7 +23,9 @@ A saved place, a line of chat and a spot on the map carry a mark in the list's n
 and a click on it deletes the entry; a click elsewhere on a row makes the place the destination.
 
 The line under the list names it, **Destination:** with where it is (indoors, by its whole cell:
-`in cell 0x01AE0361`), and it is marked in the world and on the map where the host draws markers.
+`in cell 0x01AE0361`), and it is marked in the world and on the map where the host draws markers, with an arrow at the top
+of the screen showing the way and the distance (`/nav arrow off` hides it, kept for the
+character).
 **Go** travels there (through portals and by the character's recalls where the client makes
 journeys, else walking along the client's route round what stands in the way), **Stop** stops (it
 is up only while going) and **Clear** lets the destination go (up only while there is one). A new
@@ -41,8 +43,12 @@ character on its world, so a reload of the plugin, or that character's next sess
 another character never sees them, whatever its name or world. The places saved by name are kept for
 the world.
 
-**Places.** The Navigator comes with no places of its own: every place it finds is one the client
-knows of the world, or one the player saved. They are searched together by a part of their name and
+**Places.** The Navigator comes with no places of its own. It searches what the client knows of
+the world, the places the player saved, and an **atlas**, an optional file the player supplies in
+the plugin's data folder (`CREDITS.md` says where and in what form). An atlas place the client or
+the player already has is listed once, as they say it. An atlas's portals are places to walk to,
+not portals a journey knows to take. `/nav info` says what the atlas says of a place, or where to
+put the file when there is none. They are searched together by a part of their name and
 by type (`town`, `landmark`, `dungeon`, `destination`, `portal`, `lifestone`, `vendor`, `npc`,
 `house`, `recall`, `saved`: `holt`, `dungeon`, `hideout dungeon`), nearest first:
 
@@ -107,6 +113,8 @@ The commands are shortcuts to the window:
 | `/nav find <text> [type]` | lists the places whose name holds the text, of the type named last, nearest first; the window's search shows the same |
 | `/nav nearest <type>` | makes the nearest place of a type the destination: `/nav nearest lifestone` |
 | `/nav here` | says where the character is |
+| `/nav info [name]` | says what the atlas says of a place, or of the destination |
+| `/nav arrow [on\|off]` | shows or hides the arrow |
 | `/nav save <name>`, `/nav forget <name>` | keeps where the character stands as a place of the player's own, or forgets one |
 | `/nav sel`, `/nav obj <name>` | makes the selected object the destination, or the nearest whose name holds the words, following it |
 | `/nav last` | makes the last coordinates anyone wrote in chat |
@@ -248,9 +256,15 @@ Over a scripted world, in `dereth/testkit/tests/cpu/plugins/navigator.rs`:
   `/nav nearest lifestone` makes a lifestone the client learned the destination and
   `/nav nearest dungeon` the dungeon by its entrance; `/nav go` goes into the dungeon through its
   portal; the window's search lists the same, by a part of a name or a type.
-- `the_navigator_brings_no_places_of_its_own`: the package holds only its code and manifest;
-  nothing is found before the client knows the world; a town and a house the game's data names are
-  found once the client has read them, and a saved place is found.
+- `the_navigator_brings_no_places_of_its_own`: the package holds only its code, manifest and
+  notes; nothing is found before the client knows the world; a town and a house the game's data
+  names are found once the client has read them, and a saved place is found.
+- `the_navigators_arrow_needs_no_atlas_file`: with no atlas file, a destination has its arrow, and
+  `/nav info` says where to put the file.
+- `the_navigator_finds_the_places_of_an_atlas_the_player_supplies`: with a made-up atlas in the
+  data folder and nothing learned of the world, its town is found, the nearest lifestone gets the
+  arrow, `/nav info` says a description, and `/nav arrow off` takes the arrow down and leaves the
+  marker.
 - `the_navigator_stops_going_to_a_target_it_was_pointed_away_from_or_cleared`: on the way east,
   `/nav clear` stops the character, and so does another destination.
 - `the_navigators_buttons_are_up_only_when_they_can_act`: Stop is down until Go and after Stop,
@@ -275,13 +289,13 @@ Over a scripted world, in `dereth/testkit/tests/cpu/plugins/navigator.rs`:
   through a portal and the way without portals walks; the way the same as the best is said once;
   Go tells the portal leg and arrives at Arwic.
 - `the_navigators_destination_follows_the_selected_object_and_the_window_shows_where_the_character_is`:
-  the window shows the character's coordinates; `/nav sel` marks the selected guard, with no arrow,
+  the window shows the character's coordinates; `/nav sel` marks the selected guard, with its arrow,
   and the marker stays on it as it walks away.
 - `the_navigator_takes_a_spot_picked_on_the_map_by_a_right_or_double_click`: a single left click
   picks nothing; a right click, and then a double click, each make the spot the destination.
 
 `dereth/testkit/tests/cpu/plugins.rs :: the_navigator_points_at_a_place_and_walks_there` makes
-coordinates the destination, marked without an arrow, and walks there.
+coordinates the destination, marked with its arrow, and walks there.
 `dereth/testkit/tests/cpu/plugins/windows.rs :: the_navigator_finds_a_place_as_it_is_typed_and_goes_there`
 types into Where to? (a name, then coordinates), picks the result, reads the Destination line, goes
 there by Go and reads "Arrived" on the status line, saves a place and finds it under the Saved
