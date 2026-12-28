@@ -644,6 +644,8 @@ pub struct GameState {
     /// Pack contents: the main pack's items, then each side pack with its items.
     pub pack: Vec<Item>,
     pub side_packs: Vec<(Item, Vec<Item>)>,
+    /// The pack the game puts what is picked up in: the player for the main pack.
+    pub open_pack: Option<ObjectId>,
     pub equipped: Vec<Item>,
     /// What is marked, and for what.
     pub item_marks: std::collections::BTreeMap<ObjectId, dereth_client_contract::view::ItemMark>,

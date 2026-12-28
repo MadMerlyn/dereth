@@ -2030,4 +2030,81 @@ feedback: dereth_client_contract::feedback::Feedback::WARNING,
             out2.0
         );
     }
+
+    /// What is picked up goes into the pack last named with `on_new_parent_container`, spilling
+    /// to the main pack and then the others, unless the main pack option asks otherwise.
+    #[test]
+    fn what_is_picked_up_goes_into_the_open_pack() {
+        const ME: ObjectId = ObjectId(1);
+        const FIRST: ObjectId = ObjectId(2);
+        const OPEN: ObjectId = ObjectId(3);
+        const CHEST: ObjectId = ObjectId(4);
+        const GEM: ObjectId = ObjectId(9);
+        let pack = |capacity, owner| PublicWeenieDesc {
+            bitfield: dereth_rules::weenie::bitfield::OPENABLE,
+            items_capacity: Some(capacity),
+            container_id: owner,
+            ..PublicWeenieDesc::default()
+        };
+        let mut w = world_with(&[
+            (1, pack(1, None)),
+            (2, pack(1, Some(ME))),
+            (3, pack(1, Some(ME))),
+            (4, pack(9, None)),
+            (9, PublicWeenieDesc::default()),
+            (10, PublicWeenieDesc::default()),
+        ]);
+        w.player = Some(ME);
+        let mut out = RecordingSink::default();
+        let holds = |w: &mut World, out: &mut RecordingSink, id, items: &[u32], packs: &[u32]| {
+            let profiles: Vec<ContentProfile> = items
+                .iter()
+                .map(|i| (*i, 0))
+                .chain(packs.iter().map(|i| (*i, 1)))
+                .map(|(iid, container_properties)| ContentProfile {
+                    iid: ObjectId(iid),
+                    container_properties,
+                })
+                .collect();
+            w.view_object_contents(id, &profiles, out);
+        };
+        holds(&mut w, &mut out, ME, &[], &[2, 3]);
+        holds(&mut w, &mut out, FIRST, &[], &[]);
+        holds(&mut w, &mut out, OPEN, &[], &[]);
+        // Where the pick-up key asks for the gem to be put.
+        let goes_to = |w: &mut World| {
+            w.request_lock.clear();
+            w.set_waiting(GEM, false);
+            let mut req = RecordingRequests::default();
+            let mut out = RecordingSink::default();
+            let whole = SplitState::whole_stack(1);
+            w.place_in_backpack(&mut req, &mut out, GEM, false, whole, ServerTime(1.0));
+            match req.0.as_slice() {
+                [crate::Request::PutItemInContainer(m)] => Some(m.container),
+                _ => None,
+            }
+        };
+
+        assert_eq!(goes_to(&mut w), Some(ME), "no pack was named");
+        assert!(w.on_new_parent_container(OPEN));
+        assert_eq!(goes_to(&mut w), Some(OPEN));
+
+        assert!(!w.on_new_parent_container(CHEST), "not one of my packs");
+        assert_eq!(goes_to(&mut w), Some(OPEN), "a chest changes nothing");
+
+        holds(&mut w, &mut out, OPEN, &[10], &[]);
+        assert_eq!(goes_to(&mut w), Some(ME), "full: the main pack");
+        holds(&mut w, &mut out, ME, &[10], &[2, 3]);
+        assert_eq!(goes_to(&mut w), Some(FIRST), "then the others");
+        holds(&mut w, &mut out, ME, &[], &[2, 3]);
+        holds(&mut w, &mut out, OPEN, &[], &[]);
+
+        let option = crate::player::options::option::MAIN_PACK_PREFERRED;
+        w.player_system.options.set(option, true);
+        assert_eq!(goes_to(&mut w), Some(ME), "the main pack option wins");
+        w.player_system.options.set(option, false);
+
+        w.server_says_move_item(OPEN, ObjectId(0), 0, ObjectId(0), 0, true, &mut out);
+        assert_eq!(goes_to(&mut w), Some(ME), "the pack is gone");
+    }
 }

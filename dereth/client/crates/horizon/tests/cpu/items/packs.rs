@@ -744,3 +744,63 @@ fn the_loot_window_is_as_tall_as_the_rows_of_items_it_shows() {
     assert_eq!(height(8), one, "a full row");
     assert!((height(9) - one - 50.0).abs() < 0.01, "a second row");
 }
+
+/// The packs the interface asks the game to open, of what a frame asked.
+fn opened(requests: &[UiRequest]) -> Vec<ObjectId> {
+    requests
+        .iter()
+        .filter_map(|r| match r {
+            UiRequest::NewParentContainer(id) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_game_is_told_the_pack_opened_once_and_again_when_it_has_forgotten() {
+    let mut state = carrying(2);
+    state.open_pack = Some(ME);
+    let mut h = open(&state, &[WindowId::Inventory]);
+    assert!(opened(&h.frame(&state).requests).is_empty());
+
+    let at = pack_tile(&h, SACK);
+    assert_eq!(opened(&click(&mut h, &state, at)), [SACK]);
+    // Not again while the game has yet to answer, nor once it has.
+    assert!(opened(&h.frame(&state).requests).is_empty());
+    state.open_pack = Some(SACK);
+    assert!(opened(&h.frame(&state).requests).is_empty());
+
+    // Another place in the column, the window closed, a corpse opened: the same pack.
+    state.side_packs.swap(0, 1);
+    assert!(opened(&h.frame(&state).requests).is_empty());
+    h.ui.windows.close(WindowId::Inventory);
+    state.loot = Some((CORPSE, "Corpse".into(), vec![item(GEM, "Gem")]));
+    assert!(opened(&h.frame(&state).requests).is_empty());
+
+    // Logged out and in again, the game is back to the main pack and is told.
+    state.in_world = false;
+    assert!(opened(&h.frame(&state).requests).is_empty());
+    state.in_world = true;
+    state.open_pack = Some(ME);
+    assert_eq!(opened(&h.frame(&state).requests), [SACK]);
+}
+
+#[test]
+fn when_the_open_pack_goes_the_main_pack_is_opened() {
+    let mut state = carrying(2);
+    state.open_pack = Some(ME);
+    let mut h = open(&state, &[WindowId::Inventory]);
+    let at = pack_tile(&h, SACK);
+    click(&mut h, &state, at);
+    state.open_pack = Some(SACK);
+    h.frame(&state);
+    h.ui.windows.close(WindowId::Inventory);
+
+    let gone = state.side_packs.remove(0);
+    assert_eq!(opened(&h.frame(&state).requests), [ME]);
+    state.open_pack = Some(ME);
+    assert!(opened(&h.frame(&state).requests).is_empty());
+    // Got back, it is not opened again by itself.
+    state.side_packs.push(gone);
+    assert!(opened(&h.frame(&state).requests).is_empty());
+}

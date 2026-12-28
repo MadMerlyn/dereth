@@ -434,7 +434,17 @@ pub struct Windows {
     pub places: places::Kept,
     /// Windows asked for by name before the world was up.
     pending: Vec<WindowId>,
+    /// The open pack's place in the pack column: where `shown_pack` is now.
     inventory_bag: usize,
+    /// The side pack open in the inventory, or none for the main pack.
+    shown_pack: Option<dereth_primitives::ObjectId>,
+    /// Whether that pack was among the packs last frame: one that goes is let go of.
+    shown_pack_listed: bool,
+    /// The pack wanted and the one the game had when they were last compared.
+    told_pack: Option<(
+        dereth_primitives::ObjectId,
+        Option<dereth_primitives::ObjectId>,
+    )>,
     actions_tab: usize,
     character_tab: usize,
     /// The tab shown while the Character window holds the packs too: the gear and packs, then
@@ -877,6 +887,34 @@ impl Windows {
         ];
     }
 
+    /// Tells the game which pack is open, so what is picked up goes there: after logging in,
+    /// and when the player or the packs change it. It goes on while the window is closed.
+    fn follow_pack(&mut self, state: &GameState, out: &mut Outcome) {
+        let Some(player) = state.player_id.filter(|_| state.in_world) else {
+            self.told_pack = None;
+            return;
+        };
+        let place = self
+            .shown_pack
+            .and_then(|id| state.side_packs.iter().position(|(pack, _)| pack.id == id));
+        if place.is_none() && self.shown_pack_listed {
+            self.shown_pack = None;
+        }
+        self.shown_pack_listed = place.is_some();
+        self.inventory_bag = place.map_or(0, |i| i + 1);
+        let wanted = self
+            .shown_pack
+            .filter(|_| place.is_some())
+            .unwrap_or(player);
+        // Asked once for each change, not every frame the game has yet to answer or refuses.
+        if self.told_pack != Some((wanted, state.open_pack)) {
+            self.told_pack = Some((wanted, state.open_pack));
+            if state.open_pack.is_some_and(|open| open != wanted) {
+                out.requests.push(UiRequest::NewParentContainer(wanted));
+            }
+        }
+    }
+
     /// When the most lately opened of the open windows was opened, if any is open.
     #[must_use]
     pub fn latest_opened_at(&self) -> Option<f64> {
@@ -912,6 +950,7 @@ impl Windows {
         self.follow_examine(ctx, state, out);
         self.follow_loot(ctx, state, out);
         self.follow_container_selection(state, out);
+        self.follow_pack(state, out);
         self.follow_split(state, out);
         self.follow_commerce(ctx, state, out);
         self.follow_social(out);
@@ -1940,6 +1979,8 @@ impl Windows {
         }
         if pressed {
             self.inventory_bag = index;
+            self.shown_pack = pack.map(|it| it.id);
+            self.shown_pack_listed = pack.is_some();
             self.inventory_scroll = 0.0;
             if let Some(it) = pack {
                 if state.targeting {

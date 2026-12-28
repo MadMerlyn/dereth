@@ -396,6 +396,7 @@ pub fn snapshot<S: Shell>(
         .iter()
         .map(|id| item(*id, 0, false))
         .collect();
+    g.open_pack = v.open_inventory_container();
     g.side_packs = v
         .contained_containers(me)
         .iter()
