@@ -119,6 +119,9 @@ S.defaults = {
 	NavFarStopRange = 999999,
 	NavPriorityBoost = false, -- walk the route before fighting
 	LootPriorityBoost = false, -- loot corpses before fighting the next monster
+	-- Fight any monster in sight within ApproachDistance before looting (else only one within
+	-- AttackDistance comes before a corpse).
+	FightBeforeLoot = false,
 
 	-- Looting.
 	["CorpseApproachRange-Max"] = 20 / 240, -- corpses nearer than this are walked to and looted

@@ -402,12 +402,13 @@ local function start(opts)
 		return
 	end
 	S.load()
+	E.set_aside_route(false)
 	E.load_files()
+	-- A dungeon's patrol is no use elsewhere: the run fights, heals and buffs where it stands.
 	if E.route and E.route.dungeon and not E.hunt and patrol.block(game.player.position) ~= E.route.dungeon then
-		E.scan_status = "Map this dungeon or choose another route first."
-		E.note("%s", E.scan_status)
-		refresh()
-		return
+		E.set_aside_route(true)
+		E.note("the patrol is for another dungeon: running without it")
+		chat.print("[Tank] The patrol is for another dungeon. Running without it.")
 	end
 	-- The meta is checked before the macro first acts, as VTank checks it before the macro's own
 	-- work.

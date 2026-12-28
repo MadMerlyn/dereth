@@ -26,11 +26,16 @@ local chosen = { points = nil, monsters = nil, all = nil, buylist = nil, items =
 
 -- The files of the data folder under `dir` with extension `ext`, and the plugin's own under it:
 -- a choice's options, the empty one first.
-local function files_in(dir, ext)
+local function files_in(dir, ...)
+	local exts = { ... }
 	return function()
 		local out, seen = { "" }, {}
 		local function add(name)
-			if string.lower(string.sub(name, -#ext)) == ext and not seen[name] then
+			local wanted = false
+			for _, ext in ipairs(exts) do
+				wanted = wanted or string.lower(string.sub(name, -#ext)) == ext
+			end
+			if wanted and not seen[name] then
 				seen[name] = true
 				table.insert(out, name)
 			end
@@ -121,8 +126,9 @@ W.PAGES = {
 	} },
 	{ "Loot", {
 		{ "EnableLooting", "Looting", "toggle" },
-		{ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl") },
+		{ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl", ".txt") },
 		{ "LootPriorityBoost", "Loot before fighting", "toggle" },
+		{ "FightBeforeLoot", "Fight every monster in sight before looting", "toggle" },
 		{ "CorpseApproachRange-Max", "Corpses within (m)", "metres", { 2, 60, 2 } },
 		{ "CorpseApproachRange-Min", "Walk to within (m)", "metres", { 0.5, 10, 0.5 } },
 		{ "ReadUnknownScrolls", "Read unknown scrolls", "toggle" },
@@ -969,7 +975,7 @@ local function pages(E)
 	local out = {
 		ui.group({ title = "Hunt",
 			control({ "TargetSelectMethod", "Targets", "pick", picks.TargetSelectMethod }, "quick:TargetSelectMethod"),
-			control({ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl") }, "quick:LootProfile"),
+			control({ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl", ".txt") }, "quick:LootProfile"),
 			control({ "Route", "Route", "choice", files_in("routes", ".nav") }, "quick:Route"),
 			quick("AutoPatrol"),
 			ui.row({

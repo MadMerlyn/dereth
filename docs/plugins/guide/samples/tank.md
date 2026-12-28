@@ -753,6 +753,10 @@ It honors the combat list and any explicit weapon choice. Tank goes back to
 the launcher when it finds compatible ammo and rechecks spells after a purchase,
 a minute or a manual resume.
 
+**Before looting**: a monster within `AttackDistance` is fought before any corpse. With
+`FightBeforeLoot` (this plugin's own, off unless turned on) every monster in sight within
+`ApproachDistance` is, and one coming into sight breaks off the looting.
+
 **Getting to a monster.** A monster further than `AttackDistance`, or behind a wall, is walked to
 along the client's own route to it (its `nav.path` capability, the planner its journeys walk): round
 walls, through doors, which it opens on the way, and across a dungeon's rooms, a corner a step, so a
@@ -1080,6 +1084,51 @@ equipped item), never put in the pack. A caster whose magic needs more Arcane Lo
 character has (its difficulty, from its appraisal) is passed over, and one whose use gave nothing
 back is left two minutes. Not carried: VTank's `RechargeHandlerSet`, whose layout in a settings
 profile VTank does not publish.
+
+### Loot profiles written as text
+
+A loot profile in `profiles/` is a VTank `.utl` file or a `.txt` file written by hand. Both make the
+same rules.
+
+```text
+# Rules are tried from the top; the first whose conditions all hold decides.
+keep "Gems of great value"
+    class = Gem
+    value >= 30000
+
+salvage "Salvage Black Garnet"
+    material = Black Garnet
+
+sell "Valuables"
+    value >= 15000
+    burden <= 210
+```
+
+A line that is not indented opens a rule: `keep`, `salvage`, `sell`, `read`, `skip`,
+`keep-up-to 20` or `user1` to `user5`, then its name. The indented lines below it are its
+conditions, and an item must meet all of them. A rule with `always` takes everything. A line starting
+with `#` is a comment.
+
+| condition | the item |
+|---|---|
+| `class = Jewelry` | its object class (`Melee Weapon`, `Armor`, `Gem`, ...) |
+| `material = Imperial Topaz` | its material; `!=` for any other |
+| `value`, `burden`, `armor level`, `damage`, `max damage`, `level`, `spellcraft` | with `>=`, `<=`, `=` or `!=` |
+| `mana`, `current mana`, `arcane lore` | the same; `mana` is the most it holds |
+| `wield requirement`, `wield skill`, `wield difficulty`, `weapon skill` | the same |
+| `slots has 0x200000` | any of these equip slots |
+| `workmanship`, `melee defense`, `attack bonus`, `damage bonus` | with `>=` or `<=` |
+| `spells >= 2` | how many spells it has |
+| `spell ~ "Legendary"` | has a spell whose name matches |
+| `spells ~ "Major" !~ "Ward" >= 2` | how many spells match the first and not the second |
+| `name ~ "Ring$"` | its name matches |
+| `least damage >= 30` | its weakest hit |
+| `number 218103822 >= 1`, `fraction 29 >= 1.1`, `text 7 ~ "x"` | any other property, by its number |
+
+Conditions on the character are `skill 44 >= 300`, `base skill 44 200-400`, `pack slots >= 5`,
+`character level >= 100` and `<=`. `combine 1-6,7,8,9,10` sets the workmanship ranges salvage bags
+combine within, and `combine Steel: 1-10` one material's. A profile that does not read is reported
+with its line number.
 
 ### Looting
 

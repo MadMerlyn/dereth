@@ -253,3 +253,79 @@ fn a_profiles_salvage_combine_ranges_read_after_its_rules() {
         .salvage_combine
         .is_none());
 }
+
+#[test]
+fn a_profile_written_as_text_makes_the_rules_of_the_same_utl_profile() {
+    let same = |written: &str, rules: &[RuleSpec<'_>]| {
+        let a = Profile::read(written).expect("the text reads");
+        let b = Profile::read(&utl(rules)).expect("the utl reads");
+        assert_eq!(
+            format!("{:?}", a.rules),
+            format!("{:?}", b.rules),
+            "{written}"
+        );
+    };
+    same(
+        "# a comment\nkeep \"Rich gems\"\n    class = Gem\n    value >= 30,000\n\n\
+         salvage Garnet\n\tmaterial = black garnet\n\tworkmanship >= 7\n\
+         sell \"Valuables\"\n    value >= 15000\n    burden <= 210\n",
+        &[
+            ("Rich gems", 1, &[(7, &["11"]), (3, &["30000", "19"])]),
+            (
+                "Garnet",
+                2,
+                &[(12, &["15", "131"]), (5, &["7", "167772169"])],
+            ),
+            ("Valuables", 3, &[(3, &["15000", "19"]), (2, &["210", "5"])]),
+        ],
+    );
+    same(
+        "keep Shield\n  class = armor\n  slots has 0x200000\n  armor level >= 200\n\
+         keep Spells\n  spells >= 2\n  spell ~ \"Legendary|Epic\"\n  name ~ Ring = gold\n  \
+         spells ~ \"Major\" !~ \"Ward\" >= 1\n  number 9999 != 3\n",
+        &[
+            (
+                "Shield",
+                1,
+                &[
+                    (7, &["2"]),
+                    (11, &["2097152", "218103822"]),
+                    (3, &["200", "28"]),
+                ],
+            ),
+            (
+                "Spells",
+                1,
+                &[
+                    (8, &["2"]),
+                    (0, &["Legendary|Epic"]),
+                    (1, &["Ring = gold", "1"]),
+                    (9, &["Major", "Ward", "1"]),
+                    (13, &["3", "9999"]),
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_text_profile_names_the_line_it_does_not_read() {
+    for (written, line) in [
+        ("keep A\n  value > 5\n", 2),
+        ("keep A\nvalue >= 5\n", 1),
+        ("keep A\n  value >= 5\nhoard B\n", 3),
+        ("keep A\n  material = Cheese\n", 2),
+        ("  value >= 5\n", 1),
+    ] {
+        let e = Profile::read(written).expect_err(written);
+        assert!(e.0.ends_with(&format!("(line {line})")), "{written}: {e}");
+    }
+    let p =
+        Profile::read("\u{feff}keep-up-to 3 Kits\n  always\ncombine 1-6, 7\ncombine Steel: 1-10\n")
+            .expect("reads");
+    assert_eq!(p.rules[0].action, LootAction::KeepUpTo(3));
+    assert_eq!(p.rules[0].name, "Kits");
+    let c = p.salvage_combine.expect("a combining block");
+    assert_eq!(c.default, [(1, 6), (7, 7)]);
+    assert_eq!(c.materials, [(64, vec![(1, 10)])]);
+}

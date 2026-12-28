@@ -753,13 +753,13 @@ end
 E.walk = walk
 
 -- Wait up to `secs` seconds for `cond()`; answers whether it came true.
-local function wait_for(cond, secs)
+local function wait_for(cond, secs, step)
 	local until_t = os.clock() + secs
 	while os.clock() < until_t do
 		if cond() then
 			return true
 		end
-		task.sleep(200)
+		task.sleep(step or 200)
 	end
 	return cond()
 end
@@ -963,6 +963,14 @@ local function travel(where, why, active, arrived)
 	else
 		E.note("journey failed: %s", tostring(r))
 	end
+	return ok, r
+end
+-- A journey's portals and recalls are the Tank's own (`E.taken_elsewhere`).
+E.travel_legs = travel
+travel = function(...)
+	E.travelling = true
+	local ok, r = E.travel_legs(...)
+	E.travelling = nil
 	return ok, r
 end
 E.travel = travel
@@ -2107,6 +2115,10 @@ function E.weak_weapon(o, name)
 		return c.id and game.world:get(c.id) or nil
 	end
 	local current = wielded_weapon()
+	-- With a caster in hand, compared with the weapon last fought with.
+	if (not current or not gear.matches(current, style)) and E.fought then
+		current = game.world:get(E.fought)
+	end
 	local choices, named, listed = {}, S.lookup("Weapons"), S.lookup("Consumables")
 	for _, class in ipairs({ "MeleeWeapon", "MissileWeapon" }) do
 		for i, it in ipairs(game.world:find({ inventory = true, class = class })) do
@@ -2461,6 +2473,12 @@ local function fight_step(target, reason, defending)
 	if not preset then
 		weapon_name, weapon_id = weapon_for(target, row)
 		if not E.fighting(target) then return end
+	elseif (row.damage or "auto") == "auto" then
+		-- A set combat style takes up its best weapon, unless the monster takes clearly more
+		-- from another of that style.
+		local w = E.weak_weapon(target, S.get("Weapon"))
+		if not E.fighting(target) then return end
+		if w then preset, weapon_name, weapon_id = false, w.name, w.id end
 	end
 	local held = wielded_weapon()
 	-- When combat starts mid-patrol, measure reach with the chosen
@@ -2573,6 +2591,8 @@ local function fight_step(target, reason, defending)
 	end
 	feedback.stop_repeat()
 	kills.attack(E.tally, target, weapon and weapon.name or "Unarmed")
+	-- The weapon last fought with, taken up again after spells.
+	E.fought = weapon and weapon.id
 	E.target.ranged, E.target.impact = E.target.missile, nil
 	local request = combat.attack(target, { power = power, height = height })
 	local focus, began = E.target, os.clock()
@@ -2960,11 +2980,31 @@ local far_step
 -- learn (ReadUnknownScrolls) that the profile does not keep. A corpse that does not open is tried
 -- again after CorpseOpenTimeoutSeconds, BlacklistCorpseOpenAttemptCount times; an item that will
 -- not come is tried again, CorpseLootItemMaxAttempts times.
+-- FightBeforeLoot: whether a monster in sight waits within approach distance, to be fought
+-- before any corpse is looted.
+function E.fight_waiting()
+	if not S.get("FightBeforeLoot") or not S.get("EnableCombat") or not E.can("combat") or E.disarmed then
+		return false
+	end
+	local min, me = S.metres("AttackMinimumDistance"), game.player.position
+	for i, o in ipairs(game.world:find({ monster = true, within = engage_distance(), sort = "distance" })) do
+		if i % 8 == 0 then task.checkpoint() end
+		if eligible(o, o:distance(), min, me) and in_sight(o) then return true end
+	end
+	return false
+end
+
+-- What breaks off the walk to a corpse.
+function E.loot_interrupted()
+	return monster_close() or E.fight_waiting()
+end
+
 local function loot_step(corpse)
 	set_state("Looting")
 	local c = corpses[corpse.id]
+	c.visit = os.clock()
 	E.restore_exhausted()
-	local ok, why = approach(corpse, math.max(S.metres("CorpseApproachRange-Min"), 1), monster_close)
+	local ok, why = approach(corpse, math.max(S.metres("CorpseApproachRange-Min"), 1), E.loot_interrupted)
 	if not ok then
 		if why ~= "stopped" and why ~= "walking" then
 			E.logk("Loot", "cannot reach %s: %s", corpse.name or "the corpse", tostring(why))
@@ -2979,7 +3019,7 @@ local function loot_step(corpse)
 		ok, why = pawait(act.use(corpse.id))
 		local opened = ok and wait_for(function()
 			return game.inventory.open_container == corpse.id
-		end, 2)
+		end, 2, 50)
 		if not opened then
 			c.opens = c.opens + 1
 			if c.opens >= S.get("BlacklistCorpseOpenAttemptCount") then
@@ -3003,7 +3043,7 @@ local function loot_step(corpse)
 	else
 		looted[corpse.id] = true
 	end
-	if #pack.waiting() > 0 then E.salvage_now() end
+	if #pack.waiting() > 0 and not E.fight_waiting() then E.salvage_now() end
 end
 
 -- Take from open container `corpse` what the profile's rules take (`c` its record: the tries at
@@ -3011,15 +3051,17 @@ end
 -- Answers whether an item would not come and is to be tried again.
 function take_from(corpse, c)
 	-- The contents arrive with the opening: waited for until they stop coming (a moment with no
-	-- more), CorpseItemAppearanceTimeoutSeconds at most.
+	-- more; longer while none have come), CorpseItemAppearanceTimeoutSeconds at most.
+	local began = os.clock()
 	local count, steady = -1, os.clock()
 	wait_for(function()
 		local n = #game.world:find({ container = corpse.id })
 		if n ~= count then
 			count, steady = n, os.clock()
 		end
-		return os.clock() - steady >= 0.6
-	end, S.get("CorpseItemAppearanceTimeoutSeconds"))
+		return os.clock() - steady >= (n > 0 and 0.2 or 0.6)
+	end, S.get("CorpseItemAppearanceTimeoutSeconds"), 50)
+	local listed = os.clock()
 	local contents = game.world:find({ container = corpse.id })
 	-- The character's own corpse: its weapons and casters first, then what it wore, so a fight
 	-- that finds it there is fought armed.
@@ -3051,15 +3093,16 @@ function take_from(corpse, c)
 				end
 			end
 			return true
-		end, S.get("CorpseItemIDTimeoutSeconds"))
+		end, S.get("CorpseItemIDTimeoutSeconds"), 50)
 	end
+	local identified = os.clock()
 	local kept, again, to_read, to_use = 0, false, {}, {}
 	-- The corpse of a character of the player's own name is never salvaged from (VTank's guard
 	-- [log 0.3.1.37]).
 	local own_body = corpse.name == "Corpse of " .. tostring(game.player.name)
 	for _, item in ipairs(contents) do
 		-- Hit while taking things back: the rest waits for the fight (`c.stop`).
-		if c.stop and c.stop() then
+		if (c.stop and c.stop()) or (not c.everything and E.fight_waiting()) then
 			again = true
 			break
 		end
@@ -3132,7 +3175,9 @@ function take_from(corpse, c)
 			end
 		end
 	end
-	E.logk("Loot", "looted %s: kept %d of %d", corpse.name or "corpse", kept, #contents)
+	-- With the seconds each part took: reaching and opening it, the list, the appraisals, the taking.
+	E.logk("Loot", "looted %s: kept %d of %d (open %.1f, list %.1f, id %.1f, take %.1f)", corpse.name or "corpse",
+		kept, #contents, began - (c.visit or began), listed - began, identified - listed, os.clock() - identified)
 	-- The scrolls once the corpse is done, as VTank reads them; and what Read rules took, read.
 	for _, item in ipairs(to_read) do
 		read_scroll(item)
@@ -3706,6 +3751,7 @@ end
 E.entrances = {}
 task.every(500, function()
 	if teleporting() then
+		if not E.entry_teleport and E.taken_elsewhere() then E.leave_route() end
 		E.entry_teleport = true
 		return
 	end
@@ -3754,6 +3800,7 @@ function E.enter_portal(entrance, active)
 		end
 		if not nearby() then return false, "entrance out of reach" end
 		E.note("using nearby portal %s", entrance.name)
+		E.own_teleport = os.clock() + 30
 		local ok, why = pawait(act.use(entrance.id))
 		if not active() then return false, "stopped" end
 		-- Just come through another portal: the server refuses the next for a few seconds.
@@ -3870,6 +3917,8 @@ end
 -- step).
 local portal_tries = 0
 local function at_waypoint(r, p)
+	-- What a waypoint asks may teleport: a typed recall, a portal, an NPC.
+	E.own_teleport = os.clock() + 30
 	if p.kind == "chat" and p.text then
 		-- A VTank command is answered as the meta's are; anything else is typed.
 		if not (E.command ~= nil and E.command(p.text)) then
@@ -4300,6 +4349,7 @@ local function nav_step()
 		done = true
 	elseif p.kind == "recall" then
 		E.note("route: recalling (spell %d)", p.spell or 0)
+		E.own_teleport = os.clock() + 30
 		pawait(magic.cast(p.spell))
 		done = true
 	elseif p.position ~= nil then
@@ -4958,6 +5008,7 @@ local function give_in(why, for_good)
 	if spell ~= nil and spell > 0 then
 		set_state("Recalling")
 		E.note("%s: recalling (spell %d)", why, spell)
+		E.own_teleport = os.clock() + 30
 		feedback.stop()
 		nav.stop()
 		pawait(combat.set_mode("peace"))
@@ -6166,7 +6217,7 @@ local function tick()
 	if nearby and allowed then
 		target, reason, distance = E.choose_target(nil, false, reach)
 		if not E.running or E.paused or loop ~= coroutine.running() then return end
-		if target and distance <= reach then
+		if target and (distance <= reach or E.fight_waiting()) then
 			fight_step(target, reason)
 			return
 		end
@@ -6280,6 +6331,7 @@ function E.start(opts)
 		return
 	end
 	E.running = true
+	E.travelling, E.own_teleport = nil, nil
 	E.corpse_lost = nil
 	gear.remember_worn()
 	E.retreat.clear()
@@ -6444,6 +6496,44 @@ function E.read_file(dir, name)
 	return files.data(dir .. "/" .. name) or files.data(name) or files.package(dir .. "/" .. name)
 end
 
+-- A route the character is no longer on (a dungeon's patrol started elsewhere, or the player
+-- gone off through a portal), held while a run goes without it (`aside`) and taken up again at
+-- the next start.
+function E.set_aside_route(aside)
+	if aside then
+		E.held_route = { E.route, E.route_name, E.route_edited }
+		E.aside_route = S.get("Route")
+		E.route, E.route_name, E.route_edited = nil, nil, false
+		return
+	end
+	E.aside_route = nil
+	if E.held_route and not E.route then
+		E.route, E.route_name, E.route_edited = table.unpack(E.held_route, 1, 3)
+	end
+	E.held_route = nil
+end
+
+-- Whether a teleport beginning now is none of the Tank's doing: the player used a portal or a
+-- recall of their own. Its journeys, route actions, trips, corpse runs and deaths are its own, as
+-- are a meta's commands and the portals of a leader it follows.
+function E.taken_elsewhere()
+	return E.running and (E.route ~= nil or E.hunt ~= nil)
+		and not E.travelling and os.clock() >= (E.own_teleport or 0)
+		and not E.trip and not E.btrip and not E.corpse and not E.hunt_due
+		and dead_at == nil and (share("health") or 1) > 0 and S.get("Meta") == ""
+		and not (E.route and E.route.kind == "follow")
+end
+
+-- Gone somewhere else by the player: no journey back, to the route or the hunting place. The run
+-- fights, heals and buffs where the character lands.
+function E.leave_route()
+	E.note("taken elsewhere by a portal or recall: running without the route until the next start")
+	chat.print("[Tank] You went elsewhere. Running without the route until the next start.")
+	if E.route then E.set_aside_route(true) end
+	E.hunt, E.hunt_name, E.hunt_entrance, E.respawn_route = nil, nil, nil, nil
+	nav.stop()
+end
+
 function E.load_files()
 	-- A route made or changed in the game stays until it is saved or another is chosen.
 	local mapped = E.route and E.route.dungeon and E.route_name
@@ -6467,9 +6557,12 @@ function E.load_files()
 			elseif why ~= nil then
 				E.note("route %s: %s", r, why)
 			else
-				E.route = route
-				if route.dungeon then E.route_name = r end
-				E.note("route %s: %s", r, route_words(route))
+				-- A route set aside stays so until the next start; another one chosen is taken.
+				if r ~= E.aside_route then
+					E.route = route
+					if route.dungeon then E.route_name = r end
+					E.note("route %s: %s", r, route_words(route))
+				end
 			end
 		end
 	end

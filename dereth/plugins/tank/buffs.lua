@@ -579,15 +579,13 @@ local function confirmed(st)
 		local lv = cat and item_levels(st.item)[cat]
 		return lv ~= nil and lv >= (st.spell.level or 0)
 	end
-	local index = effect_index(game.player.enchantments or {})
-	local l = left(st.family, index)
+	-- Cast again by a force buff: done once the cast ended well. What the character's list shows
+	-- may not change (a longer or stronger buff is on already).
 	if st.margin == math.huge then
-		-- Cast again by a force buff: done once the cast ended well and the buff's time has not
-		-- fallen from what it had at the cast (a cast that took renews it).
-		if not st.ended_well or l < (st.before or 0) then
-			return false
-		end
-	elseif l < (st.margin or 0) then
+		return st.ended_well == true
+	end
+	local index = effect_index(game.player.enchantments or {})
+	if left(st.family, index) < (st.margin or 0) then
 		return false
 	end
 	local on = level_on(st.family, index)
@@ -683,6 +681,27 @@ local last_look, last_answer = nil, nil
 -- spell failed TRIES times.
 local mana_wait = 0
 
+-- What the character's spells show of `family` when it reads as missing, for the log: how many
+-- spells are on, those of its category or of a weapon aura, and what is held.
+function B.seen_of(family)
+	local cat = spells.category_of(family)
+	local all, found = game.player.enchantments or {}, {}
+	for _, e in ipairs(all) do
+		if (cat ~= nil and e.category == cat) or string.find(e.name or "", "Aura of", 1, true) then
+			table.insert(found, string.format("%s [%s, %s s]", tostring(e.name), tostring(e.category),
+				e.remaining and tostring(math.floor(e.remaining)) or "no end"))
+		end
+	end
+	local held = {}
+	for _, it in ipairs(game.world:find({ wielder = game.player.id })) do
+		if it.class == "MeleeWeapon" or it.class == "MissileWeapon" or it.class == "WandStaffOrb" then
+			table.insert(held, it.name)
+		end
+	end
+	return string.format("category %s; %d spells on; holding %s; weapon spells: %s", tostring(cat), #all,
+		#held > 0 and table.concat(held, ", ") or "nothing", #found > 0 and table.concat(found, "; ") or "none")
+end
+
 -- Whether a buff is in hand: cast and not yet seen to take, or to be cast again.
 function B.busy()
 	return B.step ~= nil and S.get("EnableBuffing") == true
@@ -723,6 +742,9 @@ function B.needed(idle)
 		-- Why a self buff is cast, for the log (a force buff casts everything).
 		if w.why ~= nil and B.force == nil then
 			B.note("buff: %s wanted: %s", w.spell.name, w.why)
+			if w.why == "not on the character" then
+				B.note("buff: %s", B.seen_of(w.family))
+			end
 		end
 	elseif B.force ~= nil then
 		B.note("force buff: done, %d buffs cast", B.force.cast)
@@ -831,9 +853,6 @@ end
 function B.cast(w)
 	last_look = nil
 	local target = w.item and w.item.id or w.pieces and game.player.id or nil
-	if w.item == nil and w.pieces == nil then
-		w.before = left(w.family, effect_index(game.player.enchantments or {}))
-	end
 	local ok, why = pawait(magic.cast(w.spell.id, target))
 	local skill = spells.skill(w.spell.school)
 	if ok then

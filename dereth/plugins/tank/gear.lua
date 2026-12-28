@@ -528,6 +528,9 @@ function G.equip(E, style)
 		end
 	end
 	local ranked, later = G.rank(#preferred > 0 and preferred or choices, function(it)
+		-- With MatchWeakness, the weapon last fought with comes back after a spell, not the
+		-- best rated one.
+		if it.id == E.fought and S.get("MatchWeakness") then return 2 end
 		return offhand ~= "" and string.lower(it.name or "") == offhand and 0 or 1
 	end, S.get("CombatStyle") == "auto" and auto_cache.multiple)
 	if not E.active_run() or G.style() ~= style then return end

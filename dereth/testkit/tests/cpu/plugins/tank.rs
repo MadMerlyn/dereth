@@ -530,6 +530,36 @@ fn the_tank_force_buffs_every_buff_once_held_by_a_pause_and_ended_by_a_cancel() 
 }
 
 #[test]
+fn a_force_buff_takes_a_cast_that_ended_well_as_done() {
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank start");
+    run.advance(4.0);
+    // These casts put nothing new in the list, and the time shown on one buff is less by the
+    // time its cast ends, as when a longer or stronger buff is on already.
+    run.casts_land(false);
+    run.type_line("/tank forcebuff");
+    for _ in 0..200 {
+        if sent_count(&run, "cast 2087 0x50000001") == 2 {
+            break;
+        }
+        run.advance(0.05);
+    }
+    assert_eq!(sent_count(&run, "cast 2087 0x50000001"), 2, "cast again");
+    run.receive_buff(SCRIPTED_PLAYER, 2087, 1000.0);
+    run.advance(30.0);
+    for cast in [
+        "cast 2087 0x50000001",
+        "cast 1133 0x50000001",
+        "cast 2215 0x50000001",
+    ] {
+        assert_eq!(sent_count(&run, cast), 2, "{:#?}", run.console(TANK));
+    }
+    assert!(logged(&run, "force buff: done"), "{:#?}", run.console(TANK));
+}
+
+#[test]
 fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
     let mut objects = armed();
     objects.push(wand());
@@ -554,6 +584,177 @@ fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
             .any(|s| s.starts_with("wield 0x800000d0")),
         "the sword came back between buffs: {:#?}",
         run.console(TANK)
+    );
+}
+
+#[test]
+fn a_tank_told_to_fight_first_takes_the_next_monster_in_sight_before_a_corpse() {
+    const MONSTER: u32 = 0x8000_0080;
+    const CORPSE: u32 = 0x8000_0081;
+    const NEXT: u32 = 0x8000_0082;
+    // Whether the next monster, 15 m off, is attacked before the corpse is opened.
+    let fights_first = |on: bool| {
+        let (mut run, _) = tank(vec![
+            monster(MONSTER, "Drudge Skulker", 42.2, 33.8001),
+            monster_at(NEXT, "Drudge", 0.0, 15.0),
+        ]);
+        for line in [
+            "/tank set EnableNav true",
+            "/tank set EnableBuffing false",
+            &format!("/tank set FightBeforeLoot {on}"),
+            "/tank profile basic.utl",
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        kill(
+            &mut run,
+            MONSTER,
+            corpse(CORPSE, "Drudge Skulker", 42.2, 33.8001),
+            Vec::new(),
+        );
+        run.advance(8.0);
+        let sent = run.sent();
+        let used = sent.iter().position(|s| *s == format!("use {CORPSE:#x}"));
+        let attacked = sent
+            .iter()
+            .position(|s| *s == format!("melee_attack {NEXT:#x}"));
+        let approached = logged(&run, "target Drudge (1");
+        (
+            used,
+            attacked,
+            approached,
+            sent.clone(),
+            run.console(TANK).to_vec(),
+        )
+    };
+    let (used, _, approached, sent, log) = fights_first(true);
+    assert!(approached && used.is_none(), "{sent:?} {log:#?}");
+    let (used, _, _, sent, log) = fights_first(false);
+    assert!(used.is_some(), "{sent:?} {log:#?}");
+}
+
+#[test]
+fn a_tank_takes_up_the_weapon_it_last_fought_with_after_casting() {
+    const MONSTER: u32 = 0x8000_0080;
+    // A melee weapon striking with the damage type `kind`.
+    let sword = |id: u32, name: &str, kind: i32| ScriptedObject {
+        locations: Some(loc::MELEE_WEAPON),
+        ints: vec![(45, kind)],
+        ..held(id, name, item_type::MELEE_WEAPON)
+    };
+    let (mut run, _) = tank(vec![
+        sword(0x8000_00D1, "Frost Sword", 0x8),
+        sword(0x8000_00D2, "Spear", 0x2),
+        wand(),
+        ScriptedObject {
+            ints: vec![(2, 8)],
+            ..monster_at(MONSTER, "Tusker", 0.0, 1.0)
+        },
+    ]);
+    run.casts_land(true);
+    hunt(&mut run, &["/tank set CombatStyle 1h"], 10.0);
+    assert!(
+        run.sent().contains(&format!("melee_attack {MONSTER:#x}")),
+        "{:#?}",
+        run.console(TANK)
+    );
+    run.remove(MONSTER);
+    let before = run.sent().len();
+    run.type_line("/tank set EnableBuffing true");
+    run.type_line("/tank forcebuff");
+    run.advance(30.0);
+    let after = run.sent()[before..].to_vec();
+    let weapon = after
+        .iter()
+        .rev()
+        .find(|s| s.starts_with("wield 0x800000d"));
+    assert!(
+        weapon.is_some_and(|s| s.starts_with("wield 0x800000d2")),
+        "the spear again, not the sword: {after:?} {:#?}",
+        run.console(TANK)
+    );
+}
+
+#[test]
+fn a_tank_started_away_from_its_patrols_dungeon_fights_where_it_stands() {
+    use dereth_plugin_host::PluginFiles;
+    const MONSTER: u32 = 0x8000_0090;
+    let route = [
+        "uTank2 NAV 1.2",
+        "1",
+        "2",
+        "0",
+        "33.8",
+        "42.2",
+        "0",
+        "0",
+        "0",
+        "33.8",
+        "42.3",
+        "0",
+        "0",
+        "# Dereth cells 01EF 03DD03DE",
+    ]
+    .join("\r\n");
+    let files = SharedFiles::default();
+    let mut put = files.clone();
+    put.write(TANK, "routes/below.nav", route.as_bytes())
+        .expect("in memory");
+    let mut run = tank_in(
+        PluginRun::new(),
+        &files,
+        vec![monster_at(MONSTER, "Drudge", 0.0, 1.0)],
+    );
+    hunt(&mut run, &["/tank set Route below.nav"], 3.0);
+    // Read again while running, the patrol stays set aside.
+    run.type_line("/tank set Route below.nav");
+    run.advance(3.0);
+    let console = run.console(TANK);
+    assert!(
+        run.sent().contains(&format!("melee_attack {MONSTER:#x}")),
+        "{console:#?}"
+    );
+    assert!(
+        !logged(&run, "Map this dungeon") && !logged(&run, "left the mapped dungeon"),
+        "{console:#?}"
+    );
+    assert!(logged(&run, "running without it"), "{console:#?}");
+}
+
+#[test]
+fn a_tank_taken_elsewhere_by_the_players_portal_does_not_journey_back() {
+    use dereth_plugin_host::PluginFiles;
+    let route = [
+        "uTank2 NAV 1.2",
+        "1",
+        "2",
+        "0",
+        "33.8",
+        "42.2",
+        "0",
+        "0",
+        "0",
+        "33.8",
+        "42.3",
+        "0",
+        "0",
+    ]
+    .join("\r\n");
+    let files = SharedFiles::default();
+    let mut put = files.clone();
+    put.write(TANK, "routes/field.nav", route.as_bytes())
+        .expect("in memory");
+    let mut run = tank_in(PluginRun::new(), &files, Vec::new());
+    run.place_player(42.2, 33.8);
+    hunt(&mut run, &["/tank set Route field.nav"], 3.0);
+    run.teleport(10.0, 10.0);
+    run.advance(10.0);
+    let console = run.console(TANK);
+    assert!(logged(&run, "running without the route"), "{console:#?}");
+    assert!(
+        !logged(&run, "journey") && !logged(&run, "no journey reaches it"),
+        "{console:#?}"
     );
 }
 
@@ -2956,6 +3157,21 @@ fn the_tank_takes_up_the_weapon_for_a_monsters_damage_and_a_striking_one_on_a_vu
     assert!(
         logged(&run, "taking up Spear"),
         "the piercing weapon on a tusker: {:#?}",
+        run.console(TANK)
+    );
+    // A set combat style matches the weakness too.
+    let (mut run, _) = tank(vec![
+        sword(0x8000_00D1, "Frost Sword", 0x8, 0),
+        sword(0x8000_00D2, "Spear", 0x2, 0),
+        ScriptedObject {
+            ints: vec![(2, 8)],
+            ..monster_at(MONSTER, "Tusker", 0.0, 1.0)
+        },
+    ]);
+    hunt(&mut run, &["/tank set CombatStyle 1h"], 10.0);
+    assert!(
+        logged(&run, "taking up Spear") || logged(&run, "wielding Spear"),
+        "the piercing weapon on a tusker with a set style: {:#?}",
         run.console(TANK)
     );
     note_asserted(

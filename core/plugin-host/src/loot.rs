@@ -1,4 +1,5 @@
-//! Loot profiles: the `.utl` rule files players already have, read and matched natively.
+//! Loot profiles: the `.utl` rule files players already have, or the same rules written as text
+//! ([`text`]), read and matched natively.
 //!
 //! The file format and the matching are ported from VTClassic, the MIT-licensed loot plugin for
 //! the retail client (Copyright (c) 2009-2010 VirindiPlugins; its notice is in
@@ -20,6 +21,8 @@ use regex::Regex;
 use crate::reads;
 use dereth_client_model::World;
 use dereth_primitives::ObjectId;
+
+mod text;
 
 /// What a matching rule says to do with the item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,6 +413,11 @@ impl Profile {
     /// # Errors
     /// The text is not a profile.
     pub fn read(text: &str) -> Result<Self, ReadError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let first = text.lines().next().unwrap_or_default().trim();
+        if first != "UTL" && first.parse::<i64>().is_err() {
+            return self::text::read(text);
+        }
         let mut l = Lines { text, at: 0 };
         Self::read_lines(&mut l).map_err(|e| {
             // Where it stopped: the line after the last one read.

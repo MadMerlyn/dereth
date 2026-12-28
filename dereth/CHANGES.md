@@ -14,10 +14,18 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Tank: a force buff no longer casts a self buff over and over when the cast succeeded.
+- Tank: after you take a portal or recall yourself, it stays where you are instead of going back to its route.
+- Tank: started away from its patrol's dungeon, it fights, heals and buffs where it stands.
 - Horizon: each chat tab keeps its own history, so combat and spell messages no longer empty a quiet tab.
 - Horizon: the loot window is one row tall, growing only when a corpse or chest holds more.
+- Tank: a loot profile can be a plain `.txt` file, written and edited by hand.
 - A buff you cast no longer drops off your spell list after you unequip a weapon that carries the same spell.
+- Tank: after casting, takes up the weapon it last fought with, not its best rated one.
 - Horizon: typing /r or /reply fills in who you are replying to, so the reply reaches them wherever they are.
+- Tank: loots corpses faster, and logs how long each part of a corpse took.
+- Tank: matching a monster's weakness now works with a set combat style too.
+- Tank: FightBeforeLoot fights every monster in sight within approach distance before looting.
 - Tank: the log says why each self buff is recast.
 - Tank: keeps the wand in hand while buffing instead of swapping back to your weapon between buffs.
 - Tank: BuffSpells set to "none" means the default self buffs, not no self buffs.
