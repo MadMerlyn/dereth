@@ -8,6 +8,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use dereth_ui_kit::skin::GamePicture;
+
+use crate::draw::Rect;
+
 pub use dereth_ui_kit::art::{
     Art, ArtFiles, ArtSource, Face, Family, GivenFont, Image, Mask, Pixels, Sprite, TexId, TexRef,
 };
@@ -82,6 +86,11 @@ pub trait AcArt {
     fn ac_skill(&self, icon: u32) -> Option<Sprite>;
     /// The game's icon `icon` as its icon lists draw it, alone, on no tile.
     fn ac_plain_icon(&self, icon: u32) -> Option<Sprite>;
+    /// The game picture `picture` made `size` pixels, each side at most [`LARGEST_SIDE`]: a
+    /// smooth enlargement lightly sharpened, its black ground cleared where the skin asks.
+    fn ac_picture(&self, picture: GamePicture, size: (u32, u32)) -> Option<Sprite>;
+    /// The width and height of the game picture `id`, in its own pixels.
+    fn ac_picture_size(&self, id: u32) -> Option<(f32, f32)>;
 }
 
 impl AcArt for Art {
@@ -156,6 +165,117 @@ impl AcArt for Art {
     fn ac_plain_icon(&self, icon: u32) -> Option<Sprite> {
         // A colour no icon holds, so nothing is replaced.
         icon_replacing(self, icon, 0x0001_0203, 0x0001_0203)
+    }
+
+    fn ac_picture(&self, picture: GamePicture, size: (u32, u32)) -> Option<Sprite> {
+        let size = (size.0.clamp(1, LARGEST_SIDE), size.1.clamp(1, LARGEST_SIDE));
+        let key = format!(
+            "picture:{:08x}:{}x{}:{}",
+            picture.id, size.0, size.1, picture.clear_black
+        );
+        if let Some(hit) = self.lookup(&key) {
+            return hit;
+        }
+        let mut own = self.ac_picture_own(picture.id)?;
+        if picture.clear_black {
+            clear_black_ground(&mut own);
+        }
+        self.cached(&key, || {
+            let whole = Rect::new(0.0, 0.0, own.width as f32, own.height as f32);
+            let mut out = dereth_ui_kit::resample::resample(&own, whole, size);
+            if size.0 > own.width {
+                sharpen(&mut out);
+            }
+            Some(out)
+        })
+    }
+
+    fn ac_picture_size(&self, id: u32) -> Option<(f32, f32)> {
+        let key = format!("picture-own:{id:08x}");
+        let sprite = match self.lookup(&key) {
+            Some(hit) => hit,
+            None => {
+                let own = self.ac_picture_own(id);
+                self.cached(&key, || own)
+            }
+        }?;
+        Some((sprite.src.w, sprite.src.h))
+    }
+}
+
+/// The most a side of an enlarged game picture may be.
+pub const LARGEST_SIDE: u32 = 2048;
+
+trait OwnPicture {
+    /// The game picture `id` as the data holds it.
+    fn ac_picture_own(&self, id: u32) -> Option<Image>;
+}
+
+impl OwnPicture for Art {
+    fn ac_picture_own(&self, id: u32) -> Option<Image> {
+        let store = ac_store(self)?;
+        let d = dereth_scene::textures::TextureStore::new(&store)
+            .bgra8(dereth_primitives::DataId(id))
+            .ok()?;
+        Some(Image {
+            width: d.width,
+            height: d.height,
+            bgra: d.pixels.concat(),
+        })
+    }
+}
+
+/// Make clear the near-black texels reached from the picture's edges, leaving black that the
+/// picture itself encloses.
+fn clear_black_ground(image: &mut Image) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 || image.bgra.len() != w * h * 4 {
+        return;
+    }
+    let dark = |p: &[u8]| p[0].max(p[1]).max(p[2]) <= 24;
+    let mut seen = vec![false; w * h];
+    let mut next: Vec<usize> = (0..w)
+        .flat_map(|x| [x, (h - 1) * w + x])
+        .chain((0..h).flat_map(|y| [y * w, y * w + w - 1]))
+        .collect();
+    while let Some(i) = next.pop() {
+        if std::mem::replace(&mut seen[i], true) || !dark(&image.bgra[i * 4..i * 4 + 3]) {
+            continue;
+        }
+        image.bgra[i * 4 + 3] = 0;
+        let (x, y) = (i % w, i / w);
+        if x > 0 {
+            next.push(i - 1);
+        }
+        if x + 1 < w {
+            next.push(i + 1);
+        }
+        if y > 0 {
+            next.push(i - w);
+        }
+        if y + 1 < h {
+            next.push(i + w);
+        }
+    }
+}
+
+/// A light unsharp mask over the colors: each texel moved away from the mean of its neighbors.
+fn sharpen(image: &mut Image) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w < 3 || h < 3 || image.bgra.len() != w * h * 4 {
+        return;
+    }
+    let was = image.bgra.clone();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = (y * w + x) * 4;
+            for c in 0..3 {
+                let at = |j: usize| i32::from(was[j + c]);
+                let around = at(i - 4) + at(i + 4) + at(i - w * 4) + at(i + w * 4);
+                let v = at(i) + (at(i) * 4 - around) / 10;
+                image.bgra[i + c] = v.clamp(0, 255) as u8;
+            }
+        }
     }
 }
 
@@ -375,6 +495,39 @@ mod tests {
         let drag = art.image(art.ac_item_drag(&item).unwrap().tex).unwrap();
         assert_eq!(white(&drag.bgra), 0);
         assert_ne!(drag.bgra, slot.bgra, "the drag picture is not the tile's");
+    }
+
+    /// A skin's game picture is made the size asked for, and its black ground cleared only when
+    /// the skin asks.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_skin_s_game_picture_is_read_from_the_data_and_made_the_size_asked() {
+        let store = Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+            panic!(
+                "the retail dats are this test's oracle and they are not under {}",
+                dereth_dat::testing::dat_dir().display()
+            )
+        }));
+        let art = Art::empty();
+        art.set_ac_store(store);
+        let mut picture = GamePicture {
+            id: 0x0600_1343,
+            opacity: 1.0,
+            clear_black: false,
+        };
+        assert_eq!(art.ac_picture_size(picture.id), Some((800.0, 482.0)));
+        let corner = |art: &Art, picture| {
+            let sprite = art.ac_picture(picture, (400, 241)).expect("the picture");
+            let image = art.image(sprite.tex).expect("its pixels");
+            assert_eq!((image.width, image.height), (400, 241));
+            image.bgra[3]
+        };
+        assert_eq!(corner(&art, picture), 0xFF);
+        picture.clear_black = true;
+        assert_eq!(corner(&art, picture), 0);
     }
 
     /// A skill's icon is drawn on the window, not on its black ground: none of it stays opaque

@@ -2,8 +2,10 @@
 //! own art, with what the interface adds to their context: the item or spell the player has in
 //! hand, and where it can be dropped.
 
+use crate::art::AcArt;
 use crate::draw::Rect;
 use crate::ui::paint::Painter;
+use dereth_ui_kit::skin::GamePicture;
 
 pub use dereth_ui_kit::widgets::*;
 
@@ -97,5 +99,61 @@ pub fn window(
 ) -> WindowOut {
     let out = dereth_ui_kit::widgets::window(p, &mut ctx.kit, state, title, size, default_pos);
     ctx.drops.push((out.rect, None));
+    window_art(p, out.body, out.rect);
     out
+}
+
+/// `color` at `opacity` of its own.
+fn faded(opacity: f32) -> u32 {
+    let a = dereth_primitives::num::to_i32((opacity.clamp(0.0, 1.0) * 255.0).round());
+    (u32::try_from(a).unwrap_or(255) << 24) | 0x00FF_FFFF
+}
+
+/// The game pictures the skin puts on a window: one repeated behind its body, and an emblem on
+/// its top left corner.
+fn window_art(p: &mut Painter<'_>, body: Rect, rect: Rect) {
+    let k = p.scale;
+    if let Some(picture) = p.art.skin().art("window") {
+        if let Some((w, h)) = p.art.ac_picture_size(picture.id) {
+            let size = (pixels(w * k), pixels(h * k));
+            if let Some(sprite) = p.art.ac_picture(picture, size) {
+                // One texel a pixel: `tiled` sizes by layout units.
+                p.tiled(&sprite, body, 1.0, faded(picture.opacity));
+            }
+        }
+    }
+    if let Some(picture) = p.art.skin().art("emblem") {
+        let at = Rect::new(rect.x - 10.0 * k, rect.y - 10.0 * k, 30.0 * k, 30.0 * k);
+        picture_in(p, picture, at);
+    }
+}
+
+/// `v` pixels as a whole number of them.
+fn pixels(v: f32) -> u32 {
+    u32::try_from(dereth_primitives::num::to_i32(v.round())).map_or(1, |v| v.max(1))
+}
+
+/// The skin's `picture`, made the size of `at` and drawn there.
+pub fn picture_in(p: &mut Painter<'_>, picture: GamePicture, at: Rect) {
+    if let Some(sprite) = p.art.ac_picture(picture, (pixels(at.w), pixels(at.h))) {
+        p.sprite(&sprite, at, faded(picture.opacity));
+    }
+}
+
+/// The two pictures the skin stands beside a window at `rect`, as tall as it, each where the
+/// screen has room for it.
+pub fn side_art(p: &mut Painter<'_>, rect: Rect) {
+    for (place, left) in [("portrait-left", true), ("portrait-right", false)] {
+        let Some(picture) = p.art.skin().art(place) else {
+            continue;
+        };
+        let Some((w, h)) = p.art.ac_picture_size(picture.id) else {
+            continue;
+        };
+        let wide = (rect.h * w / h).round();
+        let x = if left { rect.x - wide } else { rect.right() };
+        if x >= 0.0 && x + wide <= p.screen.0 {
+            picture_in(p, picture, Rect::new(x.round(), rect.y, wide, rect.h));
+        }
+    }
 }

@@ -7,6 +7,7 @@
 //! the switch between full screen and a window at their top right, where the host can make the
 //! window full screen; Alt and Enter switch it too.
 
+use crate::art::AcArt as _;
 use dereth_client_contract::pregame::{names_character, CharacterAction};
 use dereth_primitives::ObjectId;
 
@@ -334,6 +335,17 @@ impl Pregame {
             .tracking(4.0);
         let name = PRODUCT_NAME.to_uppercase();
         let (x, y) = (40.0 * k, 22.0 * k);
+        // A skin that shows the game's logo has it in the mark's place.
+        if let Some(picture) = p.art.skin().art("logo") {
+            if let Some((w, h)) = p.art.ac_picture_size(picture.id) {
+                let tall = 180.0 * k;
+                let wide = tall * w / h;
+                let at = Rect::new(((p.screen.0 - wide) / 2.0).round(), 0.0, wide, tall);
+                kit::picture_in(p, picture, at);
+                self.world_line(p, ctx, state, 40.0 * k, COUNT_LINE * k, true);
+                return;
+            }
+        }
         // With the interface's own art: Dereth's mark (its icon and name), then the world.
         if let Some(mark) = p.piece("brand.mark") {
             // The mark centred in the top shade; the world at its far left, on the count's line.

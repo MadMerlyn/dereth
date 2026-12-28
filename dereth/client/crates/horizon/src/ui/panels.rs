@@ -1036,6 +1036,9 @@ impl Windows {
             if pinned.is_some() {
                 s.pos = left;
             }
+            if id == WindowId::Character {
+                kit::side_art(p, win.rect);
+            }
             // Known to the pad's focus by what the window is, whatever its title says now.
             match id {
                 WindowId::Plugin(n) => {
