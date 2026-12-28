@@ -150,27 +150,39 @@ class Hive(frames.Skin):
             d.line(at([(7, 17), (25, 17)]), fill=0, width=round(2 * k))
             cell(16, 18, 3.4, True)
         elif name == "spellbook":
-            for turn in (0, 1, 2):
-                a = turn * math.pi / 3 - math.pi / 2
-                line((16 - 13 * math.cos(a), 16 - 13 * math.sin(a)),
-                     (16 + 13 * math.cos(a), 16 + 13 * math.sin(a)), w=1.8)
-            cell(16, 16, 6, True)
+            # A book, its spine to the left and its pages' edge below, a star on the cover.
+            line((7, 4), (26, 4), (26, 28), (7, 28), (7, 4))
+            line((11, 4), (11, 28), w=1.6)
+            line((11, 24), (26, 24), w=1.6)
+            star = [(18.5 + rad * math.cos(i * math.pi / 5 - math.pi / 2),
+                     14 + rad * math.sin(i * math.pi / 5 - math.pi / 2))
+                    for i, rad in enumerate((7, 3) * 5)]
+            poly(*star)
         elif name == "map":
             line((4, 8), (12, 4), (20, 8), (28, 4), (28, 24), (20, 28), (12, 24), (4, 28), (4, 8))
             line((12, 4), (12, 24), w=1.6)
             line((20, 8), (20, 28), w=1.6)
         elif name == "social":
-            cell(10, 11, 6, True)
-            cell(22, 11, 6, True)
-            cell(16, 22, 6, True)
+            # Two people, the nearer in front.
+            cell(22, 10, 4.5, True)
+            poly((17, 25), (19, 18), (22, 16.5), (25, 16.5), (28, 19), (30, 25))
+            # A gap round the nearer one keeps the two apart.
+            d.line(at([(4, 29), (6, 20), (10, 17), (15, 17), (19, 20), (21, 29)]), fill=0,
+                   width=round(3 * k), joint="curve")
+            cell(12, 11, 5.5, True)
+            poly((4, 28), (6, 21), (10, 18.5), (15, 18.5), (19, 21), (21, 28))
+        elif name == "settings":
+            teeth = 8
+            points = []
+            for i in range(teeth):
+                a = i * 2 * math.pi / teeth
+                for turn, rad in ((-0.30, 9.5), (-0.18, 13.5), (0.18, 13.5), (0.30, 9.5)):
+                    points.append((16 + rad * math.cos(a + turn), 16 + rad * math.sin(a + turn)))
+            poly(*points)
+            poly(*hexagon(16, 16, 5), fill=0)
         elif name == "allegiance":
             poly((4, 26), (4, 8), (11, 16), (16, 4), (21, 16), (28, 8), (28, 26))
             d.line(at([(3, 21), (29, 21)]), fill=0, width=round(2 * k))
-        elif name == "settings":
-            cell(16, 16, 9)
-            for x, y in hexagon(16, 16, 12.5):
-                cell(x, y, 2.6, True)
-            cell(16, 16, 3, True)
         elif name == "journal":
             line((7, 4), (22, 4), (26, 8), (26, 28), (7, 28), (7, 4))
             for y in (11, 16, 21):

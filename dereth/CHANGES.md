@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: Chitin Hive's spellbook, social and settings icons are now a book, two people and a gear.
 - Horizon: clearer menu icons in the Phosphor skins.
 - Horizon: windows stay where you leave them, after logging out and restarting; HUD Layout's Reset puts them back.
 - Horizon: equipping something takes off what is in its way first, rings, jewellery and weapons as well as armour, and puts it back if the new item will not go on.
