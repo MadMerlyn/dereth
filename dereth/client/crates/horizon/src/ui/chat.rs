@@ -430,28 +430,22 @@ impl ChatLog {
         }
     }
 
-    /// The docked log window, in the HUD layout's default place.
+    /// The docked log window, in the HUD layout's default place. Its foot stays and its top moves,
+    /// no higher than `ceiling`; Phosphor, which has none to give, keeps its terminal's.
     pub fn frame(
         &mut self,
         p: &mut Painter<'_>,
         ctx: &mut Ctx<'_>,
         state: &GameState,
+        ceiling: Option<f32>,
         out: &mut Outcome,
     ) {
         let k = p.scale;
-        let (sw, sh) = p.screen;
-        let x = 20.0 * k;
-        // As wide as it may be without reaching what is centred along the bottom, at its widest
-        // (the spell bar's tab keys, or the cross hotbars), and no narrower than it may be made.
+        let sw = p.screen.0;
         let foot_left = sw / 2.0 - crate::ui::hud::FOOT_REACH * k;
-        let home_h = 230.0 * k;
         let least = dereth_ui_kit::chat::ChatLog::<ChatLine, 5>::smallest(0, k).0;
-        let home = Rect::new(
-            x,
-            sh - home_h - 24.0 * k,
-            (480.0 * k).min(foot_left - x - 12.0 * k).max(least),
-            home_h,
-        );
+        let home = home(p.screen, k);
+        self.log.ceiling = ceiling;
         // As Phosphor has it: a terminal, its foot at the screen's.
         let home = if self.console {
             let boxes = crate::ui::hud::console::Boxes::new(p.screen, k);
@@ -507,6 +501,24 @@ impl ChatLog {
         self.log.overlays(p, ctx, &game, &mut asked);
         carry_out(asked, out);
     }
+}
+
+/// Where the docked log stands at its first size on `screen`, at `k` screen pixels a layout unit:
+/// as wide as it may be without reaching what is centred along the bottom, at its widest (the
+/// spell bar's tab keys, or the cross hotbars), and no narrower than it may be made.
+#[must_use]
+pub fn home(screen: (f32, f32), k: f32) -> Rect {
+    let (sw, sh) = screen;
+    let x = 20.0 * k;
+    let foot_left = sw / 2.0 - crate::ui::hud::FOOT_REACH * k;
+    let h = 230.0 * k;
+    let least = dereth_ui_kit::chat::ChatLog::<ChatLine, 5>::smallest(0, k).0;
+    Rect::new(
+        x,
+        sh - h - 24.0 * k,
+        (480.0 * k).min(foot_left - x - 12.0 * k).max(least),
+        h,
+    )
 }
 
 /// Whether the line begins with a reply command and its space (`/r `, `/reply `, `/mr `, ...),

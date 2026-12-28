@@ -285,6 +285,10 @@ pub struct ChatLog<L, const N: usize> {
     /// The docked window is a terminal's: framed, its input line always shown, its foot where it
     /// stands and its top moved by the corner there.
     pub terminal: Option<Terminal>,
+    /// The highest the docked window's top may go, in screen pixels, where its foot stays and its
+    /// top moves by the corner there, without a terminal's look. `None`, as at first: its top
+    /// stays and the corner at its bottom moves. A terminal keeps its own ceiling.
+    pub ceiling: Option<f32>,
     /// The strip down a terminal's side the interface drops its falling glyphs in, as of the
     /// last frame; `None` where none fall.
     pub rain_strip: Option<Rect>,
@@ -336,6 +340,7 @@ impl<L, const N: usize> Default for ChatLog<L, N> {
             resizing: None,
             editing: false,
             terminal: None,
+            ceiling: None,
             rain_strip: None,
             home: Rect::default(),
             dock_drawn: Rect::default(),
@@ -698,15 +703,14 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         }
         let x = home.x;
         self.home = home;
-        // Made larger or smaller from its corner, it keeps its top-left where it starts; a
-        // terminal, its bottom left.
+        // Made larger or smaller from its corner, it keeps its top-left where it starts; with a
+        // ceiling (a terminal has one), its bottom left.
         let (w, h) = self.window_size(0, k);
         let least = Self::smallest(0, k);
-        let room = self
-            .terminal
-            .map_or(sh - home.y, |t| home.bottom() - t.ceiling);
+        let ceiling = self.terminal.map(|t| t.ceiling).or(self.ceiling);
+        let room = ceiling.map_or(sh - home.y, |c| home.bottom() - c);
         let (w, h) = (w.min(sw - x).max(least.0), h.min(room).max(least.1));
-        let y = match self.terminal {
+        let y = match ceiling {
             Some(_) => home.bottom() - h,
             None => home.y,
         };
@@ -723,8 +727,15 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             26.0 * k
         };
         let shown = Rect::new(x, y, w, h - strip);
-        let grip = match self.terminal {
-            Some(t) => self.top_grip(p, ctx, shown, t.ceiling, out),
+        let grip = match ceiling {
+            Some(c) => {
+                let side = if self.terminal.is_some() {
+                    GRIP + 4.0
+                } else {
+                    GRIP
+                };
+                self.top_grip(p, ctx, shown, y + h, (c, side * k), out)
+            }
             None => self.resize_grip(p, ctx, 0, shown, strip, out),
         };
         // Active while the pointer is over it or its line is being typed.
@@ -752,7 +763,13 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         }
         let titles: Vec<String> = docked.iter().map(|i| game.tab_name(*i)).collect();
         let labels: Vec<&str> = titles.iter().map(String::as_str).collect();
-        let tab_bar = Rect::new(x, y, w, 24.0 * k);
+        // The tabs stop short of a corner at the top, which a terminal's frame stands clear of.
+        let corner = if ceiling.is_some() && self.terminal.is_none() {
+            grip.w
+        } else {
+            0.0
+        };
+        let tab_bar = Rect::new(x, y, w - corner, 24.0 * k);
         let mut shown = docked.iter().position(|i| *i == self.tab).unwrap_or(0);
         if !labels.is_empty() {
             for (n, tr) in kit::tab_rects_for(p, tab_bar, &labels, shown)
@@ -902,18 +919,19 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         grip
     }
 
-    /// A terminal's corner, at its top right: dragged, it moves the top and the right side, the
-    /// top no higher than `ceiling`, and the foot stays. Where the corner is.
+    /// The docked window's corner at its top right, where it has a ceiling: dragged, it moves the
+    /// top and the right side, the top no higher than `ceiling`, and `foot`, the whole window's
+    /// (its input strip with it, shown or not), stays. Where the corner, `side` across, is.
     fn top_grip(
         &mut self,
         p: &Painter<'_>,
         ctx: &mut Ctx<'_>,
         shown: Rect,
-        ceiling: f32,
+        foot: f32,
+        (ceiling, side): (f32, f32),
         out: &mut Vec<ChatEvent>,
     ) -> Rect {
         let k = p.scale;
-        let side = (GRIP + 4.0) * k;
         let grip = Rect::new(shown.right() - side, shown.y, side, side);
         let (mx, my) = ctx.input.mouse;
         if self.resizing.is_none() && ctx.input.pressed[0] && ctx.input.hover(&grip) {
@@ -925,10 +943,10 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
         if let Some((_, (ox, oy))) = self.resizing.filter(|(s, _)| *s == 0) {
             let least = Self::smallest(0, k);
             let widest = (p.screen.0 - shown.x).max(least.0);
-            let tallest = (shown.bottom() - ceiling).max(least.1);
+            let tallest = (foot - ceiling).max(least.1);
             let size = (
                 (mx + ox - shown.x).clamp(least.0, widest),
-                (shown.bottom() - my - oy).clamp(least.1, tallest),
+                (foot - my - oy).clamp(least.1, tallest),
             );
             let size = (size.0 / k, size.1 / k);
             self.sizes[0] = Some(size);
@@ -968,6 +986,25 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
                     colour,
                 );
             }
+            return;
+        }
+        if slot == 0 && self.ceiling.is_some() {
+            // The bottom corner's angle turned over: along the top and the right.
+            let k = p.scale;
+            let colour = if lit {
+                crate::hud::GRIP_LIT
+            } else {
+                crate::hud::GRIP_MARK
+            };
+            let t = 2.0 * k;
+            p.fill(
+                Rect::new(grip.x + 3.0 * k, grip.y + k, grip.w - 4.0 * k, t),
+                colour,
+            );
+            p.fill(
+                Rect::new(grip.right() - t - k, grip.y + k, t, grip.h - 4.0 * k),
+                colour,
+            );
             return;
         }
         crate::hud::grip_mark(p, grip, lit);

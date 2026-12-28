@@ -87,6 +87,10 @@ pub struct HudLayout {
     /// Each element's top-left corner as it drew itself, before its placement: what it is moved
     /// and scaled about.
     pivots: std::collections::HashMap<String, (f32, f32)>,
+    /// The elements whose size changes above their foot: each one's fixed point to be moved and
+    /// scaled about, in place of its top-left, and the whole of it, what it does not show this
+    /// frame too, which is what is kept on the screen.
+    anchors: std::collections::HashMap<String, ((f32, f32), Option<Rect>)>,
     /// How far each element was moved, after its placement, to keep it on the screen.
     nudges: std::collections::HashMap<String, (f32, f32)>,
     /// The file the layout was loaded from and is saved to.
@@ -312,7 +316,10 @@ impl HudLayout {
             bounds = Rect::new(x0, y0, x1 - x0, y1 - y0);
         }
         let k = p.scale;
-        let pivot = (bounds.x, bounds.y);
+        let (pivot, whole) = match self.anchors.get(&open.name) {
+            Some(&(at, whole)) => (at, whole),
+            None => ((bounds.x, bounds.y), None),
+        };
         let pl = self.placement_at(&open.name, pivot, k);
         let map = |r: Rect| {
             Rect::new(
@@ -323,7 +330,14 @@ impl HudLayout {
             )
         };
         // Whatever the placement and the scale, the element stays on the screen.
-        let placed = map(bounds);
+        let placed = map(whole.map_or(bounds, |w| {
+            let (x0, y0) = (bounds.x.min(w.x), bounds.y.min(w.y));
+            let (x1, y1) = (
+                bounds.right().max(w.right()),
+                bounds.bottom().max(w.bottom()),
+            );
+            Rect::new(x0, y0, x1 - x0, y1 - y0)
+        }));
         let nudge = (
             on_screen(placed.x, placed.w, p.screen.0),
             on_screen(placed.y, placed.h, p.screen.1),
@@ -341,6 +355,35 @@ impl HudLayout {
         self.pivots.insert(open.name.clone(), pivot);
         self.nudges.insert(open.name.clone(), nudge);
         self.outlines.push((open.name, moved(bounds)));
+    }
+
+    /// Move and scale element `name` about `at` from now on, a point that stays where it is as
+    /// the element's size changes; `None` for its top-left, as at first.
+    pub fn anchor(&mut self, name: &str, at: Option<(f32, f32)>) {
+        match at {
+            Some(at) => {
+                self.anchors.entry(name.to_owned()).or_insert((at, None)).0 = at;
+            }
+            None => {
+                self.anchors.remove(name);
+            }
+        }
+    }
+
+    /// The whole of anchored element `name` this frame, as it draws itself.
+    pub fn extent(&mut self, name: &str, whole: Rect) {
+        if let Some(anchor) = self.anchors.get_mut(name) {
+            anchor.1 = Some(whole);
+        }
+    }
+
+    /// The height element `name`, anchored at `at`, draws at to be shown at screen height `y`.
+    #[must_use]
+    pub fn unplaced_y(&self, name: &str, at: (f32, f32), y: f32, k: f32) -> f32 {
+        let pl = self.placement_at(name, at, k);
+        // One pushed up to stay on the screen, as by its foot, is that much higher than placed.
+        let pushed_up = self.nudge(name).1.min(0.0);
+        at.1 + (y - pushed_up - at.1 - pl.dy * k) / pl.scale
     }
 
     fn nudge(&self, name: &str) -> (f32, f32) {

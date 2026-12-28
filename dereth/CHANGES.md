@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: the chat window can be made tall. Its bottom stays in place and you drag its top right corner.
 - Navigator: an arrow points to your destination (`/nav arrow off` hides it). Searches and `/nav info` can also use an atlas of places, an optional file you supply.
 - Tank: a force buff no longer casts a self buff over and over when the cast succeeded.
 - Tank: after you take a portal or recall yourself, it stays where you are instead of going back to its route.

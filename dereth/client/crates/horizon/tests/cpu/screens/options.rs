@@ -1303,7 +1303,7 @@ fn taking_hold_of_a_chat_window_by_its_tab_closes_the_filters_menu() {
 }
 
 #[test]
-fn every_chat_window_is_sized_by_its_bottom_corner_and_keeps_its_size() {
+fn every_chat_window_is_sized_by_its_corner_and_keeps_its_size() {
     let state = with_chat_windows();
     let mut h = Harness::new(Default::default());
     h.frame(&state);
@@ -1313,21 +1313,25 @@ fn every_chat_window_is_sized_by_its_bottom_corner_and_keeps_its_size() {
     let (w, hh) = h.ui.hud.log.window_size(0, 1.0);
     let grip = h.ui.hud.log.control("Resize 1").unwrap();
     let c = (grip.x + grip.w / 2.0, grip.y + grip.h / 2.0);
+    // The docked window by its top corner.
     let out = drag(&mut h, &state, c, (c.0 + 100.0, c.1 - 60.0));
     assert_eq!(
         out.settings,
         [(
             "chat-tab-1-size".to_owned(),
-            format!("{},{}", w + 100.0, hh - 60.0)
+            format!("{},{}", w + 100.0, hh + 60.0)
         )]
     );
     h.frame(&state);
     let now = h.ui.hud.log.dock;
     assert!((now.w - (dock.w + 100.0)).abs() < 0.5 && (now.x - dock.x).abs() < 0.5);
-    assert!((now.y - dock.y).abs() < 0.5, "its top stays where it was");
+    assert!(
+        (now.bottom() - dock.bottom()).abs() < 0.5,
+        "its foot stays where it was"
+    );
     // Never smaller than its least.
     let grip = h.ui.hud.log.control("Resize 1").unwrap();
-    let out = drag(&mut h, &state, (grip.x + 5.0, grip.y + 5.0), (0.0, 0.0));
+    let out = drag(&mut h, &state, (grip.x + 5.0, grip.y + 5.0), (0.0, 2000.0));
     assert_eq!(
         out.settings,
         [("chat-tab-1-size".to_owned(), "200,120".to_owned())]

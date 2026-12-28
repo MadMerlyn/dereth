@@ -36,6 +36,10 @@ const FEEDBACK_CHAT_TYPE: u8 = 0x1A;
 /// window docked at the bottom left stops short of it.
 pub const FOOT_REACH: f32 = 380.0;
 
+/// The highest the log's top goes, just under the plugins' bar where it starts: the bar's own
+/// place from the screen's top, in screen pixels, and then its height and a gap, in layout units.
+const LOG_TOP: (f32, f32) = (dereth_plugin_ui::bar::UNMOVED.at.1, 36.0);
+
 /// How long a feedback line floats at the top of the screen.
 const NOTICE_SECONDS: f64 = 4.0;
 
@@ -54,6 +58,8 @@ struct Tip {
 pub struct Hud {
     /// The log window.
     pub log: crate::ui::chat::ChatLog,
+    /// Where the party list was drawn this frame, before its placement.
+    party_drawn: Option<Rect>,
     /// The main menu entry whose sub-menu is open.
     menu_open: Option<usize>,
     tip: Option<Tip>,
@@ -621,12 +627,36 @@ impl Hud {
             .is_some_and(|t| t > self.effects_opened_at);
         element!("status", self.status_row(p, ctx, state));
         element!("target", self.target_bar(p, ctx, state));
+        self.party_drawn = None;
         element!("party", self.party_list(p, ctx, state, out));
+        // Outside Phosphor the log grows up from its foot, to under what is at the top left: the
+        // plugins' bar where it starts, and the party list while that leaves the log half the
+        // screen.
+        let ceiling = (!self.console).then(|| {
+            let k = p.scale;
+            let home = crate::ui::chat::home(p.screen, k);
+            let mut top = LOG_TOP.0 + LOG_TOP.1 * k;
+            if let Some(list) = self.party_drawn {
+                let list = self.layout.map_rect("party", list, k);
+                if list.x < home.right() && list.right() > home.x {
+                    let half = home.bottom() - p.screen.1 / 2.0;
+                    top = top.max((list.bottom() + 8.0 * k).min(half));
+                }
+            }
+            self.layout.unplaced_y("chat", (home.x, home.y), top, k)
+        });
+        let anchor = ceiling.map(|_| crate::ui::chat::home(p.screen, p.scale));
+        self.layout.anchor("chat", anchor.map(|h| (h.x, h.y)));
         element!("chat", {
             let glitch = p.art.glitch();
             p.art.set_glitch(1.0);
-            self.log.frame(p, ctx, state, out);
+            self.log.frame(p, ctx, state, ceiling, out);
             p.art.set_glitch(glitch);
+            // The whole window, its input strip too: it stays put as typing starts and stops.
+            let d = self.log.dock;
+            let tabs = 24.0 * p.scale;
+            self.layout
+                .extent("chat", Rect::new(d.x, d.y - tabs, d.w, d.h + tabs));
         });
         self.log.dock = self.layout.map_rect("chat", self.log.dock, p.scale);
         self.drop_slots.clear();
@@ -2222,6 +2252,8 @@ impl Hud {
             }
             y += 54.0 * k;
         }
+        let top = if self.console { 140.0 } else { 86.0 } * k;
+        self.party_drawn = Some(Rect::new(x, top, 320.0 * k, y - 8.0 * k - top));
     }
 
     // -----------------------------------------------------------------------------------------

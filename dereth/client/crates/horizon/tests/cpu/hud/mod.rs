@@ -1,6 +1,7 @@
 //! The HUD: the log window, the hotbars and the selection's marks.
 
 mod chat;
+mod chat_height;
 mod console;
 mod cross;
 mod hotbar;
