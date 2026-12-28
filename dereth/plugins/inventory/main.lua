@@ -12,6 +12,9 @@
 --
 -- /inv                       open the window
 -- /inv find <words>          the items of every character holding the words
+-- /inv look                  the looks saved in Tank
+-- /inv look <name> [within n]   every character's armor and clothing matching a look
+-- /inv match [within n]      the armor and clothing whose colors go with the item selected
 -- /inv scan                  log this character now (/inv log too)
 -- /inv auto [on|off]         scan this character's inventory by itself, or not (no word: flip)
 -- /inv refresh               read every character's log again
@@ -31,10 +34,16 @@ local L = require("log")
 local I = require("info")
 local T = require("tools")
 local Suits = require("suits")
+local K = require("look")
+local M = require("match")
+
+-- Whether this host reads an item's look, draws its model and compares colors.
+local MODELS = host.has("ui.model")
 
 -- The settings: name -> default.
 local DEFAULTS = {
 	AutoScan = true,
+	Models = true,
 	Info = true,
 	Appraise = true,
 	AutoStack = false,
@@ -123,27 +132,104 @@ end
 ---------------------------------------------------------------------------------------------------
 -- The window.
 
+-- A node of `kind` with these children (those left out of a host without them are nil).
+local function of(kind, props, ...)
+	for i = 1, select("#", ...) do
+		local child = select(i, ...)
+		if child ~= nil then
+			table.insert(props, child)
+		end
+	end
+	return kind(props)
+end
+
+-- What only a host that reads looks has.
+local function seeing(make)
+	if MODELS then
+		return make()
+	end
+	return nil
+end
+
+local ANY_LOOK, SHARES = "(no look)", "Shares a color"
+local places = { "Anywhere" }
+for _, p in ipairs(M.PLACES) do
+	table.insert(places, p[2])
+end
+
+-- A list with, beside it, the chosen row's model and the button that finds what goes with it.
+local function beside(list, slot)
+	if not MODELS then
+		return list
+	end
+	return ui.row({
+		grow = 1,
+		list,
+		ui.column({
+			ui.model({ id = "model_" .. slot, width = 160, height = 160 }),
+			ui.button({ id = "match_" .. slot, text = "Match colors", enabled = false,
+				tooltip = "Find the armor and clothing that go with this one" }),
+		}),
+	})
+end
+
+local find_page = of(ui.group, { title = "Find" },
+	ui.row({
+		ui.input({ id = "find", text = "Find", value = "", placeholder = "epic strength", grow = 1 }),
+		ui.button({ id = "search", text = "Search" }),
+	}),
+	seeing(function()
+		return ui.row({
+			ui.choice({ id = "look", text = "Look", options = { ANY_LOOK }, value = ANY_LOOK }),
+			ui.input({ id = "within", text = "Within", value = "5", width = 6 }),
+		})
+	end),
+	seeing(function()
+		return ui.row({
+			ui.choice({ id = "how", text = "Match", options = { "Same colors", SHARES }, value = "Same colors" }),
+			ui.choice({ id = "place", text = "Worn on", options = places, value = places[1] }),
+		})
+	end),
+	seeing(function()
+		return ui.row({
+			ui.input({ id = "lookname", text = "Name", value = "", placeholder = "GSA", grow = 1 }),
+			ui.button({ id = "savelook", text = "Save as look", enabled = false,
+				tooltip = "Save the chosen item's colors in Tank under this name" }),
+		})
+	end),
+	ui.label({ id = "found", text = "" }),
+	beside(ui.list({ id = "results", columns = { "Item", "Count", "Character", "Where" }, rows = {}, grow = 1 }), "find"),
+	ui.label({ id = "detail", text = "" }),
+	seeing(function()
+		return ui.canvas({ id = "swatch", width = 14, height = 14, draw = {} })
+	end))
+
+local suit_pieces = ui.list({ id = "suitpieces", columns = { "Where", "Item", "Character" }, rows = {}, grow = 1 })
+
+local gear_page = of(ui.group, { title = "Gear" },
+	ui.list({ id = "gear", columns = { "Set", "Items" }, rows = {}, grow = 1 }),
+	seeing(function()
+		return beside(ui.list({ id = "gearpieces", columns = { "Piece" }, rows = {}, grow = 1 }), "gear")
+	end),
+	ui.input({ id = "gearname", text = "Name", value = "", placeholder = "melee" }),
+	ui.row({
+		ui.button({ id = "gearsave", text = "Keep what you wear" }),
+		ui.button({ id = "gearwear", text = "Put it on" }),
+		ui.button({ id = "gearremove", text = "Remove" }),
+	}))
+
 local win = ui.window({
 	id = "main",
 	title = "Inventory",
 	width = 64,
-	height = 26,
+	height = MODELS and 34 or 26,
 	ui.row({
 		ui.toggle({ id = "AutoScan", text = "Auto scan: On", value = true }),
 		ui.button({ id = "scan", text = "Scan now" }),
 	}),
 	ui.tabs({
 		id = "tabs",
-		ui.group({
-			title = "Find",
-			ui.row({
-				ui.input({ id = "find", text = "Find", value = "", placeholder = "epic strength", grow = 1 }),
-				ui.button({ id = "search", text = "Search" }),
-			}),
-			ui.label({ id = "found", text = "" }),
-			ui.list({ id = "results", columns = { "Item", "Count", "Character", "Where" }, rows = {}, grow = 1 }),
-			ui.label({ id = "detail", text = "" }),
-		}),
+		find_page,
 		ui.group({
 			title = "Characters",
 			ui.list({ id = "chars", columns = { "Character", "Items", "Level", "Last recorded" }, rows = {}, grow = 1 }),
@@ -181,21 +267,33 @@ local win = ui.window({
 			}),
 			ui.label({ id = "suitstate", text = "" }),
 			ui.list({ id = "suits", columns = { "Suit", "What it holds" }, rows = {}, height = 5 }),
-			ui.list({ id = "suitpieces", columns = { "Where", "Item", "Character" }, rows = {}, grow = 1 }),
+			beside(suit_pieces, "suits"),
 		}),
-		ui.group({
-			title = "Gear",
-			ui.list({ id = "gear", columns = { "Set", "Items" }, rows = {}, grow = 1 }),
-			ui.input({ id = "gearname", text = "Name", value = "", placeholder = "melee" }),
-			ui.row({
-				ui.button({ id = "gearsave", text = "Keep what you wear" }),
-				ui.button({ id = "gearwear", text = "Put it on" }),
-				ui.button({ id = "gearremove", text = "Remove" }),
-			}),
-		}),
+		gear_page,
 	}),
 })
 win:close()
+
+-- The item chosen on each page that shows one: { character, item } (the item as logged).
+local chosen = {}
+
+-- The page's chosen item: its model beside the list, and the buttons that act on it.
+local function choose(slot, found)
+	chosen[slot] = found
+	if not MODELS then
+		return
+	end
+	local node = win:get("model_" .. slot)
+	local item = found and get("Models") and found.item or nil
+	node.look = item and K.decode(item.lk) or nil
+	node.text = (item and item.lk == nil) and "Scan this character to see its model" or ""
+	win:get("match_" .. slot).enabled = found ~= nil
+	if slot == "find" then
+		win:get("savelook").enabled = found ~= nil and K.dyes(found.item.lk) ~= ""
+		win:get("swatch").draw = found and found.color
+			and { { op = "rect", x = 0, y = 0, w = 14, h = 14, color = "#" .. found.color, fill = true } } or {}
+	end
+end
 
 local results = {}
 local chosen_char = nil
@@ -212,11 +310,168 @@ local function show_results(text)
 		end
 		table.insert(rows, { f.item.n, f.item.k or 1, f.character, where_text(f.item.w) })
 	end
-	win:get("results").rows = rows
-	win:get("results").selected = nil
+	local list = win:get("results")
+	list.columns = { "Item", "Count", "Character", "Where" }
+	list.rows = rows
+	list.selected = nil
 	win:get("found").text = string.format("%d found in %d characters' logs.", #results, #L.characters())
 	win:get("detail").text = ""
+	choose("find", nil)
 	return results
+end
+
+---------------------------------------------------------------------------------------------------
+-- Looks and matching colors.
+
+-- Tank's looks as last heard, and their names.
+local looks_text, look_names = "", {}
+
+-- Ask Tank for its looks again (inside a task).
+local function hear_looks()
+	looks_text = M.fetch()
+	local names = M.names(looks_text)
+	if table.concat(names, "\n") ~= table.concat(look_names, "\n") then
+		look_names = names
+		local options = { ANY_LOOK }
+		for _, n in ipairs(names) do
+			table.insert(options, n)
+		end
+		local node = win:get("look")
+		local was = node.value
+		node.options = options
+		node.value = ANY_LOOK
+		for _, n in ipairs(names) do
+			if n == was then
+				node.value = n
+			end
+		end
+	end
+end
+
+local function typed_within()
+	return math.max(0, tonumber(win:get("within").value) or M.WITHIN)
+end
+
+local function chosen_place()
+	local name = win:get("place").value
+	for _, p in ipairs(M.PLACES) do
+		if p[2] == name then
+			return p[1]
+		end
+	end
+	return nil
+end
+
+-- Put the matches of a colour search in the window; answers the line to say of them.
+local function show_matches(found, skipped, what, within, shares)
+	results = found
+	local rows = {}
+	for i, f in ipairs(results) do
+		if i > 500 then
+			break
+		end
+		local row = { f.item.n, f.character, Suits.place_names(f.item.loc or 0), string.format("%.1f", f.distance) }
+		if shares then
+			table.insert(row, f.color and ("#" .. f.color) or "")
+		end
+		table.insert(rows, row)
+	end
+	local columns = { "Item", "Character", "Worn on", "Distance" }
+	if shares then
+		table.insert(columns, "Shared")
+	end
+	local list = win:get("results")
+	list.columns = columns
+	list.rows = rows
+	list.selected = nil
+	local line = string.format("%d match %s within %g.", #found, what, within)
+	local missed = M.skipped_text(skipped)
+	if missed ~= "" then
+		line = line .. " " .. missed
+	end
+	win:get("found").text = line
+	win:get("detail").text = ""
+	choose("find", nil)
+	return line
+end
+
+local function say_matches(line, found)
+	say("%s", line)
+	for i, f in ipairs(found) do
+		if i > 20 then
+			say("... and %d more (the window lists them all)", #found - 20)
+			break
+		end
+		say("%.1f  %s (%s, %s)", f.distance, f.item.n, f.character, where_text(f.item.w))
+	end
+end
+
+-- The items matching the look `name` (inside a task); answers the line to say, and the items.
+local function search_look(name, within, words)
+	L.wait()
+	hear_looks()
+	local found, skipped, saved = M.by_look(looks_text, name, { within = within, words = words, set_name = I.set_name })
+	if found == nil then
+		local line = #look_names == 0 and "No looks are saved. Select a dyed item: /tank look save <name>."
+			or string.format("No look is saved as %s. Saved: %s.", name, table.concat(look_names, ", "))
+		win:get("found").text = line
+		return line, {}
+	end
+	return show_matches(found, skipped, saved, within, false), found
+end
+
+-- What goes with `item` (as logged, of `character`; inside a task); answers the line, and the items.
+local function search_item(character, item, opt)
+	L.wait()
+	local like = K.decode(item.lk)
+	local why = nil
+	if like == nil then
+		why = string.format("%s has no colors recorded: Scan now on %s.", item.n, character)
+	elseif K.dyes(item.lk) == "" then
+		why = string.format("%s has no dyed areas: there is nothing to match.", item.n)
+	end
+	if why ~= nil then
+		win:get("found").text = why
+		return why, {}
+	end
+	opt.except = { character = character, id = item.id }
+	opt.set_name = I.set_name
+	local found, skipped = M.by_item(like, opt.how, opt)
+	return show_matches(found, skipped, item.n, opt.within, opt.how == "shares"), found
+end
+
+-- The Match colors button: by the choices on the Find page.
+local function match_button(slot)
+	local f = chosen[slot]
+	if f == nil then
+		return
+	end
+	local opt = { within = typed_within(), words = win:get("find").value, place = chosen_place(),
+		how = win:get("how").value == SHARES and "shares" or "same" }
+	win:get("tabs").selected = 1
+	win:get("found").text = "Matching..."
+	task.spawn(function()
+		search_item(f.character, f.item, opt)
+	end)
+end
+
+-- Save the chosen item's colors as a look, by Tank (which keeps them), while the click still
+-- counts as the player's.
+local function save_look()
+	local f = chosen.find
+	local name = string.match(win:get("lookname").value or "", "^%s*(.-)%s*$")
+	local look = f and K.decode(f.item.lk)
+	if look == nil or name == "" then
+		win:get("found").text = "Choose an item and type a name for the look."
+		return
+	end
+	look.name = f.item.n
+	local asked = services.call("network.dereth.tank", "save_look", { name = name, look = look })
+	task.spawn(function()
+		local ok, got = pawait(asked)
+		win:get("found").text = ok and tostring(got) or "Tank could not save the look: is it loaded?"
+		hear_looks()
+	end)
 end
 
 refresh = function()
@@ -247,6 +502,51 @@ refresh = function()
 		table.insert(gear, { name, table.concat(names, ", ") })
 	end
 	win:get("gear").rows = gear
+	if MODELS then
+		-- Turned off or on, the chosen items show their models or not.
+		for _, slot in ipairs({ "find", "suits", "gear" }) do
+			choose(slot, chosen[slot])
+		end
+	end
+end
+
+-- The set chosen on the Gear page: its pieces listed.
+local gear_set = {}
+local function show_gear(name)
+	if not MODELS then
+		return
+	end
+	gear_set = T.set_items(name)
+	local rows = {}
+	for _, it in ipairs(gear_set) do
+		table.insert(rows, { it.name })
+	end
+	win:get("gearpieces").rows = rows
+	win:get("gearpieces").selected = nil
+	choose("gear", nil)
+end
+
+-- One of its pieces: as the character holds it now, or else as it was last logged.
+local function choose_piece(n)
+	local it = gear_set[n]
+	if it == nil then
+		return choose("gear", nil)
+	end
+	local me = game.player.name
+	local line = K.encode(items.model(it.id))
+	if line ~= nil then
+		return choose("gear", { character = me, item = { id = it.id, n = it.name, lk = line } })
+	end
+	task.spawn(function()
+		local rec = L.record(me)
+		local logged = { id = it.id, n = it.name }
+		for _, r in ipairs(rec and rec.items or {}) do
+			if r.id == it.id then
+				logged = r
+			end
+		end
+		choose("gear", { character = me, item = logged })
+	end)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -263,6 +563,7 @@ end
 local function show_suit(n)
 	chosen_suit = n
 	chosen_piece = nil
+	choose("suits", nil)
 	local suit = suits[n]
 	local rows = {}
 	for _, p in ipairs(suit and suit.pieces or {}) do
@@ -583,9 +884,35 @@ on("context.end", function()
 	drop_scan()
 end)
 
+-- While the window is up, Tank's looks are heard again every so often, so a look saved in Tank,
+-- here or on another client, is in the list without a reload.
+local showing = false
+
+local function opened()
+	showing = true
+	if MODELS then
+		task.spawn(hear_looks)
+	end
+end
+
+if MODELS then
+	task.every(5000, function()
+		if showing then
+			hear_looks()
+		end
+	end)
+end
+
 on("ui.opened", function(e)
 	if e.window == "main" then
+		opened()
 		task.spawn(reread)
+	end
+end)
+
+on("ui.closed", function(e)
+	if e.window == "main" then
+		showing = false
 	end
 end)
 
@@ -608,7 +935,7 @@ for _, name in ipairs({ "inventory.item_added", "inventory.item_removed", "inven
 end
 
 -- The changes to an item that its record shows.
-local LOGGED = { name = true, stack = true, value = true, burden = true, appraisal = true }
+local LOGGED = { name = true, stack = true, value = true, burden = true, appraisal = true, icon = true }
 
 on("world.object_changed", function(e)
 	if not auto then
@@ -670,17 +997,24 @@ on("ui.selected", function(e)
 	if e.id == "results" then
 		local f = results[e.rows[1]]
 		win:get("detail").text = f and (f.character .. ": " .. I.describe(f.item)) or ""
+		choose("find", f)
+	elseif e.id == "gearpieces" then
+		choose_piece(e.rows[1])
 	elseif e.id == "chars" then
 		chosen_char = L.characters()[e.rows[1]]
 	elseif e.id == "gear" then
 		local name = T.set_names()[e.rows[1]]
 		if name then
 			win:get("gearname").value = name
+			show_gear(name)
 		end
 	elseif e.id == "suits" then
 		show_suit(e.rows[1])
 	elseif e.id == "suitpieces" then
 		chosen_piece = e.rows[1]
+		local suit = chosen_suit and suits[chosen_suit]
+		local p = suit and suit.pieces[chosen_piece]
+		choose("suits", p and { character = p.candidate.owner, item = p.candidate.item })
 	end
 end)
 
@@ -690,9 +1024,26 @@ on("ui.clicked", function(e)
 	end
 	if e.id == "search" then
 		local text = win:get("find").value
-		task.spawn(function()
-			show_results(text)
-		end)
+		local look = MODELS and win:get("look").value or ANY_LOOK
+		if look ~= ANY_LOOK then
+			local within = typed_within()
+			win:get("found").text = "Matching..."
+			task.spawn(function()
+				search_look(look, within, text)
+			end)
+		else
+			task.spawn(function()
+				show_results(text)
+			end)
+		end
+	elseif e.id == "match_find" then
+		match_button("find")
+	elseif e.id == "match_suits" then
+		match_button("suits")
+	elseif e.id == "match_gear" then
+		match_button("gear")
+	elseif e.id == "savelook" then
+		save_look()
 	elseif e.id == "lognow" or e.id == "scan" then
 		scan_now()
 	elseif e.id == "reread" then
@@ -751,18 +1102,65 @@ local function rest(args)
 	return string.match(args or "", "^%s*%S+%s+(.-)%s*$")
 end
 
-local USAGE = "/inv [find <words> | scan | log | auto [on|off] | refresh | chars | forget <character> | info <item> | stack | pack | trade | gear [save|wear|remove <name>] | suit [lock|unlock <words> | wear [n]] | set <setting> <value> | settings]"
+-- "<words> within <n>": the words, and the number (the default when none is said).
+local function within_of(text)
+	local before, n = string.match(" " .. (text or ""), "^(.-)%s+[Ww]ithin%s+([%d%.]+)%s*$")
+	if before == nil then
+		return text or "", M.WITHIN
+	end
+	return string.match(before, "^%s*(.-)$"), tonumber(n) or M.WITHIN
+end
+
+local function look_command(args)
+	if not MODELS then
+		return say("this client cannot compare colors")
+	end
+	local name, within = within_of(rest(args))
+	task.spawn(function()
+		if name == "" then
+			hear_looks()
+			say("%s", #look_names == 0 and "No looks are saved. Select a dyed item: /tank look save <name>."
+				or "Looks: " .. table.concat(look_names, ", "))
+		else
+			say_matches(search_look(name, within, ""))
+		end
+	end)
+end
+
+local function match_command(args)
+	if not MODELS then
+		return say("this client cannot compare colors")
+	end
+	local extra, within = within_of(rest(args))
+	local o = game.selection()
+	if extra ~= "" then
+		return say("/inv match [within <n>]")
+	elseif o == nil then
+		return say("select the item first")
+	end
+	local item = { id = o.id, n = o.name or "the item", lk = K.encode(items.model(o.id)) }
+	task.spawn(function()
+		say_matches(search_item(game.player.name, item, { within = within, how = "same" }))
+	end)
+end
+
+local USAGE = "/inv [look [<name> [within <n>]] | match [within <n>] | find <words> | scan | log | auto [on|off] | refresh | chars | forget <character> | info <item> | stack | pack | trade | gear [save|wear|remove <name>] | suit [lock|unlock <words> | wear [n]] | set <setting> <value> | settings]"
 
 commands.add("inv", USAGE, function(args, words)
 	local w = string.lower(words[1] or "")
 	if w == "" then
 		refresh()
 		win:show()
+		opened()
 		task.spawn(function()
 			reread()
 			L.wait()
 			say("%d characters logged", #L.characters())
 		end)
+	elseif w == "look" then
+		look_command(args)
+	elseif w == "match" then
+		match_command(args)
 	elseif w == "find" and words[2] ~= nil then
 		local text = rest(args)
 		task.spawn(function()

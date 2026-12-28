@@ -2752,7 +2752,7 @@ end)
     assert_eq!(
         console,
         [
-            "listed\t9".to_owned(),
+            "listed\t10".to_owned(),
             "double\t42\ttest.caller".to_owned(),
             "fail\tfalse\ttest.provider: main.lua:5: no can do".to_owned(),
             "private\tfalse\tnot_allowed".to_owned(),

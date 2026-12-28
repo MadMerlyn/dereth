@@ -1,6 +1,6 @@
 id = "network.dereth.inventory"
 name = "Inventory"
-version = "0.2.0"
+version = "0.3.0"
 api = "0.7"
 entry = "main.lua"
 contexts = ["world"]
@@ -14,6 +14,8 @@ license = "MIT"
 "auto.vendor" = "Sells and buys by a vendor's profile when its wares show, when you turn that on."
 "peers.local" = "Tells your other clients on this machine which character's list changed, so they read it again."
 
+"plugins.call" = "Asks Tank for the looks you saved there, to find the items that match them."
+
 [capabilities]
 required = ["ui.window"]
-optional = ["peers.local"]
+optional = ["peers.local", "ui.model"]

@@ -20,6 +20,22 @@ function L.apply(profile)
 	return ok and unknown or {}
 end
 
+-- The most of the file one part holds: under a service answer's 64 KiB once written as JSON.
+local PART = 24000
+
+-- The part of the file from byte `from` (0 the start), ending with a whole line:
+-- { text, size, next }.
+function L.part(from)
+	local text = L.text()
+	from = math.max(0, math.floor(tonumber(from) or 0))
+	local part = string.sub(text, from + 1, from + PART)
+	if from + #part < #text then
+		part = string.match(part, "^(.*\n)") or part
+	end
+	local after = from + #part
+	return { text = part, size = #text, next = after < #text and after or nil }
+end
+
 local function write(E, text)
 	files.save_data(L.PATH, text)
 	if E.profile ~= nil then L.apply(E.profile) end

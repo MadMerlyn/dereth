@@ -26,6 +26,8 @@ dereth_testkit::scenarios! {
     scenario_the_suit_builder_finds_the_best_suit_across_characters_with_its_locks => the_suit_builder_finds_the_best_suit_across_characters_with_its_locks ["plugins.samples.the-suit-builder-finds-the-best-suit-across-characters-with-its-locks"],
 }
 
+mod looks;
+
 pub(crate) const INVENTORY: &str = "network.dereth.inventory";
 
 /// The plugins' data folders, shared between runs: what was written is counted, and writes can be

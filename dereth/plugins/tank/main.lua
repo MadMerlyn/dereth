@@ -274,6 +274,20 @@ end)
 
 services.offer("snapshot", function() return monitor.snapshot(E) end)
 
+-- The saved looks, read only, as their file holds them: a part at a time, under what an answer may
+-- hold. `from` is where the part starts; `next` where the one after does, when there is more; and
+-- `size` the whole, so a file written between two parts is seen.
+services.offer("looks", function(args)
+	return looks.part(type(args) == "table" and args.from or nil)
+end)
+-- A look saved from an item another plugin keeps (Inventory's), when the player asks it there.
+services.offer("save_look", function(args, call)
+	assert(call.gesture, "a look is saved when the player asks")
+	assert(type(args) == "table" and type(args.look) == "table" and type(args.name) == "string",
+		"save_look takes { name, look }")
+	return looks.save(E, args.name, args.look)
+end, { allow = { "network.dereth.inventory" } })
+
 E.watching = false
 local retry_export
 local function publish(leaving, periodic)

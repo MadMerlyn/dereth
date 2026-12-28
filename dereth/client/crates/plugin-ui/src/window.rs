@@ -48,6 +48,23 @@ const GRIP: f32 = 12.0;
 /// resize it, in layout units.
 const EDGE: f32 = 6.0;
 
+/// The line where a model would be, wrapped and set in the middle of its box.
+fn note(p: &mut Painter<'_>, style: &TextStyle, r: Rect, text: &str) {
+    let lines = p.wrap(style, text, r.w - 8.0 * p.scale);
+    if lines.is_empty() {
+        return;
+    }
+    #[allow(clippy::cast_precision_loss)] // a few lines
+    let n = lines.len() as f32;
+    let tall = (r.h / n).min(16.0 * p.scale);
+    let top = r.y + (r.h - tall * n) / 2.0;
+    #[allow(clippy::cast_precision_loss)]
+    for (i, line) in lines.iter().enumerate() {
+        let row = Rect::new(r.x, top + tall * i as f32, r.w, tall);
+        p.text_in(style, row, Align::Centre, line);
+    }
+}
+
 /// How a window takes the player's size. Either way a window the player sizes has its nodes laid
 /// out again at that size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2049,11 +2066,11 @@ impl PluginUi {
         let style = Self::body_style(ctx);
         let empty = n.text("text");
         let Some(look) = n.props.get("look") else {
-            p.text_in(&style, r, Align::Centre, empty);
+            note(p, &style, r, empty);
             return;
         };
         let Some(look) = ModelLook::from_value(look).filter(|_| self.models) else {
-            p.text_in(&style, r, Align::Centre, "No model");
+            note(p, &style, r, "No model");
             return;
         };
         let screen = Rect::new(0.0, 0.0, p.screen.0, p.screen.1);
@@ -2089,12 +2106,8 @@ impl PluginUi {
                 p.list.push_preview(PreviewSpace::Model, r, screen);
             }
             Turn::Wait => {}
-            Turn::Other => {
-                p.text_in(&style, r, Align::Centre, "Shown elsewhere");
-            }
-            Turn::Failed => {
-                p.text_in(&style, r, Align::Centre, "No model");
-            }
+            Turn::Other => note(p, &style, r, "Shown elsewhere"),
+            Turn::Failed => note(p, &style, r, "No model"),
         }
     }
 

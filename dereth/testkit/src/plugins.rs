@@ -5378,6 +5378,14 @@ impl PluginRun {
         }
     }
 
+    /// Give object `id` the setup its model is drawn from, at its own size.
+    pub fn shape(&mut self, id: u32, setup: u32) {
+        if let Some(w) = self.objects.world.weenie_mut(ObjectId(id)) {
+            w.model.setup = setup;
+            w.model.scale = 1.0;
+        }
+    }
+
     /// Select object `id`, as a click in the world does.
     pub fn select(&mut self, id: u32) {
         self.objects.world.selected = Some(ObjectId(id));

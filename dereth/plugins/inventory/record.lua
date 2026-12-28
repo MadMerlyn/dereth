@@ -10,11 +10,15 @@
 --   <one line an item: the fields of FIELDS, the ratings, then a field a spell>
 --   end <count of items>      the file is whole only with this line
 --
+-- A list with any item's look (look.lua) is "dereth-inventory 2" instead: after the header comes
+-- "looks <count>" and each look once, a line each, and each item has one more field after FIELDS,
+-- the number of its look (empty for none). Both versions are read.
+--
 -- Fields are separated by tabs; a tab, a line break or a % inside one is written %XX.
 
 local R = {}
 
-local MAGIC = "dereth-inventory 1"
+local MAGIC, WITH_LOOKS = "dereth-inventory 1", "dereth-inventory 2"
 -- The items taken between two calls of `pause`.
 local SHARE = 25
 
@@ -60,7 +64,8 @@ function R.path(world, name)
 	return R.folder(world) .. safe("c-", string.lower(name)) .. ".txt"
 end
 
-local function item_line(r, ratings)
+-- `looks` is the number of each look, by its line, when the list keeps them.
+local function item_line(r, ratings, looks)
 	local rq = r.rq or {}
 	local out = {}
 	for i, f in ipairs(FIELDS) do
@@ -82,6 +87,9 @@ local function item_line(r, ratings)
 			out[i] = escape(v)
 		end
 	end
+	if looks then
+		table.insert(out, r.lk and tostring(looks[r.lk]) or "")
+	end
 	for _, rt in ipairs(ratings) do
 		local v = r.r and r.r[rt[2]]
 		table.insert(out, v and tostring(v) or "")
@@ -96,10 +104,25 @@ end
 -- then, for a task to sleep in.
 function R.encode(rec, ratings, pause)
 	local items = rec.items or {}
-	local out = { MAGIC, escape(rec.name), escape(rec.world), tostring(rec.at or 0),
-		rec.level and tostring(rec.level) or "", rec.forgotten and "1" or "0" }
+	-- Each look once, in the order the items first have it.
+	local lines, number = {}, {}
+	for _, r in ipairs(items) do
+		if r.lk and not number[r.lk] then
+			table.insert(lines, r.lk)
+			number[r.lk] = #lines
+		end
+	end
+	local looks = #lines > 0 and number or nil
+	local out = { looks and WITH_LOOKS or MAGIC, escape(rec.name), escape(rec.world),
+		tostring(rec.at or 0), rec.level and tostring(rec.level) or "", rec.forgotten and "1" or "0" }
+	if looks then
+		table.insert(out, "looks\t" .. #lines)
+		for _, line in ipairs(lines) do
+			table.insert(out, line)
+		end
+	end
 	for i, r in ipairs(items) do
-		table.insert(out, item_line(r, ratings))
+		table.insert(out, item_line(r, ratings, looks))
 		if pause and i % SHARE == 0 then
 			pause()
 		end
@@ -109,9 +132,11 @@ function R.encode(rec, ratings, pause)
 	return table.concat(out, "\n")
 end
 
-local function item(line, ratings)
+-- `looks` are the list's look lines, when it keeps them.
+local function item(line, ratings, looks)
 	local f = string.split(line, "\t")
-	if #f < #FIELDS + #ratings then
+	local own = looks and 1 or 0
+	if #f < #FIELDS + own + #ratings then
 		return nil
 	end
 	local r = {}
@@ -131,14 +156,17 @@ local function item(line, ratings)
 		r.rq = { t = r.rqt, s = r.rqs, d = r.rqd }
 	end
 	r.rqt, r.rqs, r.rqd = nil, nil, nil
+	if looks then
+		r.lk = looks[tonumber(f[#FIELDS + 1])]
+	end
 	for i, rt in ipairs(ratings) do
-		local v = tonumber(f[#FIELDS + i])
+		local v = tonumber(f[#FIELDS + own + i])
 		if v ~= nil then
 			r.r = r.r or {}
 			r.r[rt[2]] = v
 		end
 	end
-	for i = #FIELDS + #ratings + 1, #f do
+	for i = #FIELDS + own + #ratings + 1, #f do
 		r.sp = r.sp or {}
 		table.insert(r.sp, unescape(f[i]))
 	end
@@ -153,15 +181,25 @@ function R.peek(text)
 		"^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)\n([01])\n")
 	-- Only the tail is matched: a pattern tried all along a long text is slow.
 	local count = tonumber(string.match(string.sub(text, -24), "\nend\t(%d+)\n$"))
-	if magic ~= MAGIC or name == "" or tonumber(at) == nil or count == nil then
+	if (magic ~= MAGIC and magic ~= WITH_LOOKS) or name == "" or tonumber(at) == nil or count == nil then
 		return nil
 	end
-	-- Six lines before the items, the last, and the nothing after its line break.
-	if #string.split(text, "\n") ~= count + 8 then
+	-- Six lines before the items (and the looks, when kept), the last, and the nothing after its
+	-- line break.
+	local head = 6
+	if magic == WITH_LOOKS then
+		local looks = tonumber(string.match(text,
+			"^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nlooks\t(%d+)\n"))
+		if looks == nil then
+			return nil
+		end
+		head = 7 + looks
+	end
+	if #string.split(text, "\n") ~= head + count + 2 then
 		return nil
 	end
 	return { name = unescape(name), world = unescape(world), at = tonumber(at), level = tonumber(level),
-		count = count, forgotten = forgotten == "1" or nil }
+		count = count, forgotten = forgotten == "1" or nil, head = head }
 end
 
 -- The record a whole file holds, with its items, or nil.
@@ -171,14 +209,21 @@ function R.decode(text, ratings, pause)
 		return nil
 	end
 	local lines = string.split(text, "\n")
+	local looks = nil
+	if rec.head > 6 then
+		looks = {}
+		for i = 8, rec.head do
+			table.insert(looks, lines[i])
+		end
+	end
 	rec.items = {}
-	for i = 7, #lines - 2 do
-		local r = item(lines[i], ratings)
+	for i = rec.head + 1, #lines - 2 do
+		local r = item(lines[i], ratings, looks)
 		if r == nil then
 			return nil
 		end
 		table.insert(rec.items, r)
-		if pause and i % SHARE == 0 then
+		if pause and #rec.items % SHARE == 0 then
 			pause()
 		end
 	end

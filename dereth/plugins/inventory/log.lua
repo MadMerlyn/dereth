@@ -14,6 +14,7 @@
 -- appraised, four a second, so its record is whole.
 
 local R = require("record")
+local K = require("look")
 
 local L = {}
 
@@ -70,6 +71,10 @@ function L.entry(item, where)
 		b = item.burden or ints[P.BURDEN],
 		loc = ints[P.LOCATIONS] or item:int(VALID_LOCATIONS),
 	}
+	-- What it is drawn from: its model is shown from this, and its colors compared.
+	if host.has("ui.model") then
+		r.lk = K.encode(items.model(item.id))
+	end
 	local wk = item.workmanship or ints[P.WORK]
 	if wk ~= nil then
 		r.wk = math.floor(wk * 100 + 0.5) / 100
