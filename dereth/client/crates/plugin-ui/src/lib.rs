@@ -53,6 +53,7 @@ pub mod bar;
 pub mod host;
 pub mod layer;
 pub mod marks;
+pub mod model;
 pub mod skin;
 pub mod window;
 

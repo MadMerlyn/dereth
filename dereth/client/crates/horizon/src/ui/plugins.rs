@@ -184,7 +184,7 @@ impl PluginSeat {
             .chain(drawn.windows.iter().map(|w| &w.2))
             .chain(std::iter::once(&drawn.top))
         {
-            p.list.quads.extend(list.quads.iter().copied());
+            p.list.append(list);
         }
         if drawn
             .hits

@@ -219,6 +219,8 @@ pub struct HorizonFrontEnd {
     creation_palettes: dereth_scene::preview::PaletteSetCache,
     /// What the paper doll was dressed from: the player's setup and look.
     doll_built: Option<(dereth_primitives::DataId, dereth_animation::parts::ObjDesc)>,
+    /// The item model a plugin's window shows.
+    model_preview: crate::model::ModelPreview,
     /// How each character looked when it last stood in the world, for character select.
     looks: crate::looks::Looks,
     /// The look of the character selected on character select, when one is remembered.
@@ -299,6 +301,7 @@ impl HorizonFrontEnd {
             creation_built: None,
             creation_palettes: dereth_scene::preview::PaletteSetCache::default(),
             doll_built: None,
+            model_preview: crate::model::ModelPreview::default(),
             looks,
             lobby_look: None,
             keys: None,
@@ -1564,6 +1567,13 @@ impl HorizonFrontEnd {
             .into_iter()
             .flatten()
             .collect();
+        let model = self
+            .list
+            .previews
+            .iter()
+            .find(|p| p.space == dereth_client_contract::overlay::PreviewSpace::Model)
+            .map(|p| p.full);
+        self.model_preview.update(cx, model, dt);
         self.overlay
             .compose(cx.present_mut(), &art, &self.list, portal, &spaces);
     }
@@ -1926,6 +1936,9 @@ impl HorizonFrontEnd {
     /// The plugins this frame, as the host has them: their windows, HUDs, bar and marks.
     pub fn set_plugins(&mut self, frame: crate::ui::plugins::PluginFrame) {
         self.ui.windows.plugins.frame = frame;
+        // Horizon draws item models, in its own windows and in the screens before the world.
+        self.ui.windows.plugins.ui.models = true;
+        self.ui.windows.plugins.layer.ui.models = true;
     }
 
     /// The game's panels the plugins hide or move this frame ([`crate::retail_ui`]).
@@ -2080,6 +2093,7 @@ impl HorizonFrontEnd {
         // Another interface may have dressed the shared preview spaces with its own models.
         self.creation_built = None;
         self.doll_built = None;
+        self.model_preview.forget();
     }
 
     /// Chat lines the interface missed while another was shown, or the history a switch hands

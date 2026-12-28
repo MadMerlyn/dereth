@@ -2880,6 +2880,11 @@ impl HostCalls for Call<'_, '_> {
                     .with("left", i64::try_from(left).unwrap_or(0))
                     .with("problems", problems))
             }
+            "items.model" => {
+                let item = arg_id(args, 0)?;
+                Ok(crate::looks::model(self.frame(op)?.world, item)
+                    .map_or(Value::Nil, |m| m.to_value()))
+            }
             "items.look" => {
                 let item = arg_id(args, 0)?;
                 let areas = crate::looks::areas(self.frame(op)?.world, item);

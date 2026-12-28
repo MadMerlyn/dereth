@@ -376,7 +376,7 @@ end
 local window_meta = { __index = window_methods }
 
 api.ui = {}
-for _, kind in ipairs({ "row", "column", "group", "separator", "label", "button", "toggle", "meter", "list", "image", "tabs", "number", "choice", "canvas", "chart", "input", "textbox", "slider", "hotkey" }) do
+for _, kind in ipairs({ "row", "column", "group", "separator", "label", "button", "toggle", "meter", "list", "image", "tabs", "number", "choice", "canvas", "chart", "input", "textbox", "slider", "hotkey", "model" }) do
 	api.ui[kind] = declare(kind)
 end
 api.ui.window = function(t)

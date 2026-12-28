@@ -366,6 +366,16 @@ impl Presentation for SimPresentation {
     fn preview_remove_all_objects(&mut self, id: dereth_client_contract::overlay::PreviewSpace) {
         self.device.preview_remove_all_objects(id)
     }
+    fn preview_set_window(
+        &mut self,
+        id: dereth_client_contract::overlay::PreviewSpace,
+        window: Option<[i32; 4]>,
+    ) {
+        self.device.preview_set_window(id, window)
+    }
+    fn preview_release(&mut self, id: dereth_client_contract::overlay::PreviewSpace) {
+        self.device.preview_release(id)
+    }
     fn preview_add_object(
         &mut self,
         id: dereth_client_contract::overlay::PreviewSpace,

@@ -51,6 +51,8 @@ pub enum NodeKind {
     Slider,
     /// A key the host binds to one of the plugin's commands.
     Hotkey,
+    /// An item's model, from its look.
+    Model,
 }
 
 /// The type a property holds.
@@ -78,6 +80,9 @@ enum PropType {
     Chord,
     /// A share of the room left over: a number from 0 up.
     Grow,
+    /// An item's look, or nil (see [`crate::model`]). Any table is taken: one that is not a look
+    /// shows the placeholder.
+    Look,
     /// A list's columns: each a heading, or `{ title, width, grow, min_width }`.
     Columns,
 }
@@ -119,6 +124,7 @@ impl PropType {
             Self::Color => ty("color"),
             Self::Chord => ty("chord"),
             Self::Grow => ty("number").with("min", 0_i64).with("max", 1_000_i64),
+            Self::Look => ty("look"),
             Self::Columns => ty("columns"),
         }
     }
@@ -139,6 +145,7 @@ impl PropType {
             Self::Color => "a colour, \"#RRGGBB\" or a number 0xRRGGBB",
             Self::Chord => "a key with Ctrl or Alt, as \"Ctrl+Shift+F5\" or \"Alt+K\"",
             Self::Grow => "a number from 0 to 1000",
+            Self::Look => "an item's look, as `items.model` answers it, or nil",
             Self::Columns => "a list of columns, each a heading or `{ title, width, grow, min_width }`",
         }
     }
@@ -186,7 +193,7 @@ pub const HUD_ANCHORS: &[&str] = &[
 ];
 
 impl NodeKind {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Window,
         Self::Hud,
         Self::Row,
@@ -208,6 +215,7 @@ impl NodeKind {
         Self::TextBox,
         Self::Slider,
         Self::Hotkey,
+        Self::Model,
     ];
 
     #[must_use]
@@ -234,6 +242,7 @@ impl NodeKind {
             Self::TextBox => "textbox",
             Self::Slider => "slider",
             Self::Hotkey => "hotkey",
+            Self::Model => "model",
         }
     }
 
@@ -363,6 +372,14 @@ impl NodeKind {
                 W,
                 T,
             ],
+            Self::Model => &[
+                ("look", PropType::Look),
+                ("text", PropType::Text),
+                ("width", PropType::Int),
+                ("height", PropType::Int),
+                ("spin", PropType::Bool),
+                T,
+            ],
             Self::Hotkey => &[
                 ("command", PropType::Text),
                 ("text", PropType::Text),
@@ -412,6 +429,7 @@ impl NodeKind {
             Self::Input => "One line of text the player types; each change is a `ui.changed` event with the text, and a player gesture.",
             Self::TextBox => "Lines of text, wrapped and scrolled; with `editable`, the player types in it and each change is a `ui.changed` event.",
             Self::Slider => "A number the player slides between `min` and `max` in `step`s; a move is a `ui.changed` event with the new value.",
+            Self::Model => "An item's model, `width` by `height` pixels, from its `look` (`items.model`), turning by itself unless `spin = false`; a drag across it turns it. `text` stands in it where there is no look, and with neither it takes no room. One model is drawn at a time, the newest; another shows a placeholder, as does a host without `ui.model`.",
             Self::Hotkey => "A key the host binds to one of the plugin's commands (`command`, a line as typed after the `/`): pressing it runs the command as if typed, a player gesture. `key` is the key asked for, with Ctrl or Alt; the host owns the actual key.",
         }
     }
@@ -729,6 +747,7 @@ fn check_prop(kind: NodeKind, name: &str, v: &Value) -> Result<(), UiError> {
         PropType::Drawing => crate::draw::commands(v).is_ok(),
         PropType::Series => crate::draw::chart_commands(v, None, None, false, 10.0, 10.0).is_ok(),
         PropType::Color => crate::draw::color(v).is_ok(),
+        PropType::Look => v.is_nil() || v.as_map().is_some() || v.as_list().is_some(),
         PropType::Chord => v.as_str().is_some_and(|s| chord(s).is_some()),
         PropType::Grow => v.as_f64().is_some_and(|g| (0.0..=1000.0).contains(&g)),
         PropType::Columns => v.as_list().is_some_and(|l| l.iter().all(column_reads)),
@@ -858,6 +877,23 @@ impl UiNode {
     pub fn pixel_size(&self) -> (i64, i64) {
         let get = |k: &str, d: i64| self.props.get(k).and_then(Value::as_i64).unwrap_or(d);
         (get("width", 160), get("height", 80))
+    }
+
+    /// A model node's room, `width` by `height` pixels (160 by 160 unless it says): none at all
+    /// with neither a look nor a `text` to show.
+    #[must_use]
+    pub fn model_size(&self) -> (i64, i64) {
+        if !self.props.contains_key("look") && self.text("text").is_empty() {
+            return (0, 0);
+        }
+        let get = |k: &str| {
+            self.props
+                .get(k)
+                .and_then(Value::as_i64)
+                .unwrap_or(160)
+                .clamp(1, 1024)
+        };
+        (get("width"), get("height"))
     }
 
     /// Whether this is a canvas that fits its drawing to the room it is given (`fit = true`).

@@ -13,13 +13,16 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use dereth_client_contract::overlay::PreviewSpace;
 use dereth_plugin_api::layout::{self, Laid, Measure, Metrics, Want};
+use dereth_plugin_api::model::ModelLook;
 use dereth_plugin_api::{NodeKind, UiNode, Value};
 use dereth_ui_kit::art::{Family, TexId};
 use dereth_ui_kit::draw::{Argb, Rect};
 use dereth_ui_kit::paint::{Align, Painter, TextStyle};
 use dereth_ui_kit::widgets::{self as kit, Ctx, WindowState};
 
+use crate::model::Turn;
 use crate::{Input, WindowView};
 
 /// How long the pointer rests on a control before its tooltip shows, in seconds.
@@ -236,6 +239,11 @@ pub struct PluginUi {
     /// The canvas the player is dragging across, `(plugin, window, node)`, and where the pointer
     /// was at the last frame, in screen pixels.
     canvas_drag: Option<(CanvasKey, (f32, f32))>,
+    /// Whether the interface drawing these windows draws item models ([`crate::model`]); without
+    /// it a `model` node shows its placeholder.
+    pub models: bool,
+    /// The model the player is dragging round, by its node's id, and where the pointer was.
+    model_drag: Option<(u32, f32)>,
     /// How many canvas and chart drawings have been made, for the tests.
     #[cfg(test)]
     pub(crate) drawings_made: usize,
@@ -1360,6 +1368,10 @@ impl PluginUi {
                 }
                 self.drawing(p, view, n, id, r);
             }
+            NodeKind::Model => {
+                self.model(p, ctx, view, n, id, r);
+                self.tip(ctx, n, id, r);
+            }
             NodeKind::Image => {
                 self.image(p, ctx, view, n, r);
                 self.tip(ctx, n, id, r);
@@ -2016,6 +2028,73 @@ impl PluginUi {
         if (mx, my) != (lx, ly) {
             self.inputs.push(input(&key, 0.0, (mx - lx, my - ly)));
             self.canvas_drag = Some((key, (mx, my)));
+        }
+    }
+
+    /// A model node: its ground, and over it the item's model where this node has it
+    /// ([`crate::model`]), else a placeholder. A drag across it turns it, in a window.
+    fn model(
+        &mut self,
+        p: &mut Painter<'_>,
+        ctx: &mut Ctx<'_>,
+        view: &WindowView,
+        n: &UiNode,
+        id: u32,
+        r: Rect,
+    ) {
+        if r.w < 1.0 || r.h < 1.0 {
+            return;
+        }
+        p.fill(r, p.art.palette().list_ground);
+        let style = Self::body_style(ctx);
+        let empty = n.text("text");
+        let Some(look) = n.props.get("look") else {
+            p.text_in(&style, r, Align::Centre, empty);
+            return;
+        };
+        let Some(look) = ModelLook::from_value(look).filter(|_| self.models) else {
+            p.text_in(&style, r, Align::Centre, "No model");
+            return;
+        };
+        let screen = Rect::new(0.0, 0.0, p.screen.0, p.screen.1);
+        // Only a node some of which shows asks for the model.
+        let shows = dereth_ui_kit::draw::current_clip()
+            .map_or(Some(r), |c| r.intersect(&c))
+            .and_then(|s| s.intersect(&screen))
+            .is_some_and(|s| s.w >= 1.0 && s.h >= 1.0);
+        if !shows {
+            return;
+        }
+        let mut drag = 0.0;
+        if view.tree.kind == NodeKind::Window {
+            let x = ctx.input.mouse.0;
+            if ctx.input.clicked(&r) {
+                self.model_drag = Some((id, x));
+            }
+            if let Some((held, last)) = self.model_drag {
+                if held == id {
+                    if ctx.input.down[0] {
+                        drag = f64::from((x - last) / p.scale.max(0.01));
+                        self.model_drag = Some((id, x));
+                    } else {
+                        self.model_drag = None;
+                    }
+                }
+            }
+        }
+        let spin = n.props.get("spin").and_then(Value::as_bool) != Some(false)
+            && self.model_drag.is_none_or(|(held, _)| held != id);
+        match crate::model::claim(id, look, spin, drag, ctx.time) {
+            Turn::Show => {
+                p.list.push_preview(PreviewSpace::Model, r, screen);
+            }
+            Turn::Wait => {}
+            Turn::Other => {
+                p.text_in(&style, r, Align::Centre, "Shown elsewhere");
+            }
+            Turn::Failed => {
+                p.text_in(&style, r, Align::Centre, "No model");
+            }
         }
     }
 

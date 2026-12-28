@@ -191,6 +191,75 @@ pub fn parts_bounding_box(
 // The character-generation update tail that dresses the preview model
 // =================================================================================================
 
+/// The clip-space change that draws, into viewport `shown`, the part of the picture framed over
+/// `window` (`[x, y, width, height]`) that falls there.
+#[must_use]
+pub fn crop(window: [i32; 4], shown: dereth_render::camera::Viewport) -> glam::Mat4 {
+    #[allow(clippy::cast_precision_loss)] // pixel extents
+    let [x, y, w, h] = window.map(|v| v as f32);
+    #[allow(clippy::cast_precision_loss)]
+    let (sx, sy, sw, sh) = (
+        shown.x as f32,
+        shown.y as f32,
+        shown.width.max(1) as f32,
+        shown.height.max(1) as f32,
+    );
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    // The middle of what shows, in the whole picture's clip space (y up).
+    let cx = -1.0 + 2.0 * (sx - x + sw / 2.0) / w;
+    let cy = 1.0 - 2.0 * (sy - y + sh / 2.0) / h;
+    let (kx, ky) = (w / sw, h / sh);
+    glam::Mat4::from_translation(glam::Vec3::new(-cx * kx, -cy * ky, 0.0))
+        * glam::Mat4::from_scale(glam::Vec3::new(kx, ky, 1.0))
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::crop;
+    use dereth_render::camera::Viewport;
+
+    fn viewport(x: u32, y: u32, width: u32, height: u32) -> Viewport {
+        Viewport {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Where clip-space `(x, y)` of the matrix's output lands on screen, in viewport `v`.
+    fn pixel(m: glam::Mat4, v: Viewport, x: f32, y: f32) -> (f32, f32) {
+        let p = m * glam::Vec4::new(x, y, 0.5, 1.0);
+        (
+            v.x as f32 + (p.x / p.w + 1.0) / 2.0 * v.width as f32,
+            v.y as f32 + (1.0 - p.y / p.w) / 2.0 * v.height as f32,
+        )
+    }
+
+    /// The whole picture's points stay where they were, whatever part of its box shows: here the
+    /// box reaches 50 pixels above the screen and its left half is clipped away.
+    #[test]
+    fn a_cropped_picture_keeps_every_point_where_it_was() {
+        let window = [100, -50, 200, 100];
+        let shown = viewport(200, 0, 100, 50);
+        let m = crop(window, shown);
+        for (x, y) in [(0.0_f32, 0.0_f32), (1.0, -1.0), (0.5, -0.5), (-1.0, 1.0)] {
+            let want = (100.0 + (x + 1.0) * 100.0, -50.0 + (1.0 - y) * 50.0);
+            let got = pixel(m, shown, x, y);
+            assert!(
+                (got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3,
+                "({x}, {y}) is at {got:?}, not {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_wholly_shown_is_not_changed() {
+        let m = crop([10, 20, 64, 32], viewport(10, 20, 64, 32));
+        assert!(m.abs_diff_eq(glam::Mat4::IDENTITY, 1e-6), "{m:?}");
+    }
+}
+
 use std::collections::BTreeMap;
 
 use dereth_animation::parts::{AnimPartChange, ObjDesc, PaletteRange, TextureMapChange};
@@ -783,7 +852,7 @@ mod imp {
     use dereth_dat::RetailDatStore;
     use dereth_primitives::{DataId, Frame, Quat, Vec3};
     use dereth_render::camera::{compute_aspect_for_viewport, view_distance_override, Viewport};
-    use dereth_render::device::{Gpu, PerFrameConstants};
+    use dereth_render::device::{hlsl_matrix, Gpu, PerFrameConstants};
     use dereth_render::{DrawConstants, RenderError, ViewParams};
     use dereth_world_render::creature_mode::{CreatureMode, PreviewProjection};
     use dereth_world_render::lighting::LightType;
@@ -911,6 +980,9 @@ mod imp {
         clock: f64,
         /// One mesh per emitter graphics object its objects' emitters draw, as the world keeps.
         particle_gfx: crate::particles::ParticleGeometry,
+        /// The whole box the camera frames, where the space is drawn into only part of it
+        /// ([`Self::set_window`]).
+        window: Option<[i32; 4]>,
     }
 
     // `BakeCache` and `DatAnimAssets` are decode memos with no `Debug`, which is why this is
@@ -942,7 +1014,23 @@ mod imp {
                 assets,
                 clock: 0.0,
                 particle_gfx: crate::particles::ParticleGeometry::default(),
+                window: None,
             }
+        }
+
+        /// Frame the box `[x, y, width, height]` (back-buffer pixels, which may reach off the
+        /// screen) whatever part of it [`Self::draw`] is given; `None` frames that rectangle.
+        pub fn set_window(&mut self, window: Option<[i32; 4]>) {
+            self.window = window;
+        }
+
+        /// Empty the space and hand back every texture uploaded for it.
+        pub fn release(&mut self, gpu: &mut Gpu) {
+            self.objects.clear();
+            // The emitters' meshes hold links into the same cache, released with it.
+            let _ = self.particle_gfx.take_textures();
+            crate::world_scene::release_bake_cache(&mut self.cache, gpu);
+            crate::world_scene::release_bake_cache(&mut self.look_cache, gpu);
         }
 
         /// Whether the space dresses its objects from `assets`.
@@ -1312,14 +1400,13 @@ mod imp {
             }
             // Compute the viewport aspect ratio from the element's rectangle, not
             // on the back buffer: a tall preview panel is a tall frustum.
+            let [_, _, framed_w, framed_h] =
+                self.window
+                    .unwrap_or([0, 0, rect.width as i32, rect.height as i32]);
+            let (framed_w, framed_h) = (framed_w.max(1) as f32, framed_h.max(1) as f32);
             let display_ar = dereth_render::camera::AspectPreference::Normal
-                .display_aspect_ratio(rect.width as f32, rect.height as f32);
-            let aspect = compute_aspect_for_viewport(
-                rect.width as f32,
-                rect.height as f32,
-                display_ar,
-                false,
-            );
+                .display_aspect_ratio(framed_w, framed_h);
+            let aspect = compute_aspect_for_viewport(framed_w, framed_h, display_ar, false);
             let (fov, vdist) = match self.mode.projection(world_view_distance, world_fov, aspect) {
                 PreviewProjection::FovRadians(f) => (f, None),
                 PreviewProjection::ViewDistance(d) => (self.mode.fov_radians, Some(d)),
@@ -1343,7 +1430,14 @@ mod imp {
             gpu.clear_depth(rect);
             let r = gpu.with_preview_sharp(self.mode.use_sharp_mode, |gpu| {
                 view_distance_override::with(vdist, || {
-                    let per_frame = PerFrameConstants::from_view(&view);
+                    let mut per_frame = PerFrameConstants::from_view(&view);
+                    if let Some(window) = self.window {
+                        per_frame.view_proj = hlsl_matrix(
+                            super::crop(window, rect)
+                                * dereth_render::camera::projection(&view)
+                                * view.view,
+                        );
+                    }
                     self.draw_objects(gpu, &per_frame)
                 })
             });

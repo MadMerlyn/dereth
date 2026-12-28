@@ -16,6 +16,8 @@ pub enum HostCapability {
     UiHud,
     /// Icons from the game's data by id.
     UiIcons,
+    /// An item's model drawn in a `model` node of a window or a HUD.
+    UiModel,
     /// Markers and labels on objects or positions in the world.
     OverlayWorld,
     /// A direction arrow toward a target.
@@ -77,11 +79,12 @@ pub enum HostCapability {
 }
 
 impl HostCapability {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Core,
         Self::UiWindow,
         Self::UiHud,
         Self::UiIcons,
+        Self::UiModel,
         Self::OverlayWorld,
         Self::OverlayArrow,
         Self::OverlayRadar,
@@ -119,6 +122,7 @@ impl HostCapability {
             Self::UiWindow => "ui.window",
             Self::UiHud => "ui.hud",
             Self::UiIcons => "ui.icons",
+            Self::UiModel => "ui.model",
             Self::OverlayWorld => "overlay.world",
             Self::OverlayArrow => "overlay.arrow",
             Self::OverlayRadar => "overlay.radar",
@@ -163,7 +167,7 @@ impl HostCapability {
             Self::UiImmediate | Self::UiImmediateText => ApiVersion::new(0, 8),
             Self::AudioPlay => ApiVersion::new(0, 11),
             Self::Status => ApiVersion::new(0, 16),
-            Self::NavSit => ApiVersion::new(0, 17),
+            Self::NavSit | Self::UiModel => ApiVersion::new(0, 17),
             Self::WorldPicks
             | Self::UiCamera
             | Self::WorldLight
@@ -202,6 +206,7 @@ impl HostCapability {
         matches!(
             self,
             Self::UiIcons
+                | Self::UiModel
                 | Self::OverlayWorld
                 | Self::OverlayArrow
                 | Self::OverlayRadar
@@ -250,6 +255,10 @@ impl HostCapability {
             Self::UiWindow => "Declared windows.",
             Self::UiHud => "Always-on-screen declared HUDs.",
             Self::UiIcons => "Icons from the game's data by id.",
+            Self::UiModel => {
+                "An item's model in a `model` node, drawn from the player's own game files, one at \
+                 a time. An interface or host that cannot draw it shows the node's placeholder."
+            }
             Self::OverlayWorld => "Markers and labels on objects or positions in the world.",
             Self::OverlayArrow => "A direction arrow toward a target.",
             Self::OverlayRadar => "Extra radar blips.",

@@ -6,6 +6,8 @@
 //! Cohesive child modules share the scene records without changing resource ownership.
 
 #[cfg(gpu)]
+pub(crate) use imp::release_bake_cache;
+#[cfg(gpu)]
 pub use imp::*;
 
 #[cfg(gpu)]

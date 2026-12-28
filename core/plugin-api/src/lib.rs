@@ -28,6 +28,7 @@ pub mod event;
 pub mod game;
 pub mod layout;
 pub mod manifest;
+pub mod model;
 pub mod permission;
 pub mod policy;
 pub mod schema;

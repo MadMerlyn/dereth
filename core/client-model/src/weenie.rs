@@ -98,6 +98,20 @@ fn object_plural_of(singular: &str) -> String {
     }
 }
 
+/// What an object is drawn from, apart from its dyes: the setup record, its size, and the changes
+/// its description makes to the setup.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Model {
+    /// The setup record, 0 where no description has named one.
+    pub setup: u32,
+    /// The object's scale, 0 where no description has named a setup.
+    pub scale: f32,
+    /// The palette the dyes are laid over, 0 with no dyes.
+    pub palette: u32,
+    pub textures: Vec<dereth_protocol::types::TextureMapChange>,
+    pub parts: Vec<dereth_protocol::types::AnimPartChange>,
+}
+
 /// The game half of the object triple.
 ///
 /// The physics half belongs to the physics side and is referenced only by the `has_phys_obj`
@@ -109,6 +123,9 @@ pub struct Weenie {
     pub pwd: PublicWeenieDesc,
     /// The dyes of the object's description: each palette and the area it is laid over.
     pub palettes: Vec<dereth_protocol::types::Subpalette>,
+    /// What the object is drawn from. Kept here as well as for what stands in the world, so an
+    /// item in a pack can be drawn.
+    pub model: Model,
     /// The object has been declared valid.
     pub valid: bool,
     /// `awaiting_authentication`: the object-description request's "already asked" latch.
@@ -170,6 +187,22 @@ impl Weenie {
         Self {
             id,
             ..Self::default()
+        }
+    }
+
+    /// Take a new description's dyes, texture changes and part changes, which replace the old.
+    pub fn dress(&mut self, objdesc: &dereth_protocol::types::ObjDesc) {
+        self.palettes.clone_from(&objdesc.subpalettes);
+        self.model.palette = objdesc.palette_id;
+        self.model.textures.clone_from(&objdesc.texture_changes);
+        self.model.parts.clone_from(&objdesc.anim_part_changes);
+    }
+
+    /// Take the setup and scale a physics description names; one naming no setup keeps both.
+    pub fn shape(&mut self, physics: &dereth_protocol::types::PhysicsDesc) {
+        if let Some(setup) = physics.setup_id {
+            self.model.setup = setup;
+            self.model.scale = physics.object_scale.unwrap_or(1.0);
         }
     }
 

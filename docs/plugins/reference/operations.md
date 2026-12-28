@@ -62,7 +62,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `status` | `status.publish`, `status.read`, `status.read_all`, `status.subscribe`, `status.unsubscribe` |
 | `policy` | `policy.info` |
 | `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine`, `loot.check`, `loot.prepare`, `loot.set_looks`, `loot.looks`, `loot.save_look`, `loot.remove_look`, `loot.test_look` |
-| `items` | `items.look` |
+| `items` | `items.look`, `items.model` |
 | `permissions` | `permissions.activation`, `permissions.has` |
 | `world` | `world.find`, `world.selection`, `world.light_floor`, `world.light` |
 | `audio` | `audio.play` |
@@ -70,7 +70,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-132 operations in 37 namespaces.
+133 operations in 37 namespaces.
 
 ## `console`
 
@@ -1020,6 +1020,14 @@ How far an item is from a saved look, and whether the default rule takes it; nul
 An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.
 
 - WIT: `items-look: func(object: s64) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+### `items.model`
+
+What a `model` node draws an item from: its setup, scale, palette, dyes, texture changes and part changes, as ids in the game's files; null when the client does not know its model.
+
+- WIT: `items-model: func(object: s64) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))
 - Added in: API 0.17
 

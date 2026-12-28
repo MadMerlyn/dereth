@@ -1964,6 +1964,10 @@ impl<H: Host> ClientShell<H> {
         if let Some(ui) = self.horizon.ui.as_mut() {
             ui.suspend();
         }
+        // The plugins' item model is Horizon's own: it goes with it.
+        dereth_plugin_ui::model::reset();
+        cx.present_mut()
+            .preview_release(dereth_client_contract::overlay::PreviewSpace::Model);
         if let Some(input) = self.shared.input.as_mut() {
             cx.accept_actions(input.release_actions());
             input.set_text_mode(false);

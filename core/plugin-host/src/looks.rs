@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use dereth_assets::material::Palette;
 use dereth_assets::Decode;
 use dereth_client_model::World;
+use dereth_plugin_api::model::ModelLook;
 use dereth_primitives::num::math;
 use dereth_primitives::{DataId, ObjectId};
 
@@ -45,6 +46,31 @@ pub fn areas(world: &World, item: ObjectId) -> Vec<Area> {
             })
             .collect()
     })
+}
+
+/// What `item` is drawn from, or `None` where no description has named its setup.
+#[must_use]
+pub fn model(world: &World, item: ObjectId) -> Option<ModelLook> {
+    let w = world.weenie(item)?;
+    let m = &w.model;
+    let look = ModelLook {
+        setup: m.setup,
+        scale: m.scale,
+        palette: m.palette,
+        colors: w
+            .palettes
+            .iter()
+            .map(|s| (s.sub_id, s.offset, s.num_colors))
+            .collect(),
+        textures: m
+            .textures
+            .iter()
+            .map(|c| (c.part_index, c.old_tex_id, c.new_tex_id))
+            .collect(),
+        parts: m.parts.iter().map(|c| (c.part_index, c.part_id)).collect(),
+    };
+    // Only what would read back: a scale or an id the node would refuse is no look.
+    ModelLook::from_value(&look.to_value())
 }
 
 /// The colours read so far, each palette's over an area worked out once.

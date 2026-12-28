@@ -365,6 +365,7 @@ impl DesktopPlugins {
                 HostCapability::NetHttp,
                 HostCapability::Messages,
                 HostCapability::UiIcons,
+                HostCapability::UiModel,
                 HostCapability::RetailUi,
                 HostCapability::GameData,
                 HostCapability::CraftRecipes,

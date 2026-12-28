@@ -4,7 +4,7 @@ use super::*;
 
 /// Hand back every texture a surface cache holds, one release per slot it owns, and empty it.
 /// Returns how many were released.
-pub(super) fn release_bake_cache(cache: &mut BakeCache, gpu: &mut Gpu) -> u32 {
+pub(crate) fn release_bake_cache(cache: &mut BakeCache, gpu: &mut Gpu) -> u32 {
     let mut n = 0;
     // ORDER-OK: every slot is released exactly once and no release can affect another.
     for slot in cache.by_slot.keys() {

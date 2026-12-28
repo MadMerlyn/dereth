@@ -510,6 +510,12 @@ impl Writer {
                 self.bind(name, n, Binding::Tabs);
             }
             NodeKind::Separator => {}
+            // No model is drawn here: its text stands where it would be.
+            NodeKind::Model => {
+                if size.0 > 0.0 && size.1 > 0.0 {
+                    self.control("StaticText", name, at, size, "", text_state(n.text("text")));
+                }
+            }
             NodeKind::Label => {
                 self.control("StaticText", name, at, size, "", text_state(n.text("text")));
             }

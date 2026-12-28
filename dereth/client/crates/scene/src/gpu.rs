@@ -923,6 +923,13 @@ mod imp {
             true
         }
 
+        /// Drop a preview space and hand back the textures uploaded for it.
+        pub fn release_preview(&mut self, id: PreviewId) {
+            if let Some(mut space) = self.previews.remove(&id) {
+                space.release(&mut self.gpu);
+            }
+        }
+
         /// The space, for a consumer that wants to move its camera or read its frame counter.
         #[must_use]
         pub fn preview(&self, id: PreviewId) -> Option<&crate::preview::PreviewSpace> {

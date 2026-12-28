@@ -115,6 +115,8 @@ pub enum PreviewSpace {
     PaperDoll,
     /// The examination portrait.
     Examine,
+    /// The item a plugin's `model` node shows.
+    Model,
     /// A tool's own, which no game screen draws: the world builder's look at one object.
     Tool,
 }

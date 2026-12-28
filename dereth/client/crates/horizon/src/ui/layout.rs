@@ -68,6 +68,7 @@ impl Placement {
 pub struct Open {
     name: String,
     first_quad: usize,
+    first_preview: usize,
     mouse: (f32, f32),
     occluders: Option<Vec<Rect>>,
     /// How many drop places there were before it, and whether something was already in hand.
@@ -256,6 +257,7 @@ impl HudLayout {
         let mut open = Open {
             name: name.to_owned(),
             first_quad: p.list.quads.len(),
+            first_preview: p.list.previews.len(),
             mouse: ctx.input.mouse,
             occluders: None,
             first_drop: ctx.drops.len(),
@@ -347,6 +349,10 @@ impl HudLayout {
             for q in quads.iter_mut() {
                 q.dst = moved(q.dst);
                 q.clip = q.clip.map(moved);
+            }
+            for m in p.list.previews.iter_mut().skip(open.first_preview) {
+                m.full = moved(m.full);
+                m.shown = moved(m.shown);
             }
             for (r, _) in &mut ctx.drops[open.first_drop..] {
                 *r = moved(*r);

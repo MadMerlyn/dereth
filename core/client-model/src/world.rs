@@ -557,7 +557,8 @@ impl World {
             // enables step 5's desync request and restoration of the old containment. Without it,
             // a dropped item can retain a stale row in its old pack.
             if let Some(w) = self.tables.weenies.get_mut(id) {
-                w.palettes.clone_from(&p.objdesc.subpalettes);
+                w.dress(&p.objdesc);
+                w.shape(&p.physicsdesc);
             }
             let mut notices = crate::RecordingSink::default();
             if let Some(request) =
@@ -630,7 +631,8 @@ impl World {
 
         let mut w = Weenie::new(id);
         w.instance_seq = seq;
-        w.palettes.clone_from(&p.objdesc.subpalettes);
+        w.dress(&p.objdesc);
+        w.shape(&p.physicsdesc);
         let is_player = self.player == Some(id);
         if is_player {
             // Reset the player description: tear down and recreate its qualities.

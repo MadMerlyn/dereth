@@ -558,6 +558,16 @@ pub trait Presentation: std::fmt::Debug {
         degrees: dereth_primitives::Vec3,
     );
     fn preview_remove_all_objects(&mut self, id: PreviewSpace);
+    /// The whole box, `[x, y, width, height]` in back-buffer pixels, that the space's camera
+    /// frames, for a space queued into only the part of it that shows (it may reach off the
+    /// screen); `None` frames whatever rectangle it is queued into.
+    fn preview_set_window(&mut self, id: PreviewSpace, window: Option<[i32; 4]>) {
+        let _ = (id, window);
+    }
+    /// Let go of the space and everything uploaded for it.
+    fn preview_release(&mut self, id: PreviewSpace) {
+        self.preview_remove_all_objects(id);
+    }
     /// Whether the world's objects are drawn with another era's look (`[Render] Objects`), which
     /// the preview spaces' dressed objects wear too.
     fn objects_in_other_look(&self) -> bool {

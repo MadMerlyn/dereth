@@ -2552,6 +2552,29 @@
           }
         },
         {
+          "description": "What a `model` node draws an item from: its setup, scale, palette, dyes, texture changes and part changes, as ids in the game's files; null when the client does not know its model.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "object": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "object"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "items.model"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
           "description": "Give a profile the saved looks its `looks like` rules name; answers the names that are not saved.",
           "properties": {
             "args": {

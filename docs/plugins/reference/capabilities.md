@@ -10,6 +10,7 @@ Every capability a host may offer. A plugin lists the ones it cannot run without
 | `ui.window` | Declared windows. | `ui.clicked`, `ui.closed` |  | API 0.7 or earlier |
 | `ui.hud` | Always-on-screen declared HUDs. |  |  | API 0.7 or earlier |
 | `ui.icons` | Icons from the game's data by id. |  | yes | API 0.7 or earlier |
+| `ui.model` | An item's model in a `model` node, drawn from the player's own game files, one at a time. An interface or host that cannot draw it shows the node's placeholder. |  | yes | API 0.17 |
 | `overlay.world` | Markers and labels on objects or positions in the world. |  | yes | API 0.7 or earlier |
 | `overlay.arrow` | A direction arrow toward a target. |  | yes | API 0.7 or earlier |
 | `overlay.radar` | Extra radar blips. |  | yes | API 0.7 or earlier |

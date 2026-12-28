@@ -139,6 +139,20 @@ pub struct DrawList {
     /// The quads that stand over something in the world, and where it stood when they were
     /// drawn: [`Self::follow`] moves them to where it stands when the world is drawn.
     pub anchored: Vec<Anchored>,
+    /// The preview spaces drawn among the quads ([`Self::push_preview`]).
+    pub previews: Vec<ListPreview>,
+}
+
+/// A preview space drawn at a place among a list's quads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListPreview {
+    pub space: PreviewSpace,
+    /// The whole of its box, which its camera frames: it may reach past what shows.
+    pub full: Rect,
+    /// The part of the box that shows, inside the clip in force when it was pushed.
+    pub shown: Rect,
+    /// It is drawn over the first `at` quads and under the rest.
+    pub at: usize,
 }
 
 /// Which point of an object in the world some quads stand on.
@@ -192,6 +206,7 @@ impl DrawList {
         self.quads.clear();
         self.clips.clear();
         self.anchored.clear();
+        self.previews.clear();
         CLIP.with(|c| c.set(None));
     }
 
@@ -290,6 +305,39 @@ impl DrawList {
     pub fn pop_clip(&mut self) {
         self.clips.pop();
         CLIP.with(|c| c.set(self.clips.last().copied()));
+    }
+
+    /// Draw preview `space` into `full` here: over what is drawn so far and under what comes
+    /// after, cut to the clip in force and to `screen`. Answers whether any of it shows.
+    pub fn push_preview(&mut self, space: PreviewSpace, full: Rect, screen: Rect) -> bool {
+        let shown = self
+            .clips
+            .last()
+            .map_or(Some(full), |c| full.intersect(c))
+            .and_then(|r| r.intersect(&screen))
+            .filter(|r| r.w >= 1.0 && r.h >= 1.0);
+        let Some(shown) = shown else {
+            return false;
+        };
+        let at = self.quads.len();
+        self.previews.push(ListPreview {
+            space,
+            full,
+            shown,
+            at,
+        });
+        true
+    }
+
+    /// Draw all of `other` after this list.
+    pub fn append(&mut self, other: &Self) {
+        let from = self.quads.len();
+        self.quads.extend(other.quads.iter().copied());
+        self.previews
+            .extend(other.previews.iter().map(|p| ListPreview {
+                at: p.at + from,
+                ..*p
+            }));
     }
 
     /// How many quads are in the list so far: where something drawn between them goes.
@@ -544,6 +592,7 @@ impl Overlay {
             });
         }
         let mut spaces: Vec<(PreviewSpace, Rect, usize)> = spaces.to_vec();
+        spaces.extend(list.previews.iter().map(|p| (p.space, p.shown, p.at)));
         spaces.sort_by_key(|(_, _, at)| *at);
         let mut spaces = spaces.into_iter().peekable();
         if self.white.is_none() {

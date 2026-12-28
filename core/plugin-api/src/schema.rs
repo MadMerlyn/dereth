@@ -309,6 +309,8 @@ pub const OPS: &[Op] = &[
          doc: "Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work." },
     Op { name: "items.look", since: V0_17, lua: None, params: &[ID], result: Some(Ty::Value),
          doc: "An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes." },
+    Op { name: "items.model", since: V0_17, lua: None, params: &[ID], result: Some(Ty::Value),
+         doc: "What a `model` node draws an item from: its setup, scale, palette, dyes, texture changes and part changes, as ids in the game's files; null when the client does not know its model." },
     Op { name: "loot.set_looks", since: V0_17, lua: None, params: &[p("profile", Ty::Int), p("looks", Ty::Str)], result: Some(Ty::Value),
          doc: "Give a profile the saved looks its `looks like` rules name; answers the names that are not saved." },
     Op { name: "loot.looks", since: V0_17, lua: None, params: &[p("looks", Ty::Str)], result: Some(Ty::Value),

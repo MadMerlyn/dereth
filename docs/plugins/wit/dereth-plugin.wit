@@ -316,6 +316,9 @@ interface host {
     /// An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.
     items-look: func(object: s64) -> result<value, string>;
 
+    /// What a `model` node draws an item from: its setup, scale, palette, dyes, texture changes and part changes, as ids in the game's files; null when the client does not know its model.
+    items-model: func(object: s64) -> result<value, string>;
+
     /// Give a profile the saved looks its `looks like` rules name; answers the names that are not saved.
     loot-set-looks: func(profile: s64, looks: string) -> result<value, string>;
 

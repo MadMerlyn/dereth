@@ -143,6 +143,11 @@ api.items = {
 	look = function(id)
 		return hostcall("items.look", type(id) == "table" and id.id or id)
 	end,
+	-- What a `model` node draws the item from: numbers only, to keep and hand back as they are.
+	-- Nil when the client does not know the item's model.
+	model = function(id)
+		return hostcall("items.model", type(id) == "table" and id.id or id)
+	end,
 	move = function(id, container, slot)
 		return request("items.move", { id = id, container = container, slot = slot })
 	end,

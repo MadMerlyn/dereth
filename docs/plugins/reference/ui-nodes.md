@@ -29,6 +29,7 @@ Every node may also have an `id`, a string unique within its window; a node that
 | [`textbox`](#textbox) | no | `value`, `editable`, `height`, `width`, `tooltip`, `grow`, `min_width`, `max_width`, `min_height`, `max_height` |
 | [`slider`](#slider) | no | `text`, `value`, `min`, `max`, `step`, `enabled`, `width`, `tooltip`, `grow`, `min_width`, `max_width`, `min_height`, `max_height` |
 | [`hotkey`](#hotkey) | no | `command`, `text`, `key`, `tooltip`, `grow`, `min_width`, `max_width`, `min_height`, `max_height` |
+| [`model`](#model) | no | `look`, `text`, `width`, `height`, `spin`, `tooltip`, `grow`, `min_width`, `max_width`, `min_height`, `max_height` |
 
 ## window
 
@@ -375,6 +376,24 @@ A key the host binds to one of the plugin's commands (`command`, a line as typed
 | `command` | a string |
 | `text` | a string |
 | `key` | a key with Ctrl or Alt, as "Ctrl+Shift+F5" or "Alt+K" |
+| `tooltip` | a string |
+| `grow` | a number from 0 to 1000 |
+| `min_width` | a whole number from 0 to 10000 |
+| `max_width` | a whole number from 0 to 10000 |
+| `min_height` | a whole number from 0 to 10000 |
+| `max_height` | a whole number from 0 to 10000 |
+
+## model
+
+An item's model, `width` by `height` pixels, from its `look` (`items.model`), turning by itself unless `spin = false`; a drag across it turns it. `text` stands in it where there is no look, and with neither it takes no room. One model is drawn at a time, the newest; another shows a placeholder, as does a host without `ui.model`.
+
+| property | takes |
+|---|---|
+| `look` | an item's look, as `items.model` answers it, or nil |
+| `text` | a string |
+| `width` | a whole number from 0 to 10000 |
+| `height` | a whole number from 0 to 10000 |
+| `spin` | a boolean |
 | `tooltip` | a string |
 | `grow` | a number from 0 to 1000 |
 | `min_width` | a whole number from 0 to 10000 |

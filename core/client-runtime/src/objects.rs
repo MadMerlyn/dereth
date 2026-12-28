@@ -2033,7 +2033,7 @@ impl ObjectStream {
                     return;
                 };
                 if let Some(w) = self.world.weenie_mut(m.id) {
-                    w.palettes.clone_from(&m.objdesc.subpalettes);
+                    w.dress(&m.objdesc);
                 }
                 if self.presences.contains_key(&m.id) {
                     self.stats.objdesc_events += 1;

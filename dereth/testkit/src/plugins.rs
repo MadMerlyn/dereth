@@ -2255,6 +2255,7 @@ pub fn conformance_config() -> HostConfig {
             HostCapability::NetHttp,
             HostCapability::Messages,
             HostCapability::UiIcons,
+            HostCapability::UiModel,
             HostCapability::GameData,
             HostCapability::CraftRecipes,
             HostCapability::Quests,

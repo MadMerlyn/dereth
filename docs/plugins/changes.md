@@ -18,6 +18,9 @@ message that reads differently, or a limit the spec now states as hosts always k
 
 ### Added
 
+- `items.model` reads an item's look as plain numbers that can be saved, and a `model`
+  node shows it turning in a window or HUD. Check the `ui.model` capability first: the node is
+  drawn by the Horizon interface and its skins.
 - `files.publish_data` accepts replaceable text snapshots. On disk, Dereth writes
   the newest pending report for each path in the background.
 

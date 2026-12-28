@@ -5,6 +5,7 @@ mod appearance;
 pub use appearance::*;
 #[path = "region.rs"]
 mod region;
+pub(crate) use region::release_bake_cache;
 pub use region::*;
 #[path = "ac2_content/mod.rs"]
 mod ac2_content;

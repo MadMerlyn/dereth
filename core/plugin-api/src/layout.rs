@@ -467,6 +467,12 @@ fn want_node(n: &UiNode, m: &Metrics, measure: &dyn Measure, auto: &[*const UiNo
             Span::fixed(hint(n, m).unwrap_or(20.0 * m.cell)),
             Span::fixed((m.line * 0.9).max(12.0).ceil()),
         ),
+        NodeKind::Model => {
+            let (pw, ph) = n.model_size();
+            let mut l = Want::leaf(Span::fixed(units(pw, 1.0)), Span::fixed(units(ph, 1.0)));
+            l.wide = false;
+            l
+        }
         NodeKind::Canvas if n.fits() => {
             // Its own pixels at most four times smaller, and as large as the room it is given.
             let (pw, ph) = n.pixel_size();

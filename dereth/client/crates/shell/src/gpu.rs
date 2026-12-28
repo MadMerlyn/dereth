@@ -1293,6 +1293,16 @@ mod imp {
             }
         }
 
+        fn preview_set_window(&mut self, id: PreviewId, window: Option<[i32; 4]>) {
+            if let Some(s) = self.preview_mut(id) {
+                s.set_window(window);
+            }
+        }
+
+        fn preview_release(&mut self, id: PreviewId) {
+            SceneRenderer::release_preview(self, id);
+        }
+
         fn objects_in_other_look(&self) -> bool {
             self.world()
                 .is_some_and(dereth_scene::world_scene::SceneDraw::objects_from_other_files)
