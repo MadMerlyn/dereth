@@ -235,7 +235,7 @@ impl Req {
             Self::Disabled(true) => "switched off in the profile (never matches)".to_owned(),
             Self::Disabled(false) => return None,
             Self::Unsupported => {
-                "a colour (not read by this client: never matches)".to_owned()
+                "a requirement this client does not read (never matches)".to_owned()
             }
             Self::SlotPalette(slot, palette) => {
                 format!("dyed area {slot} has palette {palette:06X}")

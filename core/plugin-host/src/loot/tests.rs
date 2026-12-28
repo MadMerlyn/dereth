@@ -217,7 +217,7 @@ fn a_rules_requirements_read_back_in_plain_words() {
             vec![
                 "a spell whose name matches \"Major\"".to_owned(),
                 "the character's level at least 50".to_owned(),
-                "a colour (not read by this client: never matches)".to_owned(),
+                "a requirement this client does not read (never matches)".to_owned(),
             ],
         ]
     );
