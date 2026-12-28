@@ -218,6 +218,11 @@ pub struct Terminal {
     pub rain: bool,
 }
 
+/// The colour of a terminal's prompt while its line waits to be typed on.
+fn idle_prompt(colour: Argb) -> Argb {
+    crate::draw::with_alpha(colour, 0.5)
+}
+
 /// How wide the falling glyphs' strip is, in layout units, and the room round the lines in a
 /// terminal's frame.
 const RAIN_WIDTH: f32 = 60.0;
@@ -831,21 +836,18 @@ impl<L: Clone, const N: usize> ChatLog<L, N> {
             self.draw_lines(p, ctx, game, &windows[tab], tab, text_area, &body, out);
         }
         if self.terminal.is_some() && self.typing.is_none() {
-            // The line waiting to be typed on: whom it speaks to, and a cursor.
+            // The line waiting to be typed on: whom it speaks to, dimmed, with no cursor until
+            // it is typed on.
             let line = Rect::new(r.x, r.bottom() - 30.0 * k, r.w, 28.0 * k);
             let (focus, colour) = game.focus_line();
-            let style = TextStyle::new(Family::Body, 12.0, colour);
+            let style = TextStyle::new(Family::Body, 12.0, idle_prompt(colour));
             let focus = p.fit(&style, &focus, MODE_NAME_MOST * k);
-            let end = p.text(
+            p.text(
                 &style,
                 line.x + 10.0 * k,
                 line.y + 6.0 * k,
                 &format!("{focus}>"),
             );
-            if (ctx.time * 2.0).fract() < 0.5 {
-                let at = line.x + 14.0 * k + end;
-                p.fill(Rect::new(at, line.y + 6.0 * k, 8.0 * k, 15.0 * k), colour);
-            }
             if ctx.over(&line) && ctx.input.clicked(&line) {
                 self.open(self.told.clone());
             }

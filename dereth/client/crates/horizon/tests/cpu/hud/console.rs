@@ -169,3 +169,26 @@ fn the_log_s_falling_glyphs_are_the_interface_s_own_and_can_be_turned_off() {
     h.frame(&state);
     assert!(h.ui.hud.log.rain_strip.is_none());
 }
+
+#[test]
+fn the_waiting_line_has_no_blinking_cursor_and_a_click_on_it_still_opens_it() {
+    let state = in_world();
+    let mut h = phosphor();
+    h.ui.options.chat_rain = false;
+    h.frame(&state);
+    h.frame(&state);
+    let drawn = h.list.quads.len();
+    // Two seconds, four blinks' halves: nothing comes or goes.
+    for _ in 0..120 {
+        h.frame(&state);
+        assert_eq!(h.list.quads.len(), drawn);
+    }
+    assert!(!h.ui.hud.log.typing());
+    let log = outline(&h, "chat");
+    h.move_to(log.x + 60.0, log.bottom() - 16.0);
+    h.press();
+    h.frame(&state);
+    h.release();
+    h.frame(&state);
+    assert!(h.ui.hud.log.typing(), "the line is open");
+}
