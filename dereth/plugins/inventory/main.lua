@@ -289,7 +289,7 @@ local function choose(slot, found)
 	node.text = (item and item.lk == nil) and "Scan this character to see its model" or ""
 	win:get("match_" .. slot).enabled = found ~= nil
 	if slot == "find" then
-		win:get("savelook").enabled = found ~= nil and K.dyes(found.item.lk) ~= ""
+		win:get("savelook").enabled = found ~= nil and (K.dyes(found.item.lk) or "") ~= ""
 		win:get("swatch").draw = found and found.color
 			and { { op = "rect", x = 0, y = 0, w = 14, h = 14, color = "#" .. found.color, fill = true } } or {}
 	end

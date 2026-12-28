@@ -66,10 +66,11 @@ function K.decode(line)
 	return look
 end
 
--- The dyes a line names, as their text: two items dyed alike have the same. Empty for none.
+-- The dyes a line names, as their text: two items dyed alike have the same. Empty for none, nil
+-- for no look.
 function K.dyes(line)
 	local _, _, _, colors = split(line)
-	return colors or ""
+	return colors
 end
 
 return K

@@ -26,9 +26,8 @@ for _, p in ipairs(S.PLACES) do
 	end
 end
 
-local checkpoint = task.checkpoint or function()
-	task.sleep(0)
-end
+-- A search takes a frame for every so many items looked at, and every so many comparisons.
+local ITEMS_A_FRAME, COMPARED_A_FRAME = 40, 8
 
 function M.wearable(r)
 	return r.c == "Armor" or r.c == "Clothing"
@@ -117,49 +116,71 @@ end
 -- Answers the matches, closest first, { character, item, distance, color }, and the characters
 -- with items that have no look recorded, { name, count }.
 function M.search(how_far, opt)
-	local out, skipped = {}, {}
+	-- The matches by their distance as shown, to a tenth: the characters come in order and each
+	-- one's items are put in order, so no sort of everything found is needed.
+	local nearness, skipped = {}, {}
 	-- Items dyed alike are compared once.
-	local seen = {}
+	local seen, compared = {}, 0
 	for _, name in ipairs(L.characters()) do
 		local rec = L.record(name)
-		checkpoint()
-		local unknown = 0
-		for _, r in ipairs(rec and rec.items or {}) do
+		task.sleep(0)
+		local unknown, matched = 0, {}
+		for i, r in ipairs(rec and rec.items or {}) do
+			if i % ITEMS_A_FRAME == 0 then
+				task.sleep(0)
+			end
 			local except = opt.except
 			local itself = except ~= nil and except.id == r.id and except.character == rec.name
 			if M.wearable(r) and not itself and (opt.place == nil or bit32.band(r.loc or 0, opt.place) ~= 0)
 				and holds(opt.words, L.text_of(r, opt.set_name)) then
-				if r.lk == nil or K.decode(r.lk) == nil then
+				local dyes = r.lk and K.dyes(r.lk)
+				if dyes == nil then
 					unknown = unknown + 1
-				elseif K.dyes(r.lk) ~= "" then
-					local dyes = K.dyes(r.lk)
+				elseif dyes ~= "" then
 					local got = seen[dyes]
 					if got == nil then
-						got = how_far(K.decode(r.lk)) or false
+						local look = K.decode(r.lk)
+						got = look and how_far(look) or false
 						seen[dyes] = got
-						checkpoint()
+						compared = compared + 1
+						if compared % COMPARED_A_FRAME == 0 then
+							task.sleep(0)
+						end
 					end
 					if got and got.distance <= opt.within then
-						table.insert(out, { character = rec.name or name, item = r, distance = got.distance,
+						table.insert(matched, { character = rec.name or name, item = r, distance = got.distance,
 							color = got.color })
 					end
 				end
 			end
 		end
+		table.sort(matched, function(a, b)
+			return a.item.n < b.item.n
+		end)
+		for _, f in ipairs(matched) do
+			local tenth = math.floor(f.distance * 10 + 0.5)
+			nearness[tenth] = nearness[tenth] or {}
+			table.insert(nearness[tenth], f)
+		end
 		if unknown > 0 then
 			table.insert(skipped, { name = rec.name or name, count = unknown })
 		end
-		checkpoint()
 	end
-	table.sort(out, function(a, b)
-		if a.distance ~= b.distance then
-			return a.distance < b.distance
+	local tenths = {}
+	for tenth in pairs(nearness) do
+		table.insert(tenths, tenth)
+	end
+	table.sort(tenths)
+	local out = {}
+	for _, tenth in ipairs(tenths) do
+		for _, f in ipairs(nearness[tenth]) do
+			table.insert(out, f)
+			if #out % 1000 == 0 then
+				task.sleep(0)
+			end
 		end
-		if a.character ~= b.character then
-			return a.character < b.character
-		end
-		return a.item.n < b.item.n
-	end)
+	end
+	task.sleep(0)
 	return out, skipped
 end
 
