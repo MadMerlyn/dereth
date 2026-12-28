@@ -363,3 +363,117 @@ fn an_exact_palette_requirement_reads_the_item_s_own_dyes() {
         .classify(&w, &ch, has)
         .is_none());
 }
+
+/// Whether a rule whose one condition is that the name matches `pattern` takes an item of `name`.
+fn named(pattern: &str, name: &str) -> bool {
+    let p = Profile::read(&utl(&[("P", 1, &[(1, &[pattern, "1"])])])).unwrap();
+    let mut w = World::new();
+    let id = item(&mut w, 1, name, item_type::ARMOR, 1);
+    p.classify(&w, &Character::default(), id).is_some()
+}
+
+#[test]
+fn look_around_and_back_references_are_read() {
+    for (pattern, yes, no) in [
+        (r"^((?!Olthoi).)*$", "Celdon Helm", "Olthoi Helm"),
+        (r"^(?!Olthoi ).*Helm$", "Iron Helm", "Olthoi Helm"),
+        (r"(?<=Greater )Shadow", "Greater Shadow", "Lesser Shadow"),
+        (r"(?<!Greater )Shadow", "Lesser Shadow", "Greater Shadow"),
+        (r"^(\w+) \1$", "Gem Gem", "Gem Ring"),
+        // Case matters, as it does for a pattern `regex` takes.
+        (r"^(?=Ring)", "Ring", "ring"),
+        // .NET reads an escaped angle bracket as the bracket.
+        (r"\<Rare\>", "a <Rare> thing", "a Rare thing"),
+    ] {
+        assert!(named(pattern, yes), "{pattern} against {yes}");
+        assert!(!named(pattern, no), "{pattern} against {no}");
+    }
+}
+
+#[test]
+fn a_pattern_no_library_reads_is_plain_text_and_is_named() {
+    let p = Profile::read(&utl(&[("Odd", 1, &[(1, &["+5 (Ring", "1"])])])).unwrap();
+    let mut w = World::new();
+    let ch = Character::default();
+    let has = item(&mut w, 1, "A +5 (Ring) of luck", item_type::JEWELRY, 1);
+    assert!(p.classify(&w, &ch, has).is_some());
+    let problems = p.problems();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].0, "Odd");
+    assert!(problems[0].1.contains("plain text"), "{}", problems[0].1);
+}
+
+#[test]
+fn a_pattern_that_would_run_too_long_is_given_up() {
+    // The back-reference sends it to the library that goes back over its steps, and the nested
+    // repetition makes those steps grow with each letter.
+    let bad = r"^(a|a)*(b)\2$";
+    let p = Profile::read(&utl(&[
+        ("Slow", 1, &[(1, &[bad, "1"])]),
+        ("Rest", 2, &[(1, &["^a", "1"])]),
+    ]))
+    .unwrap();
+    let mut w = World::new();
+    let ch = Character::default();
+    let long = item(&mut w, 1, &"a".repeat(64), item_type::MISC, 1);
+    assert_eq!(p.classify(&w, &ch, long).unwrap().name, "Rest");
+    let problems = p.problems();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].0, "Slow");
+    assert!(problems[0].1.contains("too long"), "{}", problems[0].1);
+    // It is not tried again, even on a string it could have matched.
+    let short = item(&mut w, 2, "abb", item_type::MISC, 1);
+    assert_eq!(p.classify(&w, &ch, short).unwrap().name, "Rest");
+    // An exclusion that cannot be tried excludes.
+    let spells = Profile::read(&utl(&[("Spells", 1, &[(9, &["a", bad, "1"])])])).unwrap();
+    let aaa = item(&mut w, 3, "Wand", item_type::CASTER, 1);
+    appraise(&mut w, aaa, &[], &[7]);
+    let mut ch = Character::default();
+    ch.spell_names.insert(7, "a".repeat(64));
+    assert!(spells.classify(&w, &ch, aaa).is_none());
+}
+
+/// A made-up profile as big as the big ones players have: 1,600 rules over 300 different
+/// patterns, three in four of them switched off.
+fn big() -> String {
+    let patterns: Vec<String> = (0..300)
+        .map(|n| match n % 10 {
+            0 => format!("^((?!Kind{n}).)*$"),
+            1 => format!("^(Epic|Major|Legendary) (Thing {n}|Other {n})"),
+            _ => format!("^Thing {n}( of .*)?$"),
+        })
+        .collect();
+    let mut out = String::from("UTL\r\n1\r\n1600\r\n");
+    for r in 0..1600 {
+        let lines = [patterns[r % 300].clone(), "1".to_owned()];
+        let off = if r % 4 == 0 { "false" } else { "true" };
+        out.push_str(&format!("rule {r}\r\n\r\n0;1;1;9999\r\n"));
+        for body in [lines.join("\r\n"), off.to_owned()] {
+            let body = format!("{body}\r\n");
+            out.push_str(&format!("{}\r\n{body}", body.len()));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_big_profile_compiles_each_pattern_of_its_live_rules_once_and_in_shares() {
+    let p = Profile::read(&big()).unwrap();
+    assert_eq!(p.rules.len(), 1600);
+    assert_eq!(p.rules.iter().filter(|r| !r.off()).count(), 400);
+    // Rules 0, 4, 8 and so on are on, which meet 75 of the 300 patterns.
+    let mut calls = 0;
+    let mut left = usize::MAX;
+    while left > 0 {
+        // One pattern a call.
+        let now = p.prepare(|| true);
+        assert!(now < left);
+        left = now;
+        calls += 1;
+    }
+    assert_eq!(calls, 75);
+    assert_eq!(p.prepare(|| true), 0);
+    // A rule switched off is listed with its conditions.
+    assert_eq!(p.rules[1].conditions().len(), 2);
+    assert!(p.problems().is_empty());
+}

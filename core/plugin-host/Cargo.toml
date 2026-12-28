@@ -35,6 +35,9 @@ toml.workspace = true
 # The loot profiles' patterns: Perl classes and case folding, without the large Unicode property
 # tables (a pattern that names one does not compile and is matched as plain text).
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+# Look-ahead, look-behind and back-references, for the loot patterns `regex` refuses. Only those
+# patterns are run by it, with a limit on their work.
+fancy-regex = { version = "0.22", default-features = false, features = ["std", "perf", "variable-lookbehinds"] }
 tracing.workspace = true
 # The frame's clock for the plugins' time: each plugin's, and all of theirs, in one frame.
 web-time.workspace = true

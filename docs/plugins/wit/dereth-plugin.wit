@@ -307,6 +307,9 @@ interface host {
     /// A loaded loot profile's salvage combining: the workmanship ranges by material, or null.
     loot-salvage-combine: func(profile: s64) -> result<value, string>;
 
+    /// Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work.
+    loot-prepare: func(profile: s64) -> result<value, string>;
+
     /// An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.
     items-look: func(object: s64) -> result<value, string>;
 

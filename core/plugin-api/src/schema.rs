@@ -303,6 +303,8 @@ pub const OPS: &[Op] = &[
          doc: "Whether an item must be appraised before it can be classified." },
     Op { name: "loot.salvage_combine", since: FIRST, lua: None, params: &[p("profile", Ty::Int)], result: Some(Ty::Value),
          doc: "A loaded loot profile's salvage combining: the workmanship ranges by material, or null." },
+    Op { name: "loot.prepare", since: V0_17, lua: None, params: &[p("profile", Ty::Int)], result: Some(Ty::Value),
+         doc: "Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work." },
     Op { name: "items.look", since: V0_17, lua: None, params: &[ID], result: Some(Ty::Value),
          doc: "An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes." },
     Op { name: "loot.set_looks", since: V0_17, lua: None, params: &[p("profile", Ty::Int), p("looks", Ty::Str)], result: Some(Ty::Value),

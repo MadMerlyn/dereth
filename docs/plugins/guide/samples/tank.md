@@ -1131,6 +1131,14 @@ Conditions on the character are `skill 44 >= 300`, `base skill 44 200-400`, `pac
 combine within, and `combine Steel: 1-10` one material's. A profile that does not read is reported
 with its line number.
 
+**Patterns** are read as VTClassic read them: case matters, and look-ahead, look-behind and
+back-references work (`name ~ "^((?!Olthoi).)*$"` is any name without Olthoi). A pattern that is
+not one is matched as plain text. One that takes too long to match is no longer tried. Either way
+Tank names the rule, once.
+
+**Big profiles** load over a few moments, so that the game does not stall. A rule switched off in a
+`.utl` file is kept in the list and never tried.
+
 ### Looting by colour
 
 A look is the colours of a dyed piece, saved under a name, and `looks like` takes what matches it:

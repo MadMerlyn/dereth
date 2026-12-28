@@ -9357,6 +9357,62 @@ impl dereth_plugin_host::gamedata::PluginGameData for TwoDyes {
     }
 }
 
+/// A loot profile's look-ahead keeps what it says, and a pattern no client reads is named to the
+/// player once, however often the profile is loaded.
+#[test]
+fn the_tank_reads_look_ahead_and_names_a_bad_pattern_once() {
+    const MONSTER: u32 = 0x8000_0080;
+    const CORPSE: u32 = 0x8000_0081;
+    const PLAIN: u32 = 0x8000_0083;
+    const OLTHOI: u32 = 0x8000_0084;
+    let profile = "keep Broken\n    name ~ +5 (Ring\n\
+                   keep Helms\n    name ~ ^((?!Olthoi).)*Helm$\n";
+    let files = SharedFiles::default();
+    files
+        .clone()
+        .write(TANK, "profiles/ahead.txt", profile.as_bytes())
+        .expect("in memory");
+    let mut run = tank_in(
+        PluginRun::new(),
+        &files,
+        vec![monster(MONSTER, "Drudge Skulker", 42.2, 33.8001)],
+    );
+    for line in [
+        "/tank set EnableNav false",
+        "/tank set EnableBuffing false",
+        "/tank profile ahead.txt",
+        "/tank profile ahead.txt",
+    ] {
+        run.type_line(line);
+        run.advance(0.5);
+    }
+    let printed = run.printed();
+    let told = printed
+        .iter()
+        .filter(|l| l.starts_with("[Tank] loot profile") && l.contains("in the rule \"Broken\""))
+        .count();
+    assert_eq!(told, 1, "{printed:#?}");
+
+    run.type_line("/tank start");
+    kill(
+        &mut run,
+        MONSTER,
+        corpse(CORPSE, "Drudge Skulker", 42.2, 33.8001),
+        vec![
+            inside(OLTHOI, "Olthoi Helm", item_type::ARMOR, CORPSE),
+            inside(PLAIN, "Iron Helm", item_type::ARMOR, CORPSE),
+        ],
+    );
+    run.advance(15.0);
+    assert_eq!(
+        run.container_of(PLAIN),
+        Some(SCRIPTED_PLAYER),
+        "{:#?}",
+        run.console(TANK)
+    );
+    assert_eq!(run.container_of(OLTHOI), Some(CORPSE));
+}
+
 /// A look saved from a coat in the pack, and a loot profile that takes by it: of a corpse's two
 /// coats the one dyed alike is taken, neither is appraised, and a look not saved is told of.
 #[test]

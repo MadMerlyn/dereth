@@ -12,7 +12,7 @@
 //! ```
 
 use super::{
-    pattern, work_ranges, LootAction, Profile, ReadError, Req, Rule, SalvageCombine, WorkRange,
+    work_ranges, LootAction, Patterns, Profile, ReadError, Req, Rule, SalvageCombine, WorkRange,
 };
 use crate::reads::{class_name, FLOAT_EXTRA, INT_EXTRA};
 
@@ -172,7 +172,7 @@ fn unquote(s: &str) -> &str {
 }
 
 /// The condition one indented line states; `None` for `always`, which every item meets.
-fn condition(line: &str) -> Result<Option<Req>, String> {
+fn condition(line: &str, cache: &mut Patterns) -> Result<Option<Req>, String> {
     let unknown = || format!("{line:?} is not a condition");
     match line {
         "always" => return Ok(None),
@@ -195,17 +195,17 @@ fn condition(line: &str) -> Result<Option<Req>, String> {
     if let Some(rest) = line.strip_prefix("spells ~ ") {
         let (patterns, count) = rest.rsplit_once(">=").ok_or_else(unknown)?;
         let (does, not) = match patterns.split_once(" !~ ") {
-            Some((does, not)) => (does, Some(pattern(unquote(not)))),
+            Some((does, not)) => (does, Some(cache.get(unquote(not)))),
             None => (patterns, None),
         };
         return Ok(Some(Req::SpellMatch(
-            pattern(unquote(does)),
+            cache.get(unquote(does)),
             not,
             whole(count)?,
         )));
     }
     if let Some((field, text)) = line.split_once('~') {
-        let (field, rx) = (field.trim(), pattern(unquote(text)));
+        let (field, rx) = (field.trim(), cache.get(unquote(text)));
         return Ok(Some(match field {
             "spell" => Req::SpellName(rx),
             "name" => Req::StringValue(rx, 1),
@@ -334,6 +334,7 @@ fn combine(into: &mut SalvageCombine, rest: &str) -> Result<(), String> {
 /// Read a profile written as text.
 pub(super) fn read(text: &str) -> Result<Profile, ReadError> {
     let mut rules: Vec<Rule> = Vec::new();
+    let mut patterns = Patterns::default();
     let mut salvage_combine: Option<SalvageCombine> = None;
     // The line of the last rule's heading, and whether a condition has followed it.
     let mut open: Option<(usize, bool)> = None;
@@ -356,7 +357,7 @@ pub(super) fn read(text: &str) -> Result<Profile, ReadError> {
                 return Err(at(number, "a condition with no rule above it".into()));
             };
             rule.reqs
-                .extend(condition(line).map_err(|e| at(number, e))?);
+                .extend(condition(line, &mut patterns).map_err(|e| at(number, e))?);
             *filled = true;
         } else if let Some(rest) = line.strip_prefix("combine ") {
             combine(salvage_combine.get_or_insert_with(Default::default), rest)
@@ -371,8 +372,5 @@ pub(super) fn read(text: &str) -> Result<Profile, ReadError> {
     if rules.is_empty() {
         return Err(ReadError("it has no rules".into()));
     }
-    Ok(Profile {
-        rules,
-        salvage_combine,
-    })
+    Ok(Profile::new(rules, salvage_combine))
 }

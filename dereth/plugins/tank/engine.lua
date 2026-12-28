@@ -3175,6 +3175,9 @@ function take_from(corpse, c)
 			end
 		end
 	end
+	if E.profile ~= nil then
+		E.tell_problems(E.profile, E.profile_name, E.profile:prepare())
+	end
 	-- With the seconds each part took: reaching and opening it, the list, the appraisals, the taking.
 	E.logk("Loot", "looted %s: kept %d of %d (open %.1f, list %.1f, id %.1f, take %.1f)", corpse.name or "corpse",
 		kept, #contents, began - (c.visit or began), listed - began, identified - listed, os.clock() - identified)
@@ -6534,6 +6537,35 @@ function E.leave_route()
 	nav.stop()
 end
 
+-- The pattern problems the player has been told of, so each is said once however often the
+-- profile is loaded.
+E.told = {}
+
+-- Say which of the loot profile's rules hold a pattern that does not work.
+function E.tell_problems(profile, name, state)
+	for _, p in ipairs(state.problems) do
+		local line = string.format('loot profile %s: in the rule "%s", %s', name, p.rule, p.why)
+		if not E.told[line] then
+			E.told[line] = true
+			E.note("%s", line)
+			chat.print("[Tank] " .. line)
+		end
+	end
+end
+
+-- Get the loaded profile's patterns ready a few at a time, so that a big profile takes no turn
+-- too long, and then say how many rules it has.
+function E.prepare_profile(profile, name)
+	if profile ~= E.profile then return end
+	local state = profile:prepare()
+	if state.left > 0 then
+		task.after(50, function() E.prepare_profile(profile, name) end)
+		return
+	end
+	E.note("loot profile %s: %d rules", name, state.rules)
+	E.tell_problems(profile, name, state)
+end
+
 function E.load_files()
 	-- A route made or changed in the game stays until it is saved or another is chosen.
 	local mapped = E.route and E.route.dungeon and E.route_name
@@ -6577,12 +6609,12 @@ function E.load_files()
 		else
 			local ok, profile = pcall(lootlib.load, text)
 			if ok then
-				E.profile = profile
-				E.note("loot profile %s: %d rules", l, #profile:rules())
+				E.profile, E.profile_name = profile, l
 				for _, name in ipairs(require("looks").apply(profile)) do
 					E.note("loot profile %s: no look is saved as %s, so its rule never matches", l, name)
 					chat.print(string.format("[Tank] No look is saved as %s. Select an item: /tank look save %s", name, name))
 				end
+				E.prepare_profile(profile, l)
 			else
 				E.note("loot profile %s does not read: %s", l, tostring(profile))
 			end

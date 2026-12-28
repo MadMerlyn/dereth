@@ -2847,6 +2847,21 @@ impl HostCalls for Call<'_, '_> {
                     i64::try_from(self.slot.loot_profiles.len() - 1).unwrap_or(0),
                 ))
             }
+            "loot.prepare" => {
+                let p = &self.loot_profile(args)?.profile;
+                // A share of a plugin's turn; the rest is compiled by the calls after.
+                let began = web_time::Instant::now();
+                let left = p.prepare(|| began.elapsed().as_secs_f64() >= 0.002);
+                let problems = p
+                    .problems()
+                    .into_iter()
+                    .map(|(rule, why)| Value::map().with("rule", rule).with("why", why))
+                    .collect::<Vec<_>>();
+                Ok(Value::map()
+                    .with("rules", i64::try_from(p.rules.len()).unwrap_or(0))
+                    .with("left", i64::try_from(left).unwrap_or(0))
+                    .with("problems", problems))
+            }
             "items.look" => {
                 let item = arg_id(args, 0)?;
                 let areas = crate::looks::areas(self.frame(op)?.world, item);

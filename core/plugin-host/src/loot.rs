@@ -19,13 +19,16 @@
 //! compare a sample colour only VTank itself works out) and the requirements computed from the
 //! character's buffs. A rule holding one of them never matches.
 
-use regex::Regex;
+use std::sync::Arc;
 
 use crate::reads;
 use dereth_client_model::World;
 use dereth_primitives::ObjectId;
 
+mod pattern;
 mod text;
+
+use pattern::{Pattern, Patterns};
 
 /// What a matching rule says to do with the item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,8 +75,8 @@ impl LootAction {
 /// One requirement of a rule.
 #[derive(Debug, Clone)]
 enum Req {
-    SpellName(Regex),
-    StringValue(Regex, u32),
+    SpellName(Arc<Pattern>),
+    StringValue(Arc<Pattern>, u32),
     IntLe(i64, u32),
     IntGe(i64, u32),
     FloatLe(f64, u32),
@@ -82,7 +85,7 @@ enum Req {
     DamagePercent,
     Class(u32),
     SpellCount(i64),
-    SpellMatch(Regex, Option<Regex>, i64),
+    SpellMatch(Arc<Pattern>, Option<Arc<Pattern>>, i64),
     MinDamage(f64),
     IntFlag(i64, u32),
     IntEq(i64, u32),
@@ -127,6 +130,23 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Whether the rule is switched off in the profile: it is listed, and never tried.
+    #[must_use]
+    pub fn off(&self) -> bool {
+        self.reqs.iter().any(|q| matches!(q, Req::Disabled(true)))
+    }
+
+    fn patterns(&self) -> impl Iterator<Item = &Arc<Pattern>> {
+        self.reqs.iter().flat_map(|q| {
+            let (a, b) = match q {
+                Req::SpellName(a) | Req::StringValue(a, _) => (Some(a), None),
+                Req::SpellMatch(a, b, _) => (Some(a), b.as_ref()),
+                _ => (None, None),
+            };
+            a.into_iter().chain(b)
+        })
+    }
+
     /// The rule's requirements in plain words, in the order the profile lists them: what an
     /// item (or the character) must be for the rule to decide it.
     #[must_use]
@@ -214,7 +234,9 @@ impl Req {
             }
             Self::Disabled(true) => "switched off in the profile (never matches)".to_owned(),
             Self::Disabled(false) => return None,
-            Self::Unsupported => "a colour (not read by this client: never matches)".to_owned(),
+            Self::Unsupported => {
+                "a colour (not read by this client: never matches)".to_owned()
+            }
             Self::SlotPalette(slot, palette) => {
                 format!("dyed area {slot} has palette {palette:06X}")
             }
@@ -229,6 +251,8 @@ pub struct Profile {
     pub rules: Vec<Rule>,
     /// The profile's salvage combining, when it has a block of it.
     pub salvage_combine: Option<SalvageCombine>,
+    /// The different patterns of the rules that are switched on.
+    patterns: Vec<Arc<Pattern>>,
 }
 
 /// The skill requirements collected at load time. A scan of a whole pack
@@ -246,6 +270,7 @@ impl From<Profile> for LoadedProfile {
         let skills = profile
             .rules
             .iter()
+            .filter(|r| !r.off())
             .flat_map(|r| &r.reqs)
             .filter_map(|r| match r {
                 Req::SkillGe(_, id) | Req::BaseSkill(id, _, _) => Some(*id),
@@ -300,6 +325,7 @@ impl std::fmt::Display for ReadError {
 struct Lines<'a> {
     text: &'a str,
     at: usize,
+    patterns: Patterns,
 }
 
 impl<'a> Lines<'a> {
@@ -333,20 +359,14 @@ impl<'a> Lines<'a> {
         u32::try_from(v).map_err(|_| ReadError(format!("{v} is not a property key")))
     }
 
-    fn regex(&mut self) -> Result<Regex, ReadError> {
-        Ok(pattern(self.line()?))
+    fn pattern(&mut self) -> Result<Arc<Pattern>, ReadError> {
+        let written = self.line()?;
+        Ok(self.patterns.get(written))
     }
 
     fn eof(&self) -> bool {
         self.at >= self.text.len()
     }
-}
-
-/// A profile's pattern, or, when it is not a valid pattern, the text itself matched literally.
-fn pattern(s: &str) -> Regex {
-    Regex::new(s).unwrap_or_else(|_| {
-        Regex::new(&regex::escape(s)).unwrap_or_else(|e| unreachable!("an escaped pattern: {e}"))
-    })
 }
 
 /// Whether [`read_req`] reads requirement type `ty`.
@@ -368,9 +388,9 @@ fn read_req(ty: i64, l: &mut Lines<'_>) -> Result<Req, ReadError> {
         return Ok(Req::Unsupported);
     }
     Ok(match ty {
-        0 => Req::SpellName(l.regex()?),
+        0 => Req::SpellName(l.pattern()?),
         1 => {
-            let rx = l.regex()?;
+            let rx = l.pattern()?;
             Req::StringValue(rx, l.key()?)
         }
         2 | 3 | 11 | 12 | 13 => {
@@ -400,9 +420,9 @@ fn read_req(ty: i64, l: &mut Lines<'_>) -> Result<Req, ReadError> {
         7 => Req::Class(l.key()?),
         8 => Req::SpellCount(l.int()?),
         9 => {
-            let does = l.regex()?;
+            let does = l.pattern()?;
             let not = l.line()?;
-            let not = (!not.trim().is_empty()).then(|| pattern(not));
+            let not = (!not.trim().is_empty()).then(|| l.patterns.get(not));
             Req::SpellMatch(does, not, l.int()?)
         }
         10 => Req::MinDamage(l.float()?),
@@ -442,7 +462,11 @@ impl Profile {
         if first != "UTL" && first.parse::<i64>().is_err() {
             return self::text::read(text);
         }
-        let mut l = Lines { text, at: 0 };
+        let mut l = Lines {
+            text,
+            at: 0,
+            patterns: Patterns::default(),
+        };
         Self::read_lines(&mut l).map_err(|e| {
             // Where it stopped: the line after the last one read.
             let line = text[..l.at.min(text.len())].matches('\n').count() + 1;
@@ -549,10 +573,50 @@ impl Profile {
                 }
             }
         }
-        Ok(Self {
+        Ok(Self::new(rules, salvage_combine))
+    }
+
+    fn new(rules: Vec<Rule>, salvage_combine: Option<SalvageCombine>) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        let patterns = rules
+            .iter()
+            .filter(|r| !r.off())
+            .flat_map(Rule::patterns)
+            .filter(|p| seen.insert(Arc::as_ptr(p)))
+            .cloned()
+            .collect();
+        Self {
             rules,
             salvage_combine,
-        })
+            patterns,
+        }
+    }
+
+    /// Compile patterns until `enough` says to stop, at least one a call, and answer how many are
+    /// left. A pattern no one has prepared is compiled when a rule first needs it.
+    pub fn prepare(&self, mut enough: impl FnMut() -> bool) -> usize {
+        for p in &self.patterns {
+            if p.prepare() && enough() {
+                break;
+            }
+        }
+        self.patterns.iter().filter(|p| !p.is_compiled()).count()
+    }
+
+    /// Each rule that is switched on and holds a pattern that does not work, with the reason, as
+    /// far as the patterns have been compiled and run.
+    #[must_use]
+    pub fn problems(&self) -> Vec<(&str, String)> {
+        self.rules
+            .iter()
+            .filter(|r| !r.off())
+            .flat_map(|r| {
+                r.patterns().filter_map(|p| {
+                    let why = p.problem()?;
+                    Some((r.name.as_str(), format!("\"{}\" {why}", p.as_str())))
+                })
+            })
+            .collect()
     }
 
     /// A salvage combining block's body: its version, the default ranges, then each material's
@@ -573,7 +637,7 @@ impl Profile {
     #[must_use]
     pub fn look_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = Vec::new();
-        for q in self.rules.iter().flat_map(|r| &r.reqs) {
+        for q in self.rules.iter().filter(|r| !r.off()).flat_map(|r| &r.reqs) {
             if let Req::Look(name, _) = q {
                 if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
                     names.push(name);
@@ -588,7 +652,7 @@ impl Profile {
     pub fn classify(&self, world: &World, ch: &Character, item: ObjectId) -> Option<&Rule> {
         self.rules
             .iter()
-            .find(|r| r.reqs.iter().all(|q| matches(q, world, ch, item)))
+            .find(|r| !r.off() && r.reqs.iter().all(|q| matches(q, world, ch, item)))
     }
 
     /// Whether `item` must be appraised before the profile can decide it. An item already
@@ -599,7 +663,7 @@ impl Profile {
             return false;
         }
         let mut walking: Option<LootAction> = None;
-        for r in &self.rules {
+        for r in self.rules.iter().filter(|r| !r.off()) {
             if walking.is_some_and(|a| a != r.action) {
                 return true;
             }
@@ -696,8 +760,10 @@ fn matches(q: &Req, world: &World, ch: &Character, item: ObjectId) -> bool {
             .collect()
     };
     match q {
-        Req::SpellName(rx) => spell_names().iter().any(|n| rx.is_match(n)),
-        Req::StringValue(rx, k) => rx.is_match(&reads::string(world, item, *k).unwrap_or_default()),
+        Req::SpellName(rx) => spell_names().iter().any(|n| rx.is_match(n) == Some(true)),
+        Req::StringValue(rx, k) => {
+            rx.is_match(&reads::string(world, item, *k).unwrap_or_default()) == Some(true)
+        }
         Req::IntLe(v, k) => int(*k) <= *v,
         Req::IntGe(v, k) => int(*k) >= *v,
         Req::IntFlag(v, k) => int(*k) & *v > 0,
@@ -712,7 +778,12 @@ fn matches(q: &Req, world: &World, ch: &Character, item: ObjectId) -> bool {
         Req::SpellMatch(does, not, n) => {
             let hits = spell_names()
                 .iter()
-                .filter(|s| does.is_match(s) && not.as_ref().is_none_or(|x| !x.is_match(s)))
+                // An exclusion that could not be tried excludes: the rule takes no more than
+                // it says.
+                .filter(|s| {
+                    does.is_match(s) == Some(true)
+                        && not.as_ref().is_none_or(|x| x.is_match(s) == Some(false))
+                })
                 .count();
             i64::try_from(hits).unwrap_or(0) >= *n
         }

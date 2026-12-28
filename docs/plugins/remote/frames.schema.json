@@ -2479,6 +2479,29 @@
           }
         },
         {
+          "description": "Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "profile": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "profile"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.prepare"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
           "description": "An item's dyed areas: each one's palette, first entry, count and typical color; null when it has no dyes.",
           "properties": {
             "args": {

@@ -1010,6 +1010,11 @@ builtin["dereth.loot"] = function()
 	function profile_methods:set_looks(text)
 		return hostcall("loot.set_looks", self.handle, text)
 	end
+	-- Get some of the profile's patterns ready; answers { rules, left, problems }, each problem
+	-- { rule, why }. Call it over several frames until `left` is 0.
+	function profile_methods:prepare()
+		return hostcall("loot.prepare", self.handle)
+	end
 	function profile_methods:rules()
 		return hostcall("loot.rules", self.handle)
 	end

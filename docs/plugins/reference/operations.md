@@ -61,7 +61,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `services` | `services.offer`, `services.withdraw`, `services.reply`, `services.list` |
 | `status` | `status.publish`, `status.read`, `status.read_all`, `status.subscribe`, `status.unsubscribe` |
 | `policy` | `policy.info` |
-| `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine`, `loot.set_looks`, `loot.looks`, `loot.save_look`, `loot.remove_look`, `loot.test_look` |
+| `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine`, `loot.prepare`, `loot.set_looks`, `loot.looks`, `loot.save_look`, `loot.remove_look`, `loot.test_look` |
 | `items` | `items.look` |
 | `permissions` | `permissions.activation`, `permissions.has` |
 | `world` | `world.find`, `world.selection`, `world.light_floor`, `world.light` |
@@ -70,7 +70,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-130 operations in 37 namespaces.
+131 operations in 37 namespaces.
 
 ## `console`
 
@@ -956,6 +956,14 @@ A loaded loot profile's salvage combining: the workmanship ranges by material, o
 - WIT: `loot-salvage-combine: func(profile: s64) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))
 - Added in: API 0.7 or earlier
+
+### `loot.prepare`
+
+Get a share of a loaded profile's patterns ready: its rule count, how many patterns are left, and each rule whose pattern does not work.
+
+- WIT: `loot-prepare: func(profile: s64) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
 
 ### `loot.set_looks`
 
