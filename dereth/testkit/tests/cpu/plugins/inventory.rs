@@ -7,16 +7,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use dereth_plugin_host::{MemoryStorage, Package, PluginFiles, PluginStorage};
+use dereth_plugin_host::{
+    LocalBus, MemoryFiles, MemoryStorage, Package, PluginFiles, PluginPeers, PluginStorage,
+};
 use dereth_rules::weenie::item_type;
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
     read_package, PluginRun, ScriptedObject, ScriptedVendor, SCRIPTED_PLAYER, START_EW, START_NS,
 };
 
+use super::samples;
 use super::tank::{held, inside};
 use super::tank_items::{rule, utl};
-use super::{samples, SharedFiles};
 
 dereth_testkit::scenarios! {
     scenario_the_inventory_logs_each_character_and_finds_items_across_them => the_inventory_logs_each_character_and_finds_items_across_them ["plugins.samples.the-inventory-logs-each-character-and-finds-items-across-them"],
@@ -26,9 +28,64 @@ dereth_testkit::scenarios! {
 
 pub(crate) const INVENTORY: &str = "network.dereth.inventory";
 
-/// Stores kept between runs: a run given a clone opens what another saved.
+/// The plugins' data folders, shared between runs: what was written is counted, and writes can be
+/// refused.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct SharedStorage(Rc<RefCell<MemoryStorage>>);
+pub(crate) struct Files(Rc<RefCell<Folder>>);
+
+#[derive(Debug, Default)]
+struct Folder {
+    files: MemoryFiles,
+    writes: Vec<String>,
+    refuse: bool,
+}
+
+impl Files {
+    fn put(&self, path: &str, text: &str) {
+        self.0
+            .borrow_mut()
+            .files
+            .write(INVENTORY, path, text.as_bytes())
+            .expect("in memory");
+    }
+
+    fn text(&self, path: &str) -> Option<String> {
+        self.0
+            .borrow_mut()
+            .files
+            .read(INVENTORY, path)
+            .map(|b| String::from_utf8(b).expect("text"))
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.0.borrow_mut().files.list(INVENTORY)
+    }
+
+    fn writes(&self) -> usize {
+        self.0.borrow().writes.len()
+    }
+}
+
+impl PluginFiles for Files {
+    fn list(&mut self, plugin: &str) -> Vec<String> {
+        self.0.borrow_mut().files.list(plugin)
+    }
+    fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
+        self.0.borrow_mut().files.read(plugin, path)
+    }
+    fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut folder = self.0.borrow_mut();
+        if folder.refuse {
+            return Err("the disk is full".into());
+        }
+        folder.writes.push(path.to_owned());
+        folder.files.write(plugin, path, bytes)
+    }
+}
+
+/// Stores and data folders kept between runs: a run given a clone opens what another saved.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct SharedStorage(Rc<RefCell<MemoryStorage>>, Files);
 
 impl PluginStorage for SharedStorage {
     fn load(&mut self, plugin: &str, scope: &str) -> Option<String> {
@@ -63,7 +120,9 @@ pub(crate) fn inventory_run(
     character: &str,
     objects: Vec<ScriptedObject>,
 ) -> PluginRun {
-    let mut run = run.with_storage(Box::new(storage.clone()));
+    let mut run = run
+        .with_storage(Box::new(storage.clone()))
+        .with_files(Box::new(storage.1.clone()));
     run.load(read_package(&samples().join("inventory")));
     run.scripted_world(character, objects);
     run
@@ -196,9 +255,8 @@ fn the_inventory_stacks_packs_puts_gear_on_again_and_trades_by_a_vendors_profile
     const DAGGER: u32 = 0x8000_0E26;
     const VENDOR: u32 = 0x8000_0E30;
     const STOCK_TAPER: u32 = 0x8000_0E31;
-    let files = SharedFiles::default();
+    let mut files = Files::default();
     files
-        .clone()
         .write(
             INVENTORY,
             "vendors/Tester the Shopkeeper.utl",
@@ -231,7 +289,7 @@ fn the_inventory_stacks_packs_puts_gear_on_again_and_trades_by_a_vendors_profile
         ]
         .into(),
     };
-    let storage = SharedStorage::default();
+    let storage = SharedStorage(Rc::default(), files.clone());
     let mut run = PluginRun::new().with_files(Box::new(files.clone()));
     run.host().set_world_policy(
         dereth_plugin_host::policy_doc::parse(
@@ -549,4 +607,582 @@ fn the_suit_builder_finds_the_best_suit_across_characters_with_its_locks() {
     note_asserted(
         "plugins.samples.the-suit-builder-finds-the-best-suit-across-characters-with-its-locks",
     );
+}
+
+const WORLD: &str = "Testland";
+const MAIN_PACK: u32 = item_type::MISC;
+
+/// The file the plugin keeps a character in: small letters and digits as they are, every other
+/// byte `_xx`, the character's name without its capitals.
+fn file_of(world: &str, name: &str) -> String {
+    let safe = |s: &str| {
+        s.bytes()
+            .map(|b| {
+                if b.is_ascii_lowercase() || b.is_ascii_digit() {
+                    char::from(b).to_string()
+                } else {
+                    format!("_{b:02x}")
+                }
+            })
+            .collect::<String>()
+    };
+    format!(
+        "characters/w-{}/c-{}.txt",
+        safe(world),
+        safe(&name.to_ascii_lowercase())
+    )
+}
+
+/// A file of the plugin's format, holding items of these names.
+fn list_file(name: &str, world: &str, at: u64, items: &[&str]) -> String {
+    let mut text = format!("dereth-inventory 1\n{name}\n{world}\n{at}\n\n0\n");
+    for (i, item) in items.iter().enumerate() {
+        // Nineteen fields and eight ratings.
+        text.push_str(&format!("{i}\t{item}{}\n", "\t".repeat(25)));
+    }
+    text.push_str(&format!("end\t{}\n", items.len()));
+    text
+}
+
+fn thing(id: u32, name: &str) -> ScriptedObject {
+    held(id, name, MAIN_PACK)
+}
+
+fn gear_piece(id: u32, name: &str) -> ScriptedObject {
+    ScriptedObject {
+        locations: Some(0x0000_0001),
+        ..held(id, name, item_type::ARMOR)
+    }
+}
+
+/// A client of `character` in `world`, on the bus when one is given, run long enough to record.
+fn client_in(
+    world: &str,
+    storage: &SharedStorage,
+    bus: Option<&LocalBus>,
+    character: &str,
+    objects: Vec<ScriptedObject>,
+) -> PluginRun {
+    let mut run = PluginRun::new().with_world_name(world);
+    if let Some(bus) = bus {
+        run = run.with_peers(Box::new(bus.endpoint()));
+    }
+    let mut run = inventory_run(run, storage, character, objects);
+    run.advance(8.0);
+    run
+}
+
+fn client(
+    storage: &SharedStorage,
+    bus: Option<&LocalBus>,
+    character: &str,
+    objects: Vec<ScriptedObject>,
+) -> PluginRun {
+    client_in(WORLD, storage, bus, character, objects)
+}
+
+/// What the plugin says to a typed line.
+fn told(run: &mut PluginRun, line: &str) -> Vec<String> {
+    let from = said(run).len();
+    run.type_line(line);
+    run.advance(1.0);
+    said(run)[from..].to_vec()
+}
+
+/// The names `/inv chars` lists, with each one's count of items.
+fn chars(run: &mut PluginRun) -> Vec<String> {
+    // The scripted character's level is 0.
+    told(run, "/inv chars")
+        .into_iter()
+        .map(|l| l.trim_end_matches(", level 0").to_owned())
+        .collect()
+}
+
+fn appraisals(run: &PluginRun) -> usize {
+    run.sent()
+        .iter()
+        .filter(|l| l.starts_with("appraise "))
+        .count()
+}
+
+/// Behaviour: none (two clients open together keep each other's lists).
+#[test]
+fn two_clients_open_together_keep_and_see_each_others_lists() {
+    let storage = SharedStorage::default();
+    let bus = LocalBus::new();
+    let mut alice = client(
+        &storage,
+        Some(&bus),
+        "Alice",
+        vec![thing(0x8000_1001, "Apple")],
+    );
+    let mut bob = client(
+        &storage,
+        Some(&bus),
+        "Bob",
+        vec![thing(0x8000_1002, "Bread")],
+    );
+    alice.advance(1.0);
+    let both = ["Alice: 1 items", "Bob: 1 items"];
+    assert_eq!(chars(&mut alice), both);
+    assert_eq!(chars(&mut bob), both);
+    // A change in one is heard by the other.
+    alice.spawn(vec![thing(0x8000_1003, "Cheese")]);
+    alice.advance(8.0);
+    bob.advance(1.0);
+    assert_eq!(
+        told(&mut bob, "/inv find cheese"),
+        ["1 found", "Alice: Cheese (main pack)"]
+    );
+    bob.spawn(vec![thing(0x8000_1005, "Fig")]);
+    bob.advance(8.0);
+    alice.advance(1.0);
+    let now = ["Alice: 2 items", "Bob: 2 items"];
+    assert_eq!(chars(&mut alice), now);
+    assert_eq!(chars(&mut bob), now);
+    // Logged out and back in, neither is lost.
+    alice.unload(INVENTORY);
+    bob.spawn(vec![thing(0x8000_1004, "Date")]);
+    bob.advance(8.0);
+    bob.unload(INVENTORY);
+    let mut alice = client(
+        &storage,
+        Some(&bus),
+        "Alice",
+        vec![thing(0x8000_1001, "Apple")],
+    );
+    let now = ["Alice: 1 items", "Bob: 3 items"];
+    assert_eq!(chars(&mut alice), now);
+    no_errors(&alice);
+    // Each client wrote only its own file.
+    assert_eq!(
+        storage.1.paths(),
+        [file_of(WORLD, "Alice"), file_of(WORLD, "Bob")]
+    );
+}
+
+/// Behaviour: none (without messages, the files are read again on Refresh).
+#[test]
+fn without_messages_a_change_shows_on_refresh() {
+    let storage = SharedStorage::default();
+    let mut alice = client(&storage, None, "Alice", vec![thing(0x8000_1011, "Apple")]);
+    let mut bob = client(&storage, None, "Bob", vec![]);
+    alice.spawn(vec![thing(0x8000_1012, "Cheese")]);
+    alice.advance(8.0);
+    assert_eq!(told(&mut bob, "/inv find cheese"), ["0 found"]);
+    assert_eq!(told(&mut bob, "/inv refresh"), ["2 characters logged"]);
+    assert_eq!(told(&mut bob, "/inv find cheese")[0], "1 found");
+    alice.spawn(vec![thing(0x8000_1013, "Date")]);
+    alice.advance(8.0);
+    bob.type_line("/inv");
+    bob.advance(0.5);
+    bob.click(INVENTORY, "main.reread");
+    bob.advance(1.0);
+    assert_eq!(told(&mut bob, "/inv find date")[0], "1 found");
+    // Opening the window reads them too.
+    alice.spawn(vec![thing(0x8000_1014, "Elderberry")]);
+    alice.advance(8.0);
+    bob.type_line("/inv");
+    bob.advance(1.0);
+    assert_eq!(told(&mut bob, "/inv find elderberry")[0], "1 found");
+    no_errors(&bob);
+}
+
+/// Behaviour: none (the lists of the world store move into files once, the newer copy winning).
+#[test]
+fn the_old_store_moves_into_files_and_a_newer_file_wins() {
+    let storage = SharedStorage::default();
+    let entry =
+        |name: &str, at: u32| format!(r#"{{"name":"{name}","level":5,"items":1,"at":{at}}}"#);
+    let record = |name: &str, at: u32, item: &str| {
+        format!(
+            r#""inv:{}":{{"name":"{name}","at":{at},"level":5,"items":[{{"id":7,"n":"{item}","k":1,"w":1,"ap":true,"al":10,"r":{{"dmg":2}},"sp":["Epic Strength"],"rq":{{"t":7,"d":50}},"v":1500}}]}}"#,
+            name.to_lowercase()
+        )
+    };
+    let old = format!(
+        r#"{{"inv_characters":[{},{},{}],{},{},{}}}"#,
+        entry("Old One", 1000),
+        entry("Old Two", 1000),
+        entry("Old Three", 1000),
+        record("Old One", 1000, "Ancient Helm"),
+        record("Old Two", 1000, "Stale Boots"),
+        record("Old Three", 1000, "Stored Gloves"),
+    );
+    storage
+        .0
+        .borrow_mut()
+        .save(INVENTORY, &format!("world:{WORLD}"), &old);
+    storage.1.put(
+        &file_of(WORLD, "Old Two"),
+        &list_file("Old Two", WORLD, 2000, &["Fresh Boots"]),
+    );
+    storage.1.put(
+        &file_of(WORLD, "Old Three"),
+        &list_file("Old Three", WORLD, 500, &["Older Gloves"]),
+    );
+    let bus = LocalBus::new();
+    let mut alice = inventory_run(
+        PluginRun::new()
+            .with_world_name(WORLD)
+            .with_peers(Box::new(bus.endpoint())),
+        &storage,
+        "Alice",
+        vec![],
+    );
+    let mut bob = inventory_run(
+        PluginRun::new()
+            .with_world_name(WORLD)
+            .with_peers(Box::new(bus.endpoint())),
+        &storage,
+        "Bob",
+        vec![],
+    );
+    for _ in 0..16 {
+        alice.advance(0.5);
+        bob.advance(0.5);
+    }
+    let all = [
+        "Alice: 0 items",
+        "Bob: 0 items",
+        "Old One: 1 items, level 5",
+        "Old Three: 1 items, level 5",
+        "Old Two: 1 items",
+    ];
+    assert_eq!(chars(&mut alice), all);
+    assert_eq!(chars(&mut bob), all);
+    assert_eq!(
+        told(&mut bob, "/inv info ancient helm"),
+        ["Old One: Ancient Helm: AL 10; Epic Strength; Dmg 2; Wield: level 50; Value 1,500"]
+    );
+    assert_eq!(
+        told(&mut bob, "/inv find boots")[1],
+        "Old Two: Fresh Boots (main pack)"
+    );
+    assert_eq!(
+        told(&mut bob, "/inv find gloves")[1],
+        "Old Three: Stored Gloves (main pack)"
+    );
+    // The store is left as it was.
+    assert_eq!(
+        storage
+            .0
+            .borrow_mut()
+            .load(INVENTORY, &format!("world:{WORLD}")),
+        Some(old)
+    );
+    no_errors(&alice);
+    no_errors(&bob);
+}
+
+/// Behaviour: none (a damaged file leaves the others and the last good copy).
+#[test]
+fn a_damaged_file_affects_no_other_character() {
+    let storage = SharedStorage::default();
+    let good = list_file("Good", WORLD, 100, &["Lamp"]);
+    let cut = list_file("Cut", WORLD, 100, &["Rope"]);
+    storage.1.put(&file_of(WORLD, "Good"), &good);
+    storage.1.put(&file_of(WORLD, "Cut"), &cut[..cut.len() - 3]);
+    storage.1.put(&file_of(WORLD, "Empty"), "");
+    storage.1.put(
+        &file_of(WORLD, "Future"),
+        &list_file("Future", WORLD, 100, &["Orb"]).replace("inventory 1", "inventory 9"),
+    );
+    let mut alice = client(&storage, None, "Alice", vec![]);
+    alice.advance(3.0);
+    assert_eq!(chars(&mut alice), ["Alice: 0 items", "Good: 1 items"]);
+    assert_eq!(
+        storage.1.text(&file_of(WORLD, "Cut")).as_deref(),
+        Some(&cut[..cut.len() - 3])
+    );
+    // A file half written after it was read keeps what was read; written whole, it is taken.
+    storage.1.put(&file_of(WORLD, "Good"), &good[..20]);
+    alice.type_line("/inv refresh");
+    alice.advance(3.0);
+    assert_eq!(chars(&mut alice), ["Alice: 0 items", "Good: 1 items"]);
+    storage.1.put(&file_of(WORLD, "Cut"), &cut);
+    alice.type_line("/inv refresh");
+    alice.advance(3.0);
+    assert_eq!(
+        chars(&mut alice),
+        ["Alice: 0 items", "Cut: 1 items", "Good: 1 items"]
+    );
+    no_errors(&alice);
+}
+
+/// Behaviour: none (a write that fails is logged and the list kept in memory).
+#[test]
+fn a_failed_write_is_logged_and_the_list_kept() {
+    let storage = SharedStorage::default();
+    storage.1 .0.borrow_mut().refuse = true;
+    let mut alice = client(&storage, None, "Alice", vec![thing(0x8000_1021, "Apple")]);
+    assert!(
+        said(&alice)
+            .iter()
+            .any(|l| l.starts_with("could not save the list of Alice: ")),
+        "{:#?}",
+        said(&alice)
+    );
+    alice.type_line("/inv refresh");
+    alice.advance(2.0);
+    assert_eq!(chars(&mut alice), ["Alice: 1 items"]);
+    no_errors(&alice);
+}
+
+/// Behaviour: none (a forgotten character is gone everywhere until it enters the world again).
+#[test]
+fn a_forgotten_character_is_gone_until_it_logs_in_again() {
+    let storage = SharedStorage::default();
+    let bus = LocalBus::new();
+    let mut alice = client(
+        &storage,
+        Some(&bus),
+        "Alice",
+        vec![thing(0x8000_1031, "Apple")],
+    );
+    let mut bob = client(&storage, Some(&bus), "Bob", vec![]);
+    assert_eq!(told(&mut bob, "/inv forget alice"), ["forgot alice"]);
+    assert_eq!(chars(&mut bob), ["Bob: 0 items"]);
+    assert_eq!(told(&mut bob, "/inv forget alice"), ["no log of alice"]);
+    alice.advance(1.0);
+    assert_eq!(chars(&mut alice), ["Bob: 0 items"]);
+    // A change in the forgotten character's own client does not bring it back.
+    alice.spawn(vec![thing(0x8000_1032, "Cheese")]);
+    alice.advance(8.0);
+    bob.advance(1.0);
+    assert_eq!(chars(&mut bob), ["Bob: 0 items"]);
+    alice.unload(INVENTORY);
+    let alice = client(
+        &storage,
+        Some(&bus),
+        "Alice",
+        vec![thing(0x8000_1031, "Apple")],
+    );
+    bob.advance(1.0);
+    assert_eq!(chars(&mut bob), ["Alice: 1 items", "Bob: 0 items"]);
+    no_errors(&alice);
+    no_errors(&bob);
+}
+
+/// Behaviour: none (odd names make distinct, valid file names, and worlds stay apart).
+#[test]
+fn odd_names_and_two_worlds_stay_apart() {
+    let storage = SharedStorage::default();
+    let names = [
+        "O'Brien the Bold",
+        "Ann-Marie",
+        "Ann Marie",
+        "+Admin",
+        "McDUFF",
+        "CON",
+        "Nul",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let id = 0x8000_1100 + u32::try_from(i).expect("small");
+        client(&storage, None, name, vec![thing(id, "Token")]).unload(INVENTORY);
+    }
+    let paths = storage.1.paths();
+    assert_eq!(paths.len(), names.len(), "{paths:?}");
+    for name in names {
+        assert!(paths.contains(&file_of(WORLD, name)), "{name}: {paths:?}");
+    }
+    let mut viewer = client(&storage, None, "Zed", vec![]);
+    let mut expect: Vec<String> = names
+        .iter()
+        .chain(&["Zed"])
+        .map(|n| format!("{n}: {} items", u8::from(*n != "Zed")))
+        .collect();
+    expect.sort();
+    assert_eq!(chars(&mut viewer), expect);
+    // One name on two worlds, and worlds that differ only in capitals.
+    for (world, item) in [("Alpha", "Sun"), ("Beta", "Moon"), ("alpha", "Star")] {
+        client_in(
+            world,
+            &storage,
+            None,
+            "Twin",
+            vec![thing(0x8000_1200, item)],
+        )
+        .unload(INVENTORY);
+    }
+    for (world, item) in [("Alpha", "Sun"), ("Beta", "Moon"), ("alpha", "Star")] {
+        let mut run = client_in(
+            world,
+            &storage,
+            None,
+            "Twin",
+            vec![thing(0x8000_1200, item)],
+        );
+        assert_eq!(chars(&mut run), ["Twin: 1 items"], "{world}");
+        assert_eq!(
+            told(&mut run, "/inv find sun")[0] == "1 found",
+            item == "Sun"
+        );
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: none (with Auto scan off nothing is recorded, appraised, written or told).
+#[test]
+fn auto_scan_off_records_nothing_until_asked() {
+    let storage = SharedStorage::default();
+    let bus = LocalBus::new();
+    let mut spy = bus.endpoint();
+    let taper = |id: u32| ScriptedObject {
+        stack: Some(10),
+        max_stack: Some(100),
+        ..held(id, "Prismatic Taper", item_type::SPELL_COMPONENTS)
+    };
+    // A plugin of the test's own, appraising an item when typed to.
+    let assess = Package {
+        origin: "assess".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.assess\"\nname = \"Assess\"\nversion = \"1.0.0\"\napi = \"0.7\"\n\n[permissions]\n\"act.interactive\" = \"Appraises when typed to.\"\n"
+                    .to_vec(),
+            ),
+            (
+                "main.lua".to_owned(),
+                b"commands.add(\"assess\", \"\", function() task.spawn(function() pawait(act.appraise(0x80001042)) end) end)\n"
+                    .to_vec(),
+            ),
+        ]
+        .into(),
+    };
+    let mut run = PluginRun::new()
+        .with_world_name(WORLD)
+        .with_peers(Box::new(bus.endpoint()));
+    run.load(assess);
+    let mut alice = inventory_run(
+        run,
+        &storage,
+        "Alice",
+        vec![
+            thing(0x8000_1041, "Apple"),
+            taper(0x8000_1046),
+            taper(0x8000_1047),
+        ],
+    );
+    alice.advance(8.0);
+    assert_eq!(told(&mut alice, "/inv auto off"), ["Auto scan: Off"]);
+    spy.receive();
+    let writes = storage.1.writes();
+    let asked = appraisals(&alice);
+    alice.spawn(vec![
+        gear_piece(0x8000_1042, "Loot Helm"),
+        thing(0x8000_1043, "Cheese"),
+    ]);
+    // Stacking works as before, and takes an item away.
+    alice.type_line("/inv stack");
+    alice.type_line("/assess");
+    alice.advance(70.0);
+    assert_eq!(appraisals(&alice), asked + 1);
+    assert_eq!(alice.held_items().len(), 4, "{:?}", alice.held_items());
+    let asked = appraisals(&alice);
+    assert_eq!(storage.1.writes(), writes);
+    assert_eq!(appraisals(&alice), asked);
+    assert_eq!(spy.receive(), []);
+    // The last list stays searchable.
+    assert_eq!(told(&mut alice, "/inv find apple")[0], "1 found");
+    // Kept across a reload.
+    alice.unload(INVENTORY);
+    let objects = || {
+        vec![
+            gear_piece(0x8000_1042, "Loot Helm"),
+            gear_piece(0x8000_1044, "Loot Cap"),
+            thing(0x8000_1043, "Cheese"),
+        ]
+    };
+    let mut alice = client(&storage, Some(&bus), "Alice", objects());
+    alice.advance(8.0);
+    assert_eq!(storage.1.writes(), writes);
+    assert_eq!(appraisals(&alice), 0);
+    assert_eq!(spy.receive(), []);
+    // Scan now appraises, writes once and says how many.
+    let lines = told(&mut alice, "/inv scan");
+    alice.advance(8.0);
+    assert_eq!(appraisals(&alice), 2, "{lines:#?}");
+    assert_eq!(storage.1.writes(), writes + 1);
+    assert_eq!(spy.receive().len(), 1);
+    assert!(said(&alice).iter().any(|l| l == "logged Alice: 3 items"));
+    // Scan now writes even when nothing changed.
+    alice.type_line("/inv");
+    alice.advance(1.0);
+    alice.click(INVENTORY, "main.scan");
+    alice.advance(3.0);
+    assert_eq!(storage.1.writes(), writes + 2);
+    // Turned back on, the current items are recorded at once.
+    alice.spawn(vec![thing(0x8000_1045, "Date")]);
+    alice.advance(8.0);
+    assert_eq!(storage.1.writes(), writes + 2);
+    assert_eq!(
+        told(&mut alice, "/inv auto"),
+        ["Auto scan: On", "logged Alice: 4 items"]
+    );
+    assert_eq!(storage.1.writes(), writes + 3);
+    no_errors(&alice);
+}
+
+/// Behaviour: none (turning Auto scan off drops a scan half done).
+#[test]
+fn turning_auto_scan_off_drops_a_scan_half_done() {
+    let storage = SharedStorage::default();
+    let mut alice = client(&storage, None, "Alice", vec![]);
+    assert_eq!(told(&mut alice, "/inv auto off"), ["Auto scan: Off"]);
+    let writes = storage.1.writes();
+    alice.spawn(
+        (0..12)
+            .map(|i| gear_piece(0x8000_1060 + i, "Helm"))
+            .collect(),
+    );
+    alice.type_line("/inv scan");
+    alice.advance(1.0);
+    let asked = appraisals(&alice);
+    assert!((1..12).contains(&asked), "{asked}");
+    alice.type_line("/inv auto off");
+    alice.advance(10.0);
+    assert_eq!(appraisals(&alice), asked);
+    assert_eq!(storage.1.writes(), writes);
+    no_errors(&alice);
+}
+
+/// Behaviour: none (a batch of appraisals is written once when it is done).
+#[test]
+fn a_batch_of_appraisals_is_written_once() {
+    let storage = SharedStorage::default();
+    let mut alice = client(&storage, None, "Alice", vec![]);
+    let writes = storage.1.writes();
+    alice.spawn(
+        (0..40)
+            .map(|i| gear_piece(0x8000_1080 + i, "Helm"))
+            .collect(),
+    );
+    alice.advance(9.0);
+    assert!(appraisals(&alice) < 40);
+    assert_eq!(storage.1.writes(), writes);
+    alice.advance(12.0);
+    assert_eq!(appraisals(&alice), 40);
+    assert_eq!(storage.1.writes(), writes + 1);
+    // One long enough is written as it goes, never twice within a minute.
+    let writes = storage.1.writes();
+    alice.spawn(
+        (0..300)
+            .map(|i| gear_piece(0x8000_2000 + i, "Cap"))
+            .collect(),
+    );
+    let (mut at, mut seen) = (Vec::new(), writes);
+    for second in 0..220 {
+        alice.advance(1.0);
+        if storage.1.writes() > seen {
+            seen = storage.1.writes();
+            if appraisals(&alice) < 340 {
+                at.push(second);
+            }
+        }
+    }
+    assert_eq!(appraisals(&alice), 340);
+    assert!(!at.is_empty(), "written while it goes");
+    assert!(at.windows(2).all(|w| w[1] - w[0] >= 59), "{at:?}");
+    no_errors(&alice);
 }
