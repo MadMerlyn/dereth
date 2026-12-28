@@ -776,3 +776,58 @@ fn a_text_profile_names_a_palette_and_checking_names_what_cannot_work() {
     read.prepare(|| false);
     assert_eq!(read.cannot_work(&looks).len(), 2);
 }
+
+#[test]
+fn attack_and_damage_bonus_are_the_appraisals_weapon_figures() {
+    // A shop Shortbow as appraised: its damage modifier of +50% is in the weapon block only.
+    let bow = Figures {
+        ints: &[(5, 140), (19, 180), (98, 1), (353, 8)],
+        floats: &[(29, 1.0)],
+        weapon: Some((0, 0.0, 1.5, 1.08)),
+        ..Figures::default()
+    };
+    let (w, id) = figured(item_type::MISSILE_WEAPON, &bow);
+    assert!(takes("damage bonus >= 1.5", &w, id));
+    assert!(!takes("damage bonus >= 1.51", &w, id));
+    assert!(takes("damage bonus <= 1.5", &w, id));
+    assert!(!takes("damage bonus <= 1.49", &w, id));
+    assert!(comes_to("attack bonus", 1.08, &w, id));
+    assert!(takes("max damage >= 0", &w, id));
+    assert!(
+        !takes("missile damage >= 0", &w, id),
+        "no elemental damage bonus"
+    );
+    // A `.utl` rule keeps the number it was written with.
+    let p = Profile::read(&utl(&[
+        ("Table", 1, &[(5, &["1.5", "63"])]),
+        ("Weapon", 1, &[(5, &["1.5", "167772174"])]),
+        ("Attack", 1, &[(5, &["1.08", "167772172"])]),
+    ]))
+    .unwrap();
+    let words: Vec<String> = p.rules.iter().flat_map(super::Rule::conditions).collect();
+    assert_eq!(
+        words,
+        [
+            "its fraction property 63 at least 1.5",
+            "its damage bonus at least 1.5",
+            "its attack bonus at least 1.08",
+        ]
+    );
+    let taken = p.classify(&w, &Character::default(), id).expect("a rule");
+    assert_eq!(taken.name, "Weapon");
+}
+
+#[test]
+fn a_bonus_named_in_words_waits_for_an_appraisal() {
+    let mut w = World::new();
+    let id = item(&mut w, 1, "Shortbow", item_type::MISSILE_WEAPON, 1);
+    for condition in ["damage bonus >= 1.5", "attack bonus >= 1.0"] {
+        let p = Profile::read(&format!("keep A\n    {condition}\n")).unwrap();
+        assert!(
+            p.needs_appraisal(&w, &Character::default(), id),
+            "{condition}"
+        );
+    }
+    let (w, id) = figured(item_type::MISSILE_WEAPON, &Figures::default());
+    assert!(!takes("damage bonus >= 0.01", &w, id), "no weapon block");
+}

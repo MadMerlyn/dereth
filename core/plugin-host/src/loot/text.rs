@@ -118,12 +118,13 @@ const NUMBERS: [(&str, u32); 16] = [
     ("max damage", INT_EXTRA + 34),
 ];
 
-/// The figures with a fraction a condition names in words.
+/// The figures with a fraction a condition names in words. The attack and damage bonus are the
+/// appraisal's weapon figures: its property tables do not carry them.
 const FRACTIONS: [(&str, u32); 4] = [
     ("workmanship", FLOAT_EXTRA + 9),
     ("melee defense", 29),
-    ("attack bonus", 62),
-    ("damage bonus", 63),
+    ("attack bonus", buffed::ATTACK),
+    ("damage bonus", buffed::DAMAGE_BONUS),
 ];
 
 /// The figures read as buffed, at least: the name, whether it is a whole number, and its key.

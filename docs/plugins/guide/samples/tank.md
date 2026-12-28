@@ -1117,7 +1117,7 @@ with `#` is a comment.
 | `mana`, `current mana`, `arcane lore` | the same; `mana` is the most it holds |
 | `wield requirement`, `wield skill`, `wield difficulty`, `weapon skill` | the same |
 | `slots has 0x200000` | any of these equip slots |
-| `workmanship`, `melee defense`, `attack bonus`, `damage bonus` | with `>=` or `<=` |
+| `workmanship`, `melee defense`, `attack bonus`, `damage bonus` | with `>=` or `<=`; the bonuses are multipliers, so `damage bonus >= 1.5` is a damage modifier of +50% |
 | `spells >= 2` | how many spells it has |
 | `spell ~ "Legendary"` | has a spell whose name matches |
 | `spells ~ "Major" !~ "Ward" >= 2` | how many spells match the first and not the second |

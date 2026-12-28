@@ -25,7 +25,7 @@ pub(super) const DEFENSE: u32 = 29;
 pub(super) const MANA: u32 = 144;
 
 const VARIANCE: u32 = FLOAT_EXTRA + 11;
-const DAMAGE_BONUS: u32 = FLOAT_EXTRA + 14;
+pub(super) const DAMAGE_BONUS: u32 = FLOAT_EXTRA + 14;
 const ELEMENTAL_BONUS: u32 = 204;
 const RATINGS: [u32; 8] = [370, 371, 372, 373, 374, 375, 376, 379];
 const ENCHANTMENT: u32 = 0x8000_0000;
