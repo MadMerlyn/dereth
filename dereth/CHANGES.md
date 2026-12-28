@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Inventory: choosing an item no longer stretches the window; its details are a list, a fact and a spell to a row, on Find, Suits and Gear.
 - Inventory: the item you choose shows its model, turning, even for a character who is not logged in (Horizon and its skins).
 - Inventory: `/inv look <name>` finds every character's items matching a look saved in Tank, and **Match colors** finds the pieces that go with an item. Scan each character once first.
 - Tank: VTank loot rules on buffed damage, armor and bonuses, missile damage and total ratings now work, and text profiles can say the same.

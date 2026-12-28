@@ -47,7 +47,7 @@ The inventory tools of Mag-Tools, written for Dereth from what they do for a pla
   allows more (5 otherwise, as in loot rules). On **Find**, choose the look and the allowance; the
   words box narrows it. The comparison is Tank's own. Tank's looks are asked of it, and a copy is
   kept for when it is not loaded. Items recorded without a look are not compared: the line says how
-  many, and which characters need **Scan now**.
+  many and names up to three characters needing **Scan now**; the **Characters** page lists them all.
 - **Match colors** (`ui.model`). The button beside a chosen item, or `/inv match [within <n>]`
   for the item selected in the game, finds the armor and clothing that go with it, on every
   character, leaving itself out. **Worn on** narrows it to one place. **Same colors** (the
@@ -90,7 +90,7 @@ The inventory tools of Mag-Tools, written for Dereth from what they do for a pla
   rest.
 
 Its **window** has the **Auto scan** switch and **Scan now** above five pages: **Find** (the words, **Search**, the results and the chosen one's
-line), **Characters** (each logged character, its items, level and when it was last recorded;
+details, a fact and a spell to a row; **Suits** and **Gear** show the same for a chosen piece), **Characters** (each logged character, its items, level and when it was last recorded;
 **Log this character now**, **Forget the one chosen** and **Refresh**), **Tools** (the settings above, **Stack now**,
 **Pack now** and **Trade now**), **Suits** (the spells, the set and the characters to draw from,
 **Build**, the suits found and the chosen one's pieces, **Put on what is yours**, **Lock the piece

@@ -2,6 +2,7 @@
 //! character, items that go with another, what was recorded without a look, the model beside a
 //! chosen item, and a host that reads no looks.
 
+use dereth_plugin_api::layout::{self, Cells, Metrics};
 use dereth_plugin_api::HostCapability;
 use dereth_plugin_host::PluginFiles;
 use dereth_rules::weenie::item_type;
@@ -256,9 +257,9 @@ fn colours_are_matched_and_a_chosen_item_shows_its_model() {
     alice.click(INVENTORY, "main.match_find");
     alice.advance(1.0);
     assert!(
-        node(&alice, "found").contains("2 match Amuli Coat within 5."),
+        node(&alice, "found1").contains("2 match Amuli Coat within 5."),
         "{}",
-        node(&alice, "found")
+        node(&alice, "found1")
     );
     assert!(!node(&alice, "results").contains("Grey Boots"));
     assert!(
@@ -291,9 +292,9 @@ fn colours_are_matched_and_a_chosen_item_shows_its_model() {
     alice.click(INVENTORY, "main.match_find");
     alice.advance(1.0);
     assert!(
-        node(&alice, "found").contains("1 match"),
+        node(&alice, "found1").contains("1 match"),
         "{}",
-        node(&alice, "found")
+        node(&alice, "found1")
     );
 
     // Saved as a look by Tank, at the player's click.
@@ -310,7 +311,7 @@ fn colours_are_matched_and_a_chosen_item_shows_its_model() {
     assert!(
         saved.contains("look \"Boots\"") && saved.contains("item \"Grey Boots\""),
         "{saved}\n{}",
-        node(&alice, "found")
+        node(&alice, "found1")
     );
 
     // Models turned off: the box is emptied; matching stays.
@@ -412,5 +413,150 @@ fn a_look_saved_on_another_client_is_heard_and_a_sets_piece_shows_its_model() {
     alice.advance(0.5);
     let shown = node(&alice, "model_gear");
     assert!(shown.contains("look="), "{shown}");
+    no_errors(&alice);
+}
+
+/// The least width and height the main window's nodes ask for, in the units of a host with no
+/// display (a cell 7 wide): a window is never narrower than this.
+fn least(run: &mut PluginRun) -> (f32, f32) {
+    let metrics = Metrics::reference();
+    let windows = run.host().windows();
+    let (_, _, window) = windows
+        .iter()
+        .find(|(plugin, window, _)| plugin == INVENTORY && window == "main")
+        .expect("the window");
+    let want = layout::want(&window.tree, &metrics, &Cells(metrics.cell));
+    (want.w.least, want.h.least)
+}
+
+/// An item line of a list as the version before wrote it, with every fact and twelve spells.
+fn long_item() -> String {
+    let fields = [
+        "9",
+        "Exceedingly Long Named Covenant Breastplate of the Unyielding Sentinel's Vigil",
+        "Armor",
+        "1",
+        "1",
+        "1250000",
+        "2400",
+        "512",
+        "7.25",
+        "1",
+        "640",
+        "16",
+        "375",
+        "10",
+        "55",
+        "1",
+        "7",
+        "",
+        "180",
+        // The ratings.
+        "12",
+        "11",
+        "10",
+        "9",
+        "8",
+        "7",
+        "6",
+        "5",
+    ];
+    let mut line = fields.join("\t");
+    for n in 1..=12 {
+        line.push_str(&format!(
+            "\tLegendary Impenetrability of the Unbroken Bulwark, Verse {n}"
+        ));
+    }
+    line
+}
+
+/// Behaviour: none (experimental plugin: a chosen item's facts are listed a row each, and neither
+/// they nor the characters not compared change the window's size).
+#[test]
+fn a_chosen_items_details_never_change_the_windows_size() {
+    let storage = SharedStorage::default();
+    let mut alice = client(PluginRun::new(), &storage, "Alice", &ALICE, true);
+    alice.select(ALICE[0].0);
+    alice.type_line("/tank look save GSA");
+    alice.advance(1.0);
+    let (path, text) = record(&storage, "alice");
+    let world = text.lines().nth(2).expect("a world").to_owned();
+    for n in 0..40 {
+        let name = format!("Mulecharacterwithalongname{n:02}");
+        let old = format!(
+            "dereth-inventory 1\n{name}\n{world}\n100\n\n0\n{}\nend\t1\n",
+            long_item()
+        );
+        storage.1.put(
+            &path.replace("c-alice", &format!("c-{}", name.to_lowercase())),
+            &old,
+        );
+    }
+    alice.type_line("/inv refresh");
+    alice.advance(1.0);
+    alice.type_line("/inv");
+    alice.advance(1.0);
+    let before = least(&mut alice);
+    let same = |run: &mut PluginRun, after: &str| assert_eq!(least(run), before, "after {after}");
+
+    // Find: the item with the most to say.
+    alice.set(INVENTORY, "main.find", "covenant".into());
+    alice.click(INVENTORY, "main.search");
+    alice.advance(2.0);
+    alice.choose(INVENTORY, "main.results", vec![1]);
+    alice.advance(0.5);
+    let shown = node(&alice, "detail_find");
+    for fact in [
+        "Held by", "Set", "Armor", "Damage", "Work", "Tinkered", "Ratings", "Wield", "Lore",
+        "Attuned", "Value", "Burden", "Verse 12",
+    ] {
+        assert!(shown.contains(fact), "no {fact}: {shown}");
+    }
+    same(&mut alice, "choosing on Find");
+
+    // Forty characters not compared: three named, the rest on the Characters page.
+    alice.set(INVENTORY, "main.find", "".into());
+    alice.set(INVENTORY, "main.look", "GSA".into());
+    alice.click(INVENTORY, "main.search");
+    alice.advance(20.0);
+    let status: String = (1..=5)
+        .map(|i| node(&alice, &format!("found{i}")))
+        .collect();
+    assert!(status.contains("40 not compared"), "{status}");
+    assert!(status.contains("and 37 more"), "{status}");
+    assert!(!status.contains("longname03"), "{status}");
+    assert!(node(&alice, "uncompared").contains("longname39"));
+    // A new search empties the details.
+    let cleared = node(&alice, "detail_find");
+    assert!(!cleared.contains("Held by"), "{cleared}");
+    same(&mut alice, "the colour search");
+
+    // Suits: the long item is in the best suit.
+    alice.set(INVENTORY, "main.SuitSpells", "Impenetrability".into());
+    alice.click(INVENTORY, "main.build");
+    alice.advance(20.0);
+    alice.choose(INVENTORY, "main.suitpieces", vec![1]);
+    alice.advance(0.5);
+    let shown = node(&alice, "detail_suits");
+    assert!(shown.contains("Held by"), "{shown}");
+    same(&mut alice, "choosing on Suits");
+    alice.choose(INVENTORY, "main.suits", vec![1]);
+    alice.advance(0.5);
+    let cleared = node(&alice, "detail_suits");
+    assert!(!cleared.contains("Held by"), "{cleared}");
+
+    // Gear: a piece of a kept set, with what was logged of it.
+    alice.set(INVENTORY, "main.gearname", "melee".into());
+    alice.click(INVENTORY, "main.gearsave");
+    alice.advance(0.5);
+    alice.choose(INVENTORY, "main.gear", vec![1]);
+    alice.choose(INVENTORY, "main.gearpieces", vec![1]);
+    alice.advance(2.0);
+    let shown = node(&alice, "detail_gear");
+    assert!(
+        shown.contains("Amuli Coat") && shown.contains("Where"),
+        "{shown}"
+    );
+    same(&mut alice, "choosing on Gear");
     no_errors(&alice);
 }

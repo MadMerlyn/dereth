@@ -208,12 +208,15 @@ function M.skipped_text(skipped)
 	local n, names = 0, {}
 	for _, s in ipairs(skipped) do
 		n = n + s.count
-		table.insert(names, string.format("%s (%d)", s.name, s.count))
+		if #names < 3 then
+			table.insert(names, string.format("%s (%d)", s.name, s.count))
+		end
 	end
 	if n == 0 then
 		return ""
 	end
-	return string.format("%d not compared: no colors recorded. Scan now on %s.", n, table.concat(names, ", "))
+	local more = #skipped > #names and string.format(" and %d more (see Characters)", #skipped - #names) or ""
+	return string.format("%d not compared: no colors recorded. Scan now on %s%s.", n, table.concat(names, ", "), more)
 end
 
 return M

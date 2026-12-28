@@ -71,54 +71,122 @@ local function thousands(n)
 end
 I.thousands = thousands
 
--- The line for a record (as the log keeps one).
-function I.describe(r, skills)
-	local parts = {}
+-- What is known of a record (as the log keeps one), each said once; nil or empty where the item
+-- has none of it.
+function I.facts(r, skills)
+	local f = { item = r.n, spells = r.sp or {}, ratings = {} }
 	if (r.al or 0) > 0 then
-		table.insert(parts, "AL " .. r.al)
+		f.armor = tostring(r.al)
 	end
 	if (r.dmg or 0) > 0 then
-		table.insert(parts, "Dmg " .. r.dmg)
-	end
-	if r.sp ~= nil and #r.sp > 0 then
-		table.insert(parts, table.concat(r.sp, ", "))
+		f.damage = tostring(r.dmg)
 	end
 	if r.set ~= nil then
-		table.insert(parts, "Set: " .. I.set_name(r.set))
+		f.set = I.set_name(r.set)
 	end
 	if r.wk ~= nil and r.wk > 0 then
-		table.insert(parts, string.format("Work %s", r.wk == math.floor(r.wk) and tostring(math.floor(r.wk)) or string.format("%.2f", r.wk)))
+		f.work = r.wk == math.floor(r.wk) and tostring(math.floor(r.wk)) or string.format("%.2f", r.wk)
 	end
 	if (r.tk or 0) > 0 then
-		table.insert(parts, "Tinkered " .. r.tk)
+		f.tinkered = tostring(r.tk)
 	end
-	local ratings = {}
 	for _, rt in ipairs(RATING_TEXT) do
 		local v = r.r and r.r[rt[1]]
 		if v ~= nil then
-			table.insert(ratings, string.format("%s %d", rt[2], v))
+			table.insert(f.ratings, string.format("%s %d", rt[2], v))
 		end
 	end
-	if #ratings > 0 then
-		table.insert(parts, table.concat(ratings, ", "))
-	end
-	local req = I.requirement(r.rq, skills)
-	if req ~= nil then
-		table.insert(parts, "Wield: " .. req)
-	end
+	f.wield = I.requirement(r.rq, skills)
 	if (r.lore or 0) > 0 then
-		table.insert(parts, "Lore " .. r.lore)
+		f.lore = tostring(r.lore)
 	end
 	if r.att then
-		table.insert(parts, "Attuned")
+		f.attuned = "yes"
 	end
 	if (r.v or 0) > 0 then
-		table.insert(parts, "Value " .. thousands(r.v))
+		f.value = thousands(r.v)
 	end
 	if (r.b or 0) > 0 then
-		table.insert(parts, "Burden " .. r.b)
+		f.burden = tostring(r.b)
 	end
+	return f
+end
+
+-- The line for a record.
+function I.describe(r, skills)
+	local f, parts = I.facts(r, skills), {}
+	local function add(before, value)
+		if value ~= nil and value ~= "" then
+			table.insert(parts, before .. value)
+		end
+	end
+	add("AL ", f.armor)
+	add("Dmg ", f.damage)
+	add("", table.concat(f.spells, ", "))
+	add("Set: ", f.set)
+	add("Work ", f.work)
+	add("Tinkered ", f.tinkered)
+	add("", table.concat(f.ratings, ", "))
+	add("Wield: ", f.wield)
+	add("Lore ", f.lore)
+	if f.attuned then
+		table.insert(parts, "Attuned")
+	end
+	add("Value ", f.value)
+	add("Burden ", f.burden)
 	return r.n .. (#parts > 0 and (": " .. table.concat(parts, "; ")) or "")
+end
+
+-- The most characters of a value a row of the details holds.
+local ROW = 44
+
+-- `text` as lines of at most `width` characters, broken between words where it can be.
+function I.wrap(text, width)
+	local out, line = {}, ""
+	for word in string.gmatch(text, "%S+") do
+		if line ~= "" and #line + 1 + #word > width then
+			table.insert(out, line)
+			line = ""
+		end
+		line = line == "" and word or (line .. " " .. word)
+		while #line > width do
+			table.insert(out, string.sub(line, 1, width))
+			line = string.sub(line, width + 1)
+		end
+	end
+	if line ~= "" then
+		table.insert(out, line)
+	end
+	return out
+end
+
+-- The rows of a details list, { name, value }: an item held by `character` at `where`, one fact a
+-- row and one spell a row, a long value over several.
+function I.rows(r, character, where, skills)
+	local f, rows = I.facts(r, skills), {}
+	local function add(name, value)
+		for i, line in ipairs(I.wrap(value or "", ROW)) do
+			table.insert(rows, { i == 1 and name or "", line })
+		end
+	end
+	add("Item", f.item)
+	add("Held by", character)
+	add("Where", where)
+	add("Set", f.set)
+	add("Armor", f.armor)
+	add("Damage", f.damage)
+	add("Work", f.work)
+	add("Tinkered", f.tinkered)
+	add("Ratings", table.concat(f.ratings, ", "))
+	add("Wield", f.wield)
+	add("Lore", f.lore)
+	add("Attuned", f.attuned)
+	add("Value", f.value)
+	add("Burden", f.burden)
+	for _, spell in ipairs(f.spells) do
+		add("Spell", spell)
+	end
+	return rows
 end
 
 return I
