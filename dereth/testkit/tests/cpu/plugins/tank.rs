@@ -560,6 +560,21 @@ fn a_force_buff_takes_a_cast_that_ended_well_as_done() {
 }
 
 #[test]
+fn a_tank_told_no_buff_spells_keeps_its_default_buffs() {
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank set BuffSpells none");
+    run.type_line("/tank start");
+    run.advance(8.0);
+    assert!(
+        run.sent().iter().any(|s| s.starts_with("cast ")),
+        "{:#?}",
+        run.console(TANK)
+    );
+}
+
+#[test]
 fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
     let mut objects = armed();
     objects.push(wand());
