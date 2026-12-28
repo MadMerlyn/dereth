@@ -831,3 +831,42 @@ fn a_bonus_named_in_words_waits_for_an_appraisal() {
     let (w, id) = figured(item_type::MISSILE_WEAPON, &Figures::default());
     assert!(!takes("damage bonus >= 0.01", &w, id), "no weapon block");
 }
+
+#[test]
+fn damage_is_max_damage_and_an_item_without_it_matches_neither() {
+    let weapon = Figures {
+        weapon: Some((24, 0.5, 1.0, 1.0)),
+        ..Figures::default()
+    };
+    let (w, id) = figured(item_type::MELEE_WEAPON, &weapon);
+    for name in ["damage", "max damage"] {
+        for (condition, taken) in [
+            (">= 24", true),
+            (">= 25", false),
+            ("<= 24", true),
+            ("<= 10", false),
+            ("= 24", true),
+            ("!= 24", false),
+        ] {
+            assert_eq!(
+                takes(&format!("{name} {condition}"), &w, id),
+                taken,
+                "{name} {condition}"
+            );
+        }
+    }
+    let (w, id) = figured(item_type::ARMOR, &Figures::default());
+    for name in ["damage", "max damage"] {
+        for condition in [">= 1", "<= 10", "<= 0", "= 0", "!= 5"] {
+            assert!(
+                !takes(&format!("{name} {condition}"), &w, id),
+                "{name} {condition}"
+            );
+        }
+    }
+    assert_eq!(
+        super::text::number_name(super::buffed::MAX_DAMAGE),
+        Some("max damage")
+    );
+    assert_eq!(super::text::number_name(44), None);
+}

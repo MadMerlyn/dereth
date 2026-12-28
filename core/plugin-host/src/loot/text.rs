@@ -104,7 +104,6 @@ const NUMBERS: [(&str, u32); 16] = [
     ("burden", 5),
     ("level", 25),
     ("armor level", 28),
-    ("damage", 44),
     ("spellcraft", 106),
     ("current mana", 107),
     ("mana", 108),
@@ -115,7 +114,10 @@ const NUMBERS: [(&str, u32); 16] = [
     ("wield difficulty", 160),
     ("slots", INT_EXTRA + 14),
     ("weapon skill", INT_EXTRA + 32),
+    // A weapon's damage comes in the appraisal's weapon figures. The first name is the one a
+    // rule reads back under.
     ("max damage", INT_EXTRA + 34),
+    ("damage", INT_EXTRA + 34),
 ];
 
 /// The figures with a fraction a condition names in words. The attack and damage bonus are the

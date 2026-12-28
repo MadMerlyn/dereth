@@ -1113,7 +1113,7 @@ with `#` is a comment.
 |---|---|
 | `class = Jewelry` | its object class (`Melee Weapon`, `Armor`, `Gem`, ...) |
 | `material = Imperial Topaz` | its material; `!=` for any other |
-| `value`, `burden`, `armor level`, `damage`, `max damage`, `level`, `spellcraft` | with `>=`, `<=`, `=` or `!=` |
+| `value`, `burden`, `armor level`, `damage`, `max damage`, `level`, `spellcraft` | with `>=`, `<=`, `=` or `!=`; `damage` is `max damage`, and an item with no weapon figures matches neither |
 | `mana`, `current mana`, `arcane lore` | the same; `mana` is the most it holds |
 | `wield requirement`, `wield skill`, `wield difficulty`, `weapon skill` | the same |
 | `slots has 0x200000` | any of these equip slots |

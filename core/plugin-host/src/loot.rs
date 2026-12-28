@@ -829,6 +829,12 @@ fn matches(q: &Req, world: &World, ch: &Character, item: ObjectId) -> bool {
         Req::StringValue(rx, k) => {
             rx.is_match(&reads::string(world, item, *k).unwrap_or_default()) == Some(true)
         }
+        // An item with no weapon figures has no damage to compare, not a damage of 0.
+        Req::IntLe(_, k) | Req::IntEq(_, k) | Req::IntNe(_, k)
+            if *k == buffed::MAX_DAMAGE && reads::int(world, item, *k).is_none() =>
+        {
+            false
+        }
         Req::IntLe(v, k) => int(*k) <= *v,
         Req::IntGe(v, k) => int(*k) >= *v,
         Req::IntFlag(v, k) => int(*k) & *v > 0,
