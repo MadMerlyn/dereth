@@ -1512,6 +1512,8 @@ impl HorizonFrontEnd {
                         options.chat_popped[slot] = crate::options::parse_point(value);
                     } else if let Some(slot) = crate::options::size_slot(other) {
                         options.chat_sizes[slot] = crate::options::parse_point(value);
+                    } else if let Some(name) = crate::ui::panels::places::place_name(other) {
+                        options.set_window_place(name, crate::options::parse_point(value));
                     } else if let Ok(v) = value.parse::<f32>() {
                         options.chat_opacity.set_by_key(other, v);
                     }

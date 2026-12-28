@@ -29,6 +29,7 @@ pub mod map;
 mod notebook;
 pub mod options;
 pub mod pad_items;
+pub mod places;
 mod reading;
 mod social;
 mod spells;
@@ -429,6 +430,8 @@ pub struct Windows {
     /// How far the character options are scrolled.
     character_scroll: f32,
     states: std::collections::HashMap<WindowId, WindowState>,
+    /// Where the player left each window.
+    pub places: places::Kept,
     /// Windows asked for by name before the world was up.
     pending: Vec<WindowId>,
     inventory_bag: usize,
@@ -1035,6 +1038,8 @@ impl Windows {
             let win = kit::window(p, ctx, &mut s, &title, size, (pos.0 * k, pos.1 * k));
             if pinned.is_some() {
                 s.pos = left;
+            } else {
+                self.note_drag(id, &s, k);
             }
             if id == WindowId::Character {
                 kit::side_art(p, win.rect);
@@ -1104,6 +1109,7 @@ impl Windows {
         }
         ctx.input.occluders.clear();
         self.pad_item_boxes(p, ctx, state, out);
+        self.keep_places(out);
         // A pack being moved, carried where the pad's focus is.
         if self.moving_pack.is_none() {
             self.moving_icon = None;

@@ -517,6 +517,11 @@ impl HorizonUi {
                 self.hud.log.popped_saved = self.options.chat_popped;
                 self.hud.log.sizes_saved = self.options.chat_sizes;
                 self.hud.log.editing = self.windows.is_open(panels::WindowId::Layout);
+                self.windows
+                    .places
+                    .saved
+                    .clone_from(&self.options.window_places);
+                self.windows.place_windows(scale, p.screen);
                 // The log window's popped-out tabs and its menus are over the HUD and under every
                 // window: the pointer over a window is not over them.
                 ctx.input.occluders = self

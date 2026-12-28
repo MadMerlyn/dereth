@@ -10,6 +10,7 @@ mod info;
 mod map;
 mod map_date_time;
 mod notebook;
+mod places;
 mod plugins;
 mod settings;
 mod slot_frames;

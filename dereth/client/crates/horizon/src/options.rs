@@ -140,6 +140,9 @@ pub struct HorizonOptions {
     /// How large the player made each log window, in layout units: the docked window's (by the
     /// main tab), then each tab's popped out.
     pub chat_sizes: [Option<(f32, f32)>; 5],
+    /// Where the player left each of the game's windows, by name: its top-left, in layout
+    /// units.
+    pub window_places: std::collections::BTreeMap<String, (f32, f32)>,
 }
 
 impl Default for HorizonOptions {
@@ -178,6 +181,7 @@ impl Default for HorizonOptions {
             chat_opacity: ChatOpacity::default(),
             chat_popped: [None; 5],
             chat_sizes: [None; 5],
+            window_places: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -432,6 +436,8 @@ impl HorizonOptions {
                         o.chat_popped[slot] = parse_point(value);
                     } else if let Some(slot) = size_slot(other) {
                         o.chat_sizes[slot] = parse_point(value);
+                    } else if let Some(name) = crate::ui::panels::places::place_name(other) {
+                        o.set_window_place(name, parse_point(value));
                     } else if let Ok(v) = value.parse::<f32>() {
                         o.chat_opacity.set_by_key(other, v);
                     }
@@ -520,7 +526,23 @@ smooth-movement={}
                 let _ = writeln!(text, "{}={w},{h}", size_key(slot));
             }
         }
+        for (name, (x, y)) in &self.window_places {
+            let key = crate::ui::panels::places::place_key(name);
+            let _ = writeln!(text, "{key}={x},{y}");
+        }
         text
+    }
+
+    /// Keep window `name` at `at`, or forget where it stood.
+    pub fn set_window_place(&mut self, name: &str, at: Option<(f32, f32)>) {
+        match at {
+            Some(at) => {
+                self.window_places.insert(name.to_owned(), at);
+            }
+            None => {
+                self.window_places.remove(name);
+            }
+        }
     }
 
     /// The settings in the file at `path`; the defaults when there is none.

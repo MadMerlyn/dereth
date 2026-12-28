@@ -704,11 +704,13 @@ impl Hud {
         let open = windows.is_open(WindowId::Layout);
         if open && !self.layout_open {
             self.log.begin_layout();
+            windows.begin_layout();
         }
         // Closed with changes unsaved: the layout last kept comes back.
         if !open && self.layout_open {
             self.layout.revert();
             self.log.revert_places();
+            windows.revert_places();
         }
         self.layout_open = open;
         if open {
@@ -805,20 +807,23 @@ impl Hud {
         let bw = (body.w - 16.0 * k - 2.0 * 8.0 * k) / 3.0;
         let b = Rect::new(body.x + 8.0 * k, body.bottom() - 34.0 * k, bw, 30.0 * k);
         // Save is lit while there is something to save.
-        let unsaved = self.layout_unsaved();
+        let unsaved = self.layout_unsaved() || windows.places_unsaved();
         if kit::button_lit(p, ctx, b, "Save", unsaved, unsaved) {
             if let Err(e) = self.layout.save() {
                 tracing::warn!("the HUD layout was not saved: {e}");
             }
             self.log.save_places();
+            windows.save_places();
         }
         if kit::button(p, ctx, b.offset(bw + 8.0 * k, 0.0), "Reset", true) {
             self.layout.reset();
             self.log.reset_places();
+            windows.reset_places();
         }
         if kit::button(p, ctx, b.offset(2.0 * (bw + 8.0 * k), 0.0), "Close", true) || win.closed {
             state.open = false;
         }
+        windows.note_drag(WindowId::Layout, &state, k);
         windows.set_state(WindowId::Layout, state);
     }
 
