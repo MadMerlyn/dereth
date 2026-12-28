@@ -496,6 +496,32 @@ fn the_figure_takes_a_weapon_and_refuses_what_cannot_be_worn_or_wielded() {
 }
 
 #[test]
+fn a_double_click_on_equipment_with_something_in_its_way_takes_that_off_first() {
+    let (mut h, mut state) = open(&[WindowId::Inventory]);
+    let head = dereth_rules::slots::loc::HEAD_WEAR;
+    state.pack_capacity = Some(102);
+    state.pack[0].equip_locations = head;
+    let mut old = item(ObjectId(0x8000_0099), "Old Helm");
+    old.equip_locations = head;
+    old.worn = head;
+    state.equipped = vec![old.clone()];
+    let (x, y) = centre(zone(&h, slot(0)));
+    h.move_to(x, y);
+    h.press();
+    h.input.double = true;
+    let requests = h.frame(&state).requests;
+    assert!(
+        requests.iter().any(|r| matches!(
+            r,
+            UiRequest::DragDrop { item, target: DropTarget::Container(c) }
+                if *item == old.id && *c == ME
+        )),
+        "{requests:?}"
+    );
+    assert!(!requests.contains(&UiRequest::Use(POTION)), "{requests:?}");
+}
+
+#[test]
 fn with_one_inventory_window_the_inventory_is_the_character_window_with_the_packs_under_the_figure()
 {
     let (mut h, state) = open(&[]);

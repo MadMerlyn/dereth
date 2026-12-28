@@ -568,7 +568,8 @@ impl HorizonUi {
                     &mut out,
                 );
                 if let Some((item, at)) = out.equip_drop.take() {
-                    self.windows.equip_dropped(state, &item, at, &mut out);
+                    self.windows
+                        .equip_dropped(state, &item, at, ctx.time, &mut out);
                 }
                 if let Some((slot, bind)) = out.cross_bind.take() {
                     self.hud.cross.assign(slot, Some(bind));
