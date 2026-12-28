@@ -5,11 +5,11 @@
 
 | | |
 |---|---|
-| id | `network.dereth.inventory`, version 0.2.0, API 0.7 |
-| files | `plugin.toml`, `main.lua` (its window, commands and the task that does the work), `log.lua` (the log of every character's items), `record.lua` (a character's list as a file), `info.lua` (an item's line), `tools.lua` (stacking, packing, sets of gear, trading at a vendor), `suits.lua` (the suit builder) |
+| id | `network.dereth.inventory`, version 0.3.0, API 0.7 |
+| files | `plugin.toml`, `main.lua` (its window, commands and the task that does the work), `log.lua` (the log of every character's items), `record.lua` (a character's list as a file), `look.lua` (an item's look as a line of it), `match.lua` (searching by colour), `info.lua` (an item's line), `tools.lua` (stacking, packing, sets of gear, trading at a vendor), `suits.lua` (the suit builder) |
 | contexts | `world` |
-| permissions | `act.interactive` ("Stacks, packs, trades and puts on a set of gear or a suit when you click or type /inv."), `auto.craft` ("Merges partial stacks and puts items in their packs as they come, when you turn that on."), `auto.vendor` ("Sells and buys by a vendor's profile when its wares show, when you turn that on."), `peers.local` ("Tells your other clients on this machine which character's list changed, so they read it again.") |
-| capabilities | `ui.window` required, `peers.local` optional |
+| permissions | `act.interactive` ("Stacks, packs, trades and puts on a set of gear or a suit when you click or type /inv."), `auto.craft` ("Merges partial stacks and puts items in their packs as they come, when you turn that on."), `auto.vendor` ("Sells and buys by a vendor's profile when its wares show, when you turn that on."), `peers.local` ("Tells your other clients on this machine which character's list changed, so they read it again."), `plugins.call` ("Asks Tank for the looks you saved there, to find the items that match them.") |
+| capabilities | `ui.window` required, `peers.local` and `ui.model` optional |
 
 ## What it does
 
@@ -36,6 +36,24 @@ The inventory tools of Mag-Tools, written for Dereth from what they do for a pla
   character, whose name, spells or set's name hold each of the words: `/inv find epic strength`,
   `/inv find defender`. A result chosen in the window shows its line; `/inv info <words>` says the
   lines of the first five.
+- **Models** (`ui.model`). Each item's look is recorded with it, as numbers that name records of
+  the game's own files. The item chosen on **Find**, **Suits** or **Gear** shows its model beside
+  the list, turning; a drag turns it. It works for the items of characters who are not logged in.
+  `/inv set Models off` turns models off. An item recorded before this says to **Scan now** on its
+  character. Armor is drawn as it lies on the ground, not as worn. Only the Horizon interface and
+  its skins (Phosphor, Chitin Hive) draw models; the others show a placeholder.
+- **Looks** (`ui.model`). `/inv look` lists the looks saved in Tank; `/inv look GSA` finds every
+  character's armor and clothing that matches one, closest first, and `/inv look GSA within 8`
+  allows more (5 otherwise, as in loot rules). On **Find**, choose the look and the allowance; the
+  words box narrows it. The comparison is Tank's own. Tank's looks are asked of it, and a copy is
+  kept for when it is not loaded. Items recorded without a look are not compared: the line says how
+  many, and which characters need **Scan now**.
+- **Match colors** (`ui.model`). The button beside a chosen item, or `/inv match [within <n>]`
+  for the item selected in the game, finds the armor and clothing that go with it, on every
+  character, leaving itself out. **Worn on** narrows it to one place. **Same colors** (the
+  default) compares as `looks like` does; **Shares a color** takes a piece with one of its main
+  colors, and names the color (the chosen result shows a square of it). An item with no dyed areas
+  cannot be matched. **Save as look** saves the chosen item's colors in Tank under the name typed.
 - **Item information.** When an appraisal of what the player has selected comes, a line of what
   it is goes to the chat (with **Info** on, the default): `Gold Ring: Epic Strength; Dmg 2; Value
   5,000`, its armor level or damage, spells, set, workmanship and tinkers, ratings, what it takes
@@ -83,13 +101,18 @@ and **Remove**). The commands are shortcuts:
 |---|---|
 | `/inv` | opens the window |
 | `/inv find <words>`, `/inv info <words>` | the items of every character holding the words, and their lines |
+| `/inv look`, `/inv look <name> [within <n>]` | the looks saved in Tank; the items matching one |
+| `/inv match [within <n>]` | the items whose colors go with the one selected |
 | `/inv scan` (or `/inv log`), `/inv chars`, `/inv forget <character>` | records this character now; the characters logged; forgets one |
 | `/inv auto [on\|off]`, `/inv refresh` | turns Auto scan on or off (no word: flips it); reads every file again |
 | `/inv stack`, `/inv pack`, `/inv trade` | merges partial stacks; puts items in their packs; trades with the open vendor |
 | `/inv gear`, `/inv gear save\|wear\|remove <name>` | the sets of gear, and keeping, wearing or forgetting one |
 | `/inv suit`, `/inv suit wear [n]` | builds the best suits; puts on the pieces of suit `n` (1, the best) the character holds |
 | `/inv suit lock <words>`, `/inv suit unlock [<words>]` | keeps a logged piece in every suit; lets one go, or all |
-| `/inv set <setting> <value>`, `/inv settings` | a setting (`Info`, `Appraise`, `AutoStack`, `AutoPack`, `PackRules`, `AutoTrade`, `SuitSpells`, `SuitSet`, `SuitFrom`), and all of them |
+| `/inv set <setting> <value>`, `/inv settings` | a setting (`Info`, `Appraise`, `AutoStack`, `AutoPack`, `PackRules`, `AutoTrade`, `SuitSpells`, `SuitSet`, `SuitFrom`, `Models`), and all of them |
+
+**The record of a look.** A list with any look is `dereth-inventory 2`: each different look once,
+and each item naming one. Lists written before are `dereth-inventory 1` and still load.
 
 ## The source
 
@@ -137,6 +160,11 @@ Places are masks of the bits of where an item may be worn, combined with `bit32`
 
 ## How it is tested
 
+- `dereth/testkit/tests/cpu/plugins/inventory/looks.rs`: a look saved in Tank found on two
+  characters and kept without Tank; matching an item's colors, one shared color, the place worn,
+  saving a look and the model beside a chosen row; a list recorded without looks counted as not
+  compared; a host without `ui.model` keeping the window and files as before; a look saved on
+  another client heard without a reload.
 - `dereth/testkit/tests/cpu/plugins/inventory.rs :: the_inventory_logs_each_character_and_finds_items_across_them`:
   one character's items are logged, and another character's client, sharing the stores, finds
   them by a word of a name, a spell's words and a set's name; a logged item's line; an item the

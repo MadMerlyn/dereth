@@ -1003,6 +1003,33 @@ mod tests {
         );
     }
 
+    /// A preview is cut to the clip in force and to the screen, keeps its whole box for the
+    /// camera, stands over only what was drawn before it, and moves with an appended list; one
+    /// wholly outside its clip is not kept.
+    #[test]
+    fn a_preview_is_cut_to_what_shows_and_keeps_its_place_among_the_quads() {
+        let screen = Rect::new(0.0, 0.0, 800.0, 600.0);
+        let space = PreviewSpace::Model;
+        let mut l = DrawList::default();
+        l.fill(Rect::new(0.0, 0.0, 10.0, 10.0), WHITE);
+        l.push_clip(Rect::new(0.0, 0.0, 100.0, 100.0));
+        assert!(!l.push_preview(space, Rect::new(100.0, 0.0, 50.0, 50.0), screen));
+        assert!(l.push_preview(space, Rect::new(60.0, -20.0, 80.0, 80.0), screen));
+        l.pop_clip();
+        let [p] = l.previews[..] else {
+            panic!("one preview: {:?}", l.previews)
+        };
+        assert_eq!(p.full, Rect::new(60.0, -20.0, 80.0, 80.0));
+        assert_eq!(p.shown, Rect::new(60.0, 0.0, 40.0, 60.0));
+        assert_eq!(p.at, 1);
+        let mut over = DrawList::default();
+        over.fill(Rect::new(0.0, 0.0, 10.0, 10.0), WHITE);
+        over.append(&l);
+        assert_eq!(over.previews[0].at, 2);
+        over.clear();
+        assert!(over.previews.is_empty());
+    }
+
     /// A sink that keeps what it was given.
     #[derive(Default)]
     struct Sink {

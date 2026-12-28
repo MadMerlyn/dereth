@@ -1092,3 +1092,55 @@ fn a_crowded_tab_bar_lists_full_titles_and_selects_the_page_by_number() {
         }]
     );
 }
+
+/// A model node asks for its look only where it is drawn and the interface draws models: it
+/// marks the space in the draw list from the frame after it first asks, a second node gets a
+/// placeholder, and a closed window or bad data asks for nothing.
+#[test]
+fn a_model_node_marks_the_space_only_while_it_shows() {
+    use crate::model::{end_frame, reset};
+    let look = |setup: i64| Value::map().with("setup", setup);
+    let tree = |a: Value, b: Option<Value>| {
+        let mut children = vec![node("model").with("id", "a").with("look", a)];
+        if let Some(b) = b {
+            children.push(node("model").with("id", "b").with("look", b));
+        }
+        window("m", children)
+    };
+    let spaces = |h: &Harness| {
+        h.drawn()
+            .windows
+            .iter()
+            .map(|(_, _, list)| list.previews.len())
+            .sum::<usize>()
+    };
+    reset();
+    let one = [view(tree(look(0x0200_0001), None), 1)];
+    let mut h = Harness::new();
+    h.frame(&one);
+    assert_eq!(end_frame(), None, "an interface that draws no models");
+    assert_eq!(spaces(&h), 0);
+    h.layer.ui.models = true;
+    h.frame(&one);
+    assert_eq!(end_frame().map(|r| r.look.setup), Some(0x0200_0001));
+    h.frame(&one);
+    assert_eq!(spaces(&h), 1);
+    end_frame();
+    // A second node is the newest: it has the model, and the first a placeholder.
+    let two = [view(tree(look(0x0200_0001), Some(look(0x0200_0002))), 2)];
+    h.frame(&two);
+    assert_eq!(end_frame().map(|r| r.look.setup), Some(0x0200_0002));
+    h.frame(&two);
+    assert_eq!(spaces(&h), 1);
+    end_frame();
+    // Closed, it asks for nothing.
+    let mut shut = view(tree(look(0x0200_0001), None), 3);
+    shut.open = false;
+    h.frame(&[shut]);
+    assert_eq!(end_frame(), None);
+    // Nor does what is no look.
+    h.frame(&[view(tree(look(0x0100_0001), None), 4)]);
+    h.frame(&[view(tree(Value::map().with("colors", 3_i64), None), 5)]);
+    assert_eq!(end_frame(), None);
+    reset();
+}

@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Inventory: the item you choose shows its model, turning, even for a character who is not logged in (Horizon and its skins).
+- Inventory: `/inv look <name>` finds every character's items matching a look saved in Tank, and **Match colors** finds the pieces that go with an item. Scan each character once first.
 - Tank: VTank loot rules on buffed damage, armor and bonuses, missile damage and total ratings now work, and text profiles can say the same.
 - Tank: `/tank profile check <file>` names the rules of a loot profile that cannot work.
 - Tank: a long session no longer stops loading its loot profile.

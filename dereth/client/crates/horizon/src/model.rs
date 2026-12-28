@@ -30,6 +30,9 @@ struct Size {
     radius: f32,
     /// Half its height.
     half_height: f32,
+    /// How far round it starts, degrees: one longer away from the camera than across it starts
+    /// side on.
+    turned: f32,
 }
 
 /// The model built into the space now.
@@ -45,10 +48,16 @@ fn camera(middle: Vec3, size: (f32, f32), aspect: f32) -> Vec3 {
     let down = PITCH.to_radians();
     let (sin, cos) = (math::sinf(down), math::cosf(down));
     let half = math::tanf(FOV / 2.0);
-    let tall = (half_height * cos + radius * sin) / half;
-    let wide = radius / (half * aspect.max(0.05));
-    // Out by as much as its nearest point reaches toward the camera.
-    let distance = tall.max(wide) * MARGIN + radius * cos + half_height * sin;
+    // The distance at which the farthest point of the rims just reaches the box's top or bottom
+    // (at the front or back of the cylinder), and its side (anywhere round it).
+    let mut distance =
+        radius * math::hypotf(1.0 / (half * aspect.max(0.05)), cos) + half_height * sin;
+    for y in [-radius, radius] {
+        for z in [-half_height, half_height] {
+            distance = distance.max((y * sin + z * cos).abs() / half - y * cos + z * sin);
+        }
+    }
+    let distance = distance * MARGIN;
     Vec3::new(
         middle.x,
         middle.y - distance * cos,
@@ -136,7 +145,7 @@ impl ModelPreview {
         let (Some((_, size)), Some(full)) = (self.built.as_ref(), full) else {
             return;
         };
-        present.preview_set_heading(id, 0, heading);
+        present.preview_set_heading(id, 0, (heading + size.turned).rem_euclid(360.0));
         present.preview_use_time(id, dt);
         let Some(bounds) = present.preview_object_bounding_box(id, 0, store) else {
             return;
@@ -200,6 +209,7 @@ fn build<P: Presentation + ?Sized>(
     Some(Size {
         radius: math::hypotf(half.0, half.1),
         half_height: half.2,
+        turned: if half.1 > half.0 { 90.0 } else { 0.0 },
     })
 }
 
@@ -247,7 +257,7 @@ mod tests {
             for aspect in [1.0, 0.5, 2.0] {
                 let far = reach(size, aspect);
                 assert!(far <= 1.0, "{size:?} at {aspect} reaches {far}");
-                assert!(far > 0.55, "{size:?} at {aspect} reaches only {far}");
+                assert!(far > 0.85, "{size:?} at {aspect} reaches only {far}");
             }
         }
     }

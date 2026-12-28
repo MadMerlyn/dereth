@@ -48,7 +48,9 @@ bundled Looter waits while it is, so the two never loot one corpse: it hears it 
 [the status board](#the-status-board) where the host has one, and asks this service elsewhere),
 `get_meta_state`, `set_meta_state` (`{ state }`: enters a state of the meta it runs),
 `get_setting` (a setting's name) and `set_setting` (`{ name, value }`), the hooks VTank gave
-other plugins.
+other plugins. `looks` (`{ from }`) answers the saved looks file a part at a time
+(`{ text, size, next }`), and `save_look` (`{ name, look }`, Inventory's alone, at the player's
+gesture) saves a look from an item Inventory recorded.
 
 `tally` returns the current activity and run totals. `snapshot` supplies the structured
 [Tank status](guide/samples/tank.md#watch-a-run-from-another-terminal), even when export

@@ -7,7 +7,7 @@ public documentation says VTank does; each such statement names its page by a ke
 
 | | |
 |---|---|
-| id | `network.dereth.tank`, version 0.5.0, API 0.17 |
+| id | `network.dereth.tank`, version 0.5.1, API 0.17 |
 | files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
@@ -1179,6 +1179,10 @@ keep "Amuli that looks like GSA"
 | `/tank look test GSA` | how far it is from `GSA`, and whether a rule without `within` takes it |
 | `/tank look list` | the looks saved |
 | `/tank look remove GSA` | forgets one |
+
+Inventory searches every character's recorded items by these looks (`/inv look GSA`): Tank offers
+them to it as the service `looks`, and saves one Inventory asks for at your click (`save_look`,
+Inventory only).
 
 The Setup window's **Looks** page does the same, with a square of each of the selected item's
 colours. Looks are kept in `profiles/saved.looks` in the data folder, a readable file every

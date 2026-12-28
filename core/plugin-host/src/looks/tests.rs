@@ -275,3 +275,17 @@ fn an_item_with_no_dyes_matches_nothing() {
         );
     }
 }
+
+#[test]
+fn an_items_model_is_its_shape_and_dyes_and_nothing_where_the_shape_is_unknown() {
+    let mut world = World::default();
+    let id = coat(&mut world, 1, GOLD, BROWN);
+    assert_eq!(super::model(&world, id), None);
+    let w = world.tables.weenies.get_mut(id).unwrap();
+    w.model.setup = 0x0200_0001;
+    w.model.scale = 1.5;
+    let look = super::model(&world, id).expect("a model");
+    assert_eq!((look.setup, look.colors.len()), (0x0200_0001, 3));
+    assert_eq!(super::areas_of(&look), areas(&world, id));
+    assert_eq!(super::model(&world, ObjectId(99)), None);
+}
