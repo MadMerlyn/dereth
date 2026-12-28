@@ -265,6 +265,8 @@ pub struct Item {
     pub equip_locations: u32,
     /// The body parts it covers, as clothing priority bits; `0` for what covers none.
     pub coverage: u32,
+    /// What putting it on turns on: see [`dereth_client_contract::view::WieldFacts`].
+    pub wield: dereth_client_contract::view::WieldFacts,
     /// What it is worth, the whole stack's.
     pub value: u32,
     /// It is on the list to sell, salvage or trade.

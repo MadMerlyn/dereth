@@ -1122,6 +1122,7 @@ pub fn item_of(
         worn: 0,
         equip_locations: view.equip_locations(id),
         coverage: view.item_coverage(id),
+        wield: view.wield_facts(id),
         value: view.item_value(id),
         offered: false,
         mark: None,

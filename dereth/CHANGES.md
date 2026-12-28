@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: drag an item onto your figure or any equipment slot, weapons and jewellery included; rings and bracelets go on the side you drop them on.
 - Horizon: Phosphor's chat line no longer blinks a cursor until you are typing on it.
 - Horizon: the chat window can be made tall. Its bottom stays in place and you drag its top right corner.
 - Navigator: an arrow points to your destination (`/nav arrow off` hides it). Searches and `/nav info` can also use an atlas of places, an optional file you supply.

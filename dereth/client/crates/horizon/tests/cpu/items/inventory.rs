@@ -32,6 +32,7 @@ fn item(id: ObjectId, name: &str) -> Item {
         worn: 0,
         equip_locations: 0,
         coverage: 0,
+        wield: dereth_client_contract::view::WieldFacts::default(),
         value: 0,
         offered: false,
         mark: None,
@@ -66,6 +67,23 @@ fn zone(h: &Harness, target: impl Fn(&DropTarget) -> bool) -> Rect {
         .find(|(_, t)| matches!(t, Some(Drop::Target(d)) if target(d)))
         .map(|(r, _)| *r)
         .expect("the zone is on screen")
+}
+
+/// The rectangle of the last drop zone that puts on what is dropped: the figure's (`None`) or
+/// a slot's.
+fn equip_zone(h: &Harness, at: Option<u32>) -> Rect {
+    h.ui.drops
+        .iter()
+        .rev()
+        .find(|(_, t)| *t == Some(Drop::Equip(at)))
+        .map(|(r, _)| *r)
+        .expect("the zone is on screen")
+}
+
+fn said(requests: &[UiRequest], words: &str) -> bool {
+    requests
+        .iter()
+        .any(|r| matches!(r, UiRequest::DisplayChatText { text, .. } if text == words))
 }
 
 fn slot(index: u32) -> impl Fn(&DropTarget) -> bool {
@@ -149,9 +167,10 @@ fn what_is_dropped_is_selected() {
 
 #[test]
 fn a_drag_onto_the_character_wears_the_item() {
-    let (mut h, state) = open(&[WindowId::Character, WindowId::Inventory]);
+    let (mut h, mut state) = open(&[WindowId::Character, WindowId::Inventory]);
+    state.pack[1].equip_locations = dereth_rules::slots::loc::HEAD_WEAR;
     let from = centre(zone(&h, slot(1)));
-    let to = centre(zone(&h, |t| matches!(t, DropTarget::EquipCanvas)));
+    let to = centre(equip_zone(&h, None));
     let requests = drag(&mut h, &state, from, to);
     assert!(
         requests.iter().any(|r| matches!(r, UiRequest::DragDrop { item, target: DropTarget::EquipCanvas } if *item == HELM)),
@@ -366,12 +385,11 @@ fn the_burden_is_worded_as_a_percentage() {
 #[test]
 fn a_weapon_dropped_on_the_shield_slot_is_asked_for_there_for_the_other_hand() {
     let shield = dereth_rules::slots::loc::SHIELD;
-    let (mut h, state) = open(&[WindowId::Character, WindowId::Inventory]);
+    let (mut h, mut state) = open(&[WindowId::Character, WindowId::Inventory]);
+    state.era = Some(dereth_primitives::EraFeatures::ALL);
+    state.pack[0].equip_locations = dereth_rules::slots::loc::MELEE_WEAPON;
     let from = centre(zone(&h, slot(0)));
-    let to = centre(zone(
-        &h,
-        |t| matches!(t, DropTarget::EquipLocation { mask, .. } if *mask == shield),
-    ));
+    let to = centre(equip_zone(&h, Some(shield)));
     let requests = drag(&mut h, &state, from, to);
     assert!(
         requests.iter().any(|r| matches!(
@@ -381,6 +399,100 @@ fn a_weapon_dropped_on_the_shield_slot_is_asked_for_there_for_the_other_hand() {
         )),
         "{requests:?}"
     );
+}
+
+#[test]
+fn every_equipment_slot_takes_what_fits_it_and_refuses_the_rest() {
+    use dereth_rules::slots::loc;
+    let words = dereth_client_contract::panels::inventory::CANNOT_PUT_THAT_ITEM_THERE;
+    for place in [
+        loc::NECK_WEAR,
+        loc::TRINKET_ONE,
+        loc::CLOAK,
+        loc::WRIST_WEAR_LEFT,
+        loc::WRIST_WEAR_RIGHT,
+        loc::FINGER_WEAR_LEFT,
+        loc::FINGER_WEAR_RIGHT,
+        loc::WEAPON_READY_SLOT,
+        loc::MISSILE_AMMO,
+        loc::SIGIL_ONE,
+        loc::SIGIL_TWO,
+        loc::SIGIL_THREE,
+    ] {
+        let (mut h, mut state) = open(&[]);
+        state.sigil_slots = 7;
+        state.era = Some(dereth_primitives::EraFeatures::ALL);
+        h.ui.windows.toggle(WindowId::Character, -1.0);
+        h.ui.windows.toggle(WindowId::Inventory, -1.0);
+        h.frame(&state);
+        h.frame(&state);
+        state.pack[0].equip_locations = match place {
+            loc::WRIST_WEAR_LEFT | loc::WRIST_WEAR_RIGHT => loc::WRIST_WEAR,
+            loc::FINGER_WEAR_LEFT | loc::FINGER_WEAR_RIGHT => loc::FINGER_WEAR,
+            loc::WEAPON_READY_SLOT => loc::MELEE_WEAPON,
+            other => other,
+        };
+        let from = centre(zone(&h, slot(0)));
+        let to = centre(equip_zone(&h, Some(place)));
+        let requests = drag(&mut h, &state, from, to);
+        let asked = requests.iter().find_map(|r| match r {
+            // A cloak is worn, as the game wears it.
+            UiRequest::DragDrop {
+                item,
+                target: DropTarget::EquipCanvas,
+            } if *item == POTION && place == loc::CLOAK => Some((place, 0)),
+            UiRequest::DragDrop {
+                item,
+                target: DropTarget::EquipLocation { mask, side },
+            } if *item == POTION => Some((*mask, *side)),
+            _ => None,
+        });
+        let (mask, side) = asked.unwrap_or_else(|| panic!("{place:#x}: {requests:?}"));
+        assert!(
+            mask & place != 0 || place == loc::WEAPON_READY_SLOT,
+            "{place:#x}: {mask:#x}"
+        );
+        // Rings and bracelets go on the side dropped on.
+        let expected = match place {
+            loc::WRIST_WEAR_LEFT | loc::FINGER_WEAR_LEFT => 1,
+            loc::WRIST_WEAR_RIGHT | loc::FINGER_WEAR_RIGHT => 2,
+            _ => 0,
+        };
+        assert_eq!(side, expected, "{place:#x}");
+        // The helm fits none of these.
+        state.pack[1].equip_locations = loc::HEAD_WEAR;
+        h.frame(&state);
+        let from = centre(zone(&h, slot(1)));
+        let to = centre(equip_zone(&h, Some(place)));
+        let requests = drag(&mut h, &state, from, to);
+        assert!(said(&requests, words), "{place:#x}: {requests:?}");
+        assert!(
+            !requests
+                .iter()
+                .any(|r| matches!(r, UiRequest::DragDrop { .. })),
+            "{place:#x}: {requests:?}"
+        );
+    }
+}
+
+#[test]
+fn the_figure_takes_a_weapon_and_refuses_what_cannot_be_worn_or_wielded() {
+    let words = dereth_client_contract::panels::inventory::CANNOT_PUT_THAT_ITEM_THERE;
+    let (mut h, mut state) = open(&[WindowId::Character, WindowId::Inventory]);
+    state.pack[0].equip_locations = dereth_rules::slots::loc::MELEE_WEAPON;
+    let from = centre(zone(&h, slot(0)));
+    let to = centre(equip_zone(&h, None));
+    let requests = drag(&mut h, &state, from, to);
+    assert!(
+        requests.iter().any(|r| matches!(
+            r,
+            UiRequest::DragDrop { item, target: DropTarget::EquipLocation { .. } } if *item == POTION
+        )),
+        "{requests:?}"
+    );
+    let from = centre(zone(&h, slot(1)));
+    let requests = drag(&mut h, &state, from, to);
+    assert!(said(&requests, words), "{requests:?}");
 }
 
 #[test]

@@ -103,6 +103,8 @@ pub struct Outcome {
     pub quit: bool,
     /// Log the character off.
     pub log_off: bool,
+    /// A thing dropped on the character's figure or one of its slots, for the windows to put on.
+    pub equip_drop: Option<(game::Item, Option<u32>)>,
     /// Actions to fire, as a key bound to them would (the action map's ids).
     pub actions: Vec<u32>,
     /// A setting changed: `(name, value)` in the preferences file's terms.
@@ -565,6 +567,9 @@ impl HorizonUi {
                     self.options.lock_hotbars,
                     &mut out,
                 );
+                if let Some((item, at)) = out.equip_drop.take() {
+                    self.windows.equip_dropped(state, &item, at, &mut out);
+                }
                 if let Some((slot, bind)) = out.cross_bind.take() {
                     self.hud.cross.assign(slot, Some(bind));
                 }
@@ -836,6 +841,13 @@ fn drag_step(
         .find(|(r, _)| r.contains(mx, my))
         .map(|(_, t)| *t);
     if slot.is_none() {
+        if let (Some(Some(kit::Drop::Equip(at))), None) = (zone, drag.from_shortcut) {
+            // Something carried that is no item (a pack has no place to be worn) has no look
+            // of its own here either way.
+            out.equip_drop = Some((drag.look.clone().unwrap_or_default(), at));
+            out.requests.push(UiRequest::Select(drag.item));
+            return;
+        }
         if let Some(target) = zone {
             if let (Some(target), None) = (target, drag.from_shortcut) {
                 out.requests.extend(target.request(drag.item));

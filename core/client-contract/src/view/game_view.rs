@@ -1108,6 +1108,12 @@ pub trait GameView: std::fmt::Debug {
         None
     }
 
+    /// What putting `id` on in place of something else turns on, for an interface that takes
+    /// off what is in the way itself.
+    fn wield_facts(&self, _id: ObjectId) -> WieldFacts {
+        WieldFacts::default()
+    }
+
     /// Shared slot and canvas drag feedback. Missing slot objects and already-worn canvas
     /// items leave the existing hint unchanged.
     fn equipment_hover(&self, _item: ObjectId) -> EquipmentHover {
@@ -1353,4 +1359,18 @@ pub trait GameView: std::fmt::Debug {
 /// have.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EmptyGameView;
+/// What [`GameView::wield_facts`] answers, by the game's own rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WieldFacts {
+    /// The ammunition it takes or is; `0` for neither.
+    pub ammo_type: u16,
+    /// Wielding it rules out a shield or a second weapon (a bow, a two-handed weapon or a
+    /// caster, in a world where they do).
+    pub blocks_shield: bool,
+    /// It is wielded in the other hand.
+    pub left_hand: bool,
+    /// The game would not let it be wielded as things stand, whatever came off first.
+    pub refused: bool,
+}
+
 impl GameView for EmptyGameView {}

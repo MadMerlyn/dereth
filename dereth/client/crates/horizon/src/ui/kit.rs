@@ -54,6 +54,9 @@ pub enum Drop {
     SpellSlot { tab: usize, index: usize },
     /// Onto the salvage window.
     Salvage,
+    /// Onto the character's figure (`None`) or the equipment slot of a location: what is put on
+    /// there, and what comes off for it, is the windows' to say.
+    Equip(Option<u32>),
     /// Onto a window that takes what is dropped on it itself.
     Window,
     /// Onto a slot of the pad's cross hotbars, which binds it there.
@@ -82,7 +85,7 @@ impl Drop {
                 dereth_client_contract::panels::salvage::SalvageAction::Add(item),
             )),
             // A spell bar takes spells; an item dropped there goes nowhere.
-            Self::SpellSlot { .. } | Self::Window | Self::CrossSlot(_) => None,
+            Self::SpellSlot { .. } | Self::Window | Self::CrossSlot(_) | Self::Equip(_) => None,
         }
     }
 }

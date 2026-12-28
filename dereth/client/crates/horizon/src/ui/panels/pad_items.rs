@@ -6,6 +6,7 @@ use dereth_client_contract::panels::salvage::SalvageAction;
 use dereth_client_contract::view::{DropTarget, ItemMark};
 use dereth_client_contract::UiRequest;
 use dereth_primitives::ObjectId;
+use dereth_rules::slots::loc;
 
 use super::{WindowId, Windows};
 use crate::art::Family;
@@ -156,6 +157,98 @@ pub struct EquipWaiting {
     pub blockers: Vec<ObjectId>,
     /// When it was asked for: it is given up after a few seconds.
     pub since: f64,
+}
+
+/// The chat channel the game's own refusals are said on.
+const REFUSALS: u32 = 0x1A;
+
+/// A line of the interface's own in the chat, as the game says a refusal.
+#[must_use]
+pub fn say(text: impl Into<String>) -> UiRequest {
+    UiRequest::DisplayChatText {
+        feedback: dereth_client_contract::feedback::Feedback::WARNING,
+        channel: REFUSALS,
+        text: text.into(),
+    }
+}
+
+fn dual_wield(state: &GameState) -> bool {
+    state.era.is_some_and(|f| f.dual_wield)
+}
+
+/// Whether `item` can be dropped on the slot of `slot`: it is worn or wielded there, or it is a
+/// weapon for the other hand on the shield's slot in a world with dual wield.
+#[must_use]
+pub fn fits(state: &GameState, item: &Item, slot: u32) -> bool {
+    item.equip_locations & slot != 0
+        || (slot == loc::SHIELD
+            && dual_wield(state)
+            && item.equip_locations & loc::MELEE_WEAPON != 0)
+}
+
+/// Where `item` goes when put on, dropped on the slot `at` (`None` for the figure, a
+/// double-click or the menu): the places asked for, and the side of a ring or bracelet.
+///
+/// A ring or bracelet goes on the side it is dropped on; else on an empty side, the right one
+/// first; else it takes the place of the right one.
+#[must_use]
+pub fn place(state: &GameState, item: &Item, at: Option<u32>) -> (u32, u32) {
+    let valid = item.equip_locations;
+    let at = at.unwrap_or(0);
+    if valid & loc::WEARABLE != 0 {
+        return (valid, 0);
+    }
+    for (pair, left, right) in [
+        (loc::WRIST_WEAR, loc::WRIST_WEAR_LEFT, loc::WRIST_WEAR_RIGHT),
+        (
+            loc::FINGER_WEAR,
+            loc::FINGER_WEAR_LEFT,
+            loc::FINGER_WEAR_RIGHT,
+        ),
+    ] {
+        if valid & pair == 0 {
+            continue;
+        }
+        let free =
+            |side: u32| valid & side != 0 && !state.equipped.iter().any(|e| e.worn & side != 0);
+        let side = if at & valid & pair != 0 {
+            at & valid & pair
+        } else if free(right) {
+            right
+        } else if free(left) {
+            left
+        } else if valid & right != 0 {
+            right
+        } else {
+            left
+        };
+        return (side, if side == left { 1 } else { 2 });
+    }
+    if valid & loc::MELEE_WEAPON != 0
+        && dual_wield(state)
+        && (at == loc::SHIELD || item.wield.left_hand)
+    {
+        return (loc::SHIELD, 0);
+    }
+    for mask in [loc::SHIELD, loc::MISSILE_AMMO, loc::WEAPON_READY_SLOT] {
+        if valid & mask != 0 {
+            return (valid & mask, 0);
+        }
+    }
+    (if valid & at != 0 { valid & at } else { valid }, 0)
+}
+
+/// The request that puts `item` on at `(mask, side)`: what is worn goes on the figure, where the
+/// game puts it in every place it covers; what is wielded or hung on goes to its slot.
+fn put_on(item: &Item, (mask, side): (u32, u32)) -> UiRequest {
+    UiRequest::DragDrop {
+        item: item.id,
+        target: if item.equip_locations & loc::WEARABLE != 0 {
+            DropTarget::EquipCanvas
+        } else {
+            DropTarget::EquipLocation { mask, side }
+        },
+    }
 }
 
 /// Mark `id` as `asked`; asked for the mark it has, the mark comes off.
@@ -538,6 +631,24 @@ impl Windows {
         } else {
             UiRequest::Use(item.id)
         });
+    }
+
+    /// `item` was dropped on the figure (`at` is `None`) or on the slot of `at`. A thing that
+    /// does not go there is refused in the game's words.
+    pub fn equip_dropped(
+        &mut self,
+        state: &GameState,
+        item: &Item,
+        at: Option<u32>,
+        out: &mut Outcome,
+    ) {
+        if !at.map_or(item.equip_locations != 0, |slot| fits(state, item, slot)) {
+            out.requests.push(say(
+                dereth_client_contract::panels::inventory::CANNOT_PUT_THAT_ITEM_THERE,
+            ));
+            return;
+        }
+        out.requests.push(put_on(item, place(state, item, at)));
     }
 
     /// The item menu: a small list on the soft notice ground beside the item, the item's name

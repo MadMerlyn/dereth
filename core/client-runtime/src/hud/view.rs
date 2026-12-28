@@ -1452,6 +1452,21 @@ impl GameView for HudView<'_> {
             .map(|w| w.pwd.valid_locations.unwrap_or(0))
     }
 
+    fn wield_facts(&self, id: ObjectId) -> dereth_client_contract::view::WieldFacts {
+        /// Public-description flag of a thing wielded in the other hand.
+        const BF_WIELD_LEFT: u32 = 0x4000_0000;
+        let Some(w) = self.world.weenie(id) else {
+            return dereth_client_contract::view::WieldFacts::default();
+        };
+        dereth_client_contract::view::WieldFacts {
+            ammo_type: w.pwd.ammo_type.unwrap_or(0),
+            blocks_shield: self.world.world_rules.weapons_block_shields
+                && dereth_client_model::inventory::equip::blocks_use_of_shield(w),
+            left_hand: w.pwd.bitfield & BF_WIELD_LEFT != 0,
+            refused: self.world.auto_wield_is_legal(id).is_err(),
+        }
+    }
+
     fn equipment_hover(&self, item: ObjectId) -> dereth_client_contract::view::EquipmentHover {
         self.world.equipment_hover(item)
     }

@@ -1243,10 +1243,8 @@ impl Windows {
         );
         // An item dropped anywhere on the figure or its slots is worn where it goes, as the
         // game's paper doll takes a drop on the figure.
-        ctx.drops.push((
-            gear,
-            Some(dereth_client_contract::view::DropTarget::EquipCanvas.into()),
-        ));
+        ctx.drops
+            .push((gear, Some(crate::ui::kit::Drop::Equip(None))));
         // The top row over the figure, a column down each side of it, the sigils under it,
         // and what is held in a row of its own at the foot.
         let figure = Rect::new(
@@ -1341,21 +1339,9 @@ impl Windows {
         }
         for (r, (name, mask)) in tiles {
             let worn = state.equipped.iter().find(|e| e.worn & mask != 0);
-            // The shield's slot takes what is dropped on it there: a shield, or with Dual Wield
-            // a second weapon for the other hand, as the game's rules allow. Elsewhere the figure
-            // takes the drop and the item goes where it is worn.
-            if *mask == dereth_rules::slots::loc::SHIELD {
-                ctx.drops.push((
-                    r,
-                    Some(
-                        dereth_client_contract::view::DropTarget::EquipLocation {
-                            mask: *mask,
-                            side: 0,
-                        }
-                        .into(),
-                    ),
-                ));
-            }
+            // What is dropped on a slot goes there if it fits, and nowhere if it does not.
+            ctx.drops
+                .push((r, Some(crate::ui::kit::Drop::Equip(Some(*mask)))));
             self.item_tile(p, ctx, state, r, worn, out);
             // With the pad, what is worn is not picked up: confirming on it selects it, and its
             // options (X) take it off.

@@ -555,7 +555,12 @@ fn the_paper_doll_stands_in_the_character_window_where_a_drop_is_worn() {
     let h = open(&state, &[WindowId::Character]);
     let character = window(&h, WindowId::Character);
     let (doll, _) = h.ui.windows.doll.expect("the doll is placed");
-    let canvas = zones(&h, |t| *t == DropTarget::EquipCanvas)[0];
+    let canvas =
+        h.ui.drops
+            .iter()
+            .find(|(_, t)| *t == Some(dereth_horizon::ui::kit::Drop::Equip(None)))
+            .map(|(r, _)| *r)
+            .expect("the figure takes a drop");
     for r in [character, canvas] {
         assert!(
             doll.x >= r.x
