@@ -78,8 +78,11 @@ local function set(name, value)
 	local kind = type(DEFAULTS[n])
 	if type(value) == "string" and kind == "boolean" then
 		local v = string.lower(value)
-		value = (v == "true" or v == "on" or v == "yes" or v == "1") and true
-			or ((v == "false" or v == "off" or v == "no" or v == "0") and false or nil)
+		if v == "true" or v == "on" or v == "yes" or v == "1" then
+			value = true
+		elseif v == "false" or v == "off" or v == "no" or v == "0" then
+			value = false
+		end
 	end
 	if type(value) ~= kind then
 		return n .. " takes a " .. kind
