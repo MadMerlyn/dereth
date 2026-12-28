@@ -1186,3 +1186,17 @@ fn a_batch_of_appraisals_is_written_once() {
     assert!(at.windows(2).all(|w| w[1] - w[0] >= 59), "{at:?}");
     no_errors(&alice);
 }
+
+/// Behaviour: none (a list that is as it was is not written again).
+#[test]
+fn an_unchanged_list_is_not_written_again() {
+    let storage = SharedStorage::default();
+    let objects = || vec![thing(0x8000_1091, "Apple")];
+    client(&storage, None, "Alice", objects()).unload(INVENTORY);
+    let writes = storage.1.writes();
+    let mut alice = client(&storage, None, "Alice", objects());
+    alice.advance(8.0);
+    assert_eq!(storage.1.writes(), writes);
+    assert_eq!(chars(&mut alice), ["Alice: 1 items"]);
+    no_errors(&alice);
+}

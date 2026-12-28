@@ -146,25 +146,33 @@ local function item(line, ratings)
 	return r
 end
 
--- The record a whole file of this version holds, or nil.
+-- What a whole file of this version says of itself, without taking its items apart: { name,
+-- world, at, level, count, forgotten }, or nil.
+function R.peek(text)
+	local magic, name, world, at, level, forgotten = string.match(text,
+		"^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)\n([01])\n")
+	-- Only the tail is matched: a pattern tried all along a long text is slow.
+	local count = tonumber(string.match(string.sub(text, -24), "\nend\t(%d+)\n$"))
+	if magic ~= MAGIC or name == "" or tonumber(at) == nil or count == nil then
+		return nil
+	end
+	-- Six lines before the items, the last, and the nothing after its line break.
+	if #string.split(text, "\n") ~= count + 8 then
+		return nil
+	end
+	return { name = unescape(name), world = unescape(world), at = tonumber(at), level = tonumber(level),
+		count = count, forgotten = forgotten == "1" or nil }
+end
+
+-- The record a whole file holds, with its items, or nil.
 function R.decode(text, ratings, pause)
+	local rec = R.peek(text)
+	if rec == nil then
+		return nil
+	end
 	local lines = string.split(text, "\n")
-	local n = #lines
-	if n < 8 or lines[1] ~= MAGIC or lines[n] ~= "" or lines[n - 1] ~= "end\t" .. (n - 8) then
-		return nil
-	end
-	local rec = {
-		name = unescape(lines[2]),
-		world = unescape(lines[3]),
-		at = tonumber(lines[4]),
-		level = tonumber(lines[5]),
-		forgotten = lines[6] == "1" or nil,
-		items = {},
-	}
-	if rec.name == "" or rec.at == nil then
-		return nil
-	end
-	for i = 7, n - 2 do
+	rec.items = {}
+	for i = 7, #lines - 2 do
 		local r = item(lines[i], ratings)
 		if r == nil then
 			return nil
@@ -177,15 +185,18 @@ function R.decode(text, ratings, pause)
 	return rec
 end
 
--- Whether a text is a forgotten marker: its sixth line says so.
-function R.forgotten(text)
-	return string.match(text, "^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n1\n") ~= nil
-end
-
 -- A text without the line saying when it was recorded: two of them equal hold the same list.
 function R.list_of(text)
-	local a, b = string.match(text, "^([^\n]*\n[^\n]*\n[^\n]*\n)[^\n]*\n(.*)$")
-	return a and (a .. b) or text
+	-- The fourth line says when.
+	local at = 0
+	for _ = 1, 3 do
+		at = string.find(text, "\n", at + 1, true)
+		if at == nil then
+			return text
+		end
+	end
+	local after = string.find(text, "\n", at + 1, true)
+	return after and (string.sub(text, 1, at) .. string.sub(text, after + 1)) or text
 end
 
 return R

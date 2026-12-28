@@ -122,25 +122,19 @@ local function places()
 	end
 end
 
--- The files of this world's characters, as last read: path -> { rec, text }, and `unsaved` when
--- its last write failed, so the list is only here.
+-- The files of this world's characters, as last read: path -> what each says of itself
+-- (record.lua's peek) and its `text`, and `unsaved` when its last write failed, so the list is
+-- only here. The items are taken from the text when asked for, not held.
 local cache = {}
 -- The world, once the character is in it.
 local world = nil
 -- The reads under way.
 local loading = 0
--- Each path's latest read or write: an older one still under way is dropped.
-local ticket = {}
 -- The character's own forgotten marker found as it entered: the one it may write over.
 local seen_marker = nil
 
 local function pause()
 	task.sleep(0)
-end
-
-local function stamp(path)
-	ticket[path] = (ticket[path] or 0) + 1
-	return ticket[path]
 end
 
 -- Tell the other clients that a character's file changed (not what is in it). Optional: without
@@ -154,9 +148,9 @@ end
 -- Write `text` as the file of `rec`; answers whether it was written. The list stays in memory
 -- either way.
 local function write(path, rec, text)
-	stamp(path)
 	local ok, why = pcall(files.save_data, path, text)
-	cache[path] = { rec = rec, text = text, unsaved = not ok or nil }
+	cache[path] = { name = rec.name, level = rec.level, count = #rec.items, at = rec.at,
+		forgotten = rec.forgotten, text = text, unsaved = not ok or nil }
 	if ok then
 		tell(rec.name)
 	else
@@ -165,10 +159,9 @@ local function write(path, rec, text)
 	return ok
 end
 
--- Read one file into the cache (inside a task). False when it is there but not whole: the last
--- good copy is kept.
+-- Read one file into the cache. False when it is there but not whole: the last good copy is
+-- kept.
 local function read(path)
-	local mine = stamp(path)
 	local text = files.data(path)
 	local had = cache[path]
 	if text == nil then
@@ -180,13 +173,14 @@ local function read(path)
 	if had ~= nil and had.text == text then
 		return true
 	end
-	local rec = R.decode(text, L.RATINGS, pause)
-	if rec == nil then
+	local head = R.peek(text)
+	if head == nil then
 		return false
 	end
 	-- A list only in memory gives way only to a newer one.
-	if ticket[path] == mine and not (had and had.unsaved and had.rec.at >= rec.at) then
-		cache[path] = { rec = rec, text = text }
+	if not (had and had.unsaved and had.at >= head.at) then
+		head.text = text
+		cache[path] = head
 	end
 	return true
 end
@@ -278,10 +272,17 @@ function L.enter()
 	end
 	local text = files.data(R.path(world, name))
 	if text == nil then
-		-- A list still in the world store is moved across instead.
-		return store.world[key(name)] == nil
+		-- A list still in the world store is moved across instead. (The index says so without
+		-- reading the whole list.)
+		for _, c in ipairs(store.world[INDEX] or {}) do
+			if type(c) == "table" and string.lower(c.name or "") == string.lower(name) then
+				return false
+			end
+		end
+		return true
 	end
-	if R.forgotten(text) then
+	local head = R.peek(text)
+	if head and head.forgotten then
 		seen_marker = text
 		return true
 	end
@@ -295,14 +296,13 @@ local function migrate()
 		if type(c) == "table" and type(c.name) == "string" then
 			local path = R.path(world, c.name)
 			local there = files.data(path)
-			local newer = there == nil
-			if there ~= nil then
-				-- A file not whole is left: it may be being written.
-				local rec = R.decode(there, L.RATINGS, pause)
-				newer = rec ~= nil and rec.at < (c.at or 0)
-			end
+			-- A file not whole is left (it may be being written): only one read whole is judged.
+			local e = cache[path]
+			local newer = there == nil or (e ~= nil and e.text == there and e.at < (c.at or 0))
 			local old = newer and store.world[key(c.name)] or nil
 			if old ~= nil then
+				-- Reading it is most of an entry's time.
+				task.sleep(0)
 				local rec = { name = old.name or c.name, world = world, at = old.at or c.at or 0,
 					level = old.level, items = old.items or {} }
 				local text = R.encode(rec, L.RATINGS, pause)
@@ -356,7 +356,8 @@ function L.save(rec, asked, cancelled)
 	end
 	local there = files.data(path)
 	if there ~= nil and not asked then
-		if R.forgotten(there) then
+		local head = R.peek(there)
+		if head and head.forgotten then
 			-- Forgotten while it was playing: it comes back when it next enters the world.
 			if there ~= seen_marker then
 				return "forgotten"
@@ -376,9 +377,8 @@ end
 function L.summaries()
 	local out = {}
 	for _, e in pairs(cache) do
-		local rec = e.rec
-		if not rec.forgotten then
-			table.insert(out, { name = rec.name, level = rec.level, items = #rec.items, at = rec.at })
+		if not e.forgotten then
+			table.insert(out, { name = e.name, level = e.level, items = e.count, at = e.at })
 		end
 	end
 	table.sort(out, function(a, b)
@@ -396,16 +396,19 @@ function L.characters()
 	return out
 end
 
--- A character's log, or nil.
-function L.record(name)
+-- A character's cache entry, unless forgotten.
+local function entry_of(name)
 	if world == nil or name == nil then
 		return nil
 	end
 	local e = cache[R.path(world, name)]
-	if e == nil or e.rec.forgotten then
-		return nil
-	end
-	return e.rec
+	return e ~= nil and not e.forgotten and e or nil
+end
+
+-- A character's log, or nil (inside a task: a few items a frame).
+function L.record(name)
+	local e = entry_of(name)
+	return e and R.decode(e.text, L.RATINGS, pause) or nil
 end
 
 -- Forget a character's log; answers whether there was one. A marker takes the list's place in
@@ -415,12 +418,12 @@ function L.forget(name)
 		return false
 	end
 	local path = R.path(world, name)
-	local rec = L.record(name)
+	local e = entry_of(name)
 	local there = files.data(path)
-	local found = rec ~= nil
-		or (there ~= nil and not R.forgotten(there))
+	local head = there and R.peek(there)
+	local found = e ~= nil or (there ~= nil and not (head and head.forgotten))
 	if found then
-		local marker = { name = rec and rec.name or name, world = world, at = os.time(), forgotten = true,
+		local marker = { name = e and e.name or name, world = world, at = os.time(), forgotten = true,
 			items = {} }
 		write(path, marker, R.encode(marker, L.RATINGS))
 	end
