@@ -325,14 +325,17 @@ interface host {
     /// The looks a looks file holds: each one's name and pieces.
     loot-looks: func(looks: string) -> result<value, string>;
 
-    /// The looks file's text with an item's colors added under a name; null when the item has no dyes.
-    loot-save-look: func(looks: string, name: string, object: s64) -> result<value, string>;
+    /// The looks file's text with the colors of an item (its id, or a saved look and its name) added under a name; null when it has no dyes.
+    loot-save-look: func(looks: string, name: string, item: value) -> result<value, string>;
 
     /// The looks file's text without a look; null when it has none of that name.
     loot-remove-look: func(looks: string, name: string) -> result<value, string>;
 
-    /// How far an item is from a saved look, and whether the default rule takes it; null when that cannot be told.
-    loot-test-look: func(looks: string, name: string, object: s64) -> result<value, string>;
+    /// How far an item (its id, or a saved look) is from a saved look, and whether the default rule takes it; null when that cannot be told.
+    loot-test-look: func(looks: string, name: string, item: value) -> result<value, string>;
+
+    /// How far one item's colors are from another's (each an id or a saved look): `same` as `looks like` compares them, or `shares` a main color, which it then names; null when either has no dyes.
+    loot-match-colors: func(item: value, like: value, how: string) -> result<value, string>;
 
     /// Seconds left of the activation the player's last gesture gave.
     permissions-activation: func() -> result<f64, string>;

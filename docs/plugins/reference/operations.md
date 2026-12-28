@@ -61,7 +61,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `services` | `services.offer`, `services.withdraw`, `services.reply`, `services.list` |
 | `status` | `status.publish`, `status.read`, `status.read_all`, `status.subscribe`, `status.unsubscribe` |
 | `policy` | `policy.info` |
-| `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine`, `loot.check`, `loot.prepare`, `loot.set_looks`, `loot.looks`, `loot.save_look`, `loot.remove_look`, `loot.test_look` |
+| `loot` | `loot.load`, `loot.rules`, `loot.classify`, `loot.needs_appraisal`, `loot.salvage_combine`, `loot.check`, `loot.prepare`, `loot.set_looks`, `loot.looks`, `loot.save_look`, `loot.remove_look`, `loot.test_look`, `loot.match_colors` |
 | `items` | `items.look`, `items.model` |
 | `permissions` | `permissions.activation`, `permissions.has` |
 | `world` | `world.find`, `world.selection`, `world.light_floor`, `world.light` |
@@ -70,7 +70,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-133 operations in 37 namespaces.
+134 operations in 37 namespaces.
 
 ## `console`
 
@@ -991,9 +991,9 @@ The looks a looks file holds: each one's name and pieces.
 
 ### `loot.save_look`
 
-The looks file's text with an item's colors added under a name; null when the item has no dyes.
+The looks file's text with the colors of an item (its id, or a saved look and its name) added under a name; null when it has no dyes.
 
-- WIT: `loot-save-look: func(looks: string, name: string, object: s64) -> result<value, string>`
+- WIT: `loot-save-look: func(looks: string, name: string, item: value) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))
 - Added in: API 0.17
 
@@ -1007,9 +1007,17 @@ The looks file's text without a look; null when it has none of that name.
 
 ### `loot.test_look`
 
-How far an item is from a saved look, and whether the default rule takes it; null when that cannot be told.
+How far an item (its id, or a saved look) is from a saved look, and whether the default rule takes it; null when that cannot be told.
 
-- WIT: `loot-test-look: func(looks: string, name: string, object: s64) -> result<value, string>`
+- WIT: `loot-test-look: func(looks: string, name: string, item: value) -> result<value, string>`
+- Lua: through the Lua API ([api.md](../api.md))
+- Added in: API 0.17
+
+### `loot.match_colors`
+
+How far one item's colors are from another's (each an id or a saved look): `same` as `looks like` compares them, or `shares` a main color, which it then names; null when either has no dyes.
+
+- WIT: `loot-match-colors: func(item: value, like: value, how: string) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))
 - Added in: API 0.17
 

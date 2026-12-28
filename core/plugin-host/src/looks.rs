@@ -30,22 +30,36 @@ pub struct Area {
     pub palette: u32,
 }
 
+/// A dye as the game sends it (`offset` and `length` in eights, 0 the whole palette).
+fn area(palette: u32, offset: u8, length: u8) -> Area {
+    Area {
+        offset: u32::from(offset) * 8,
+        count: match length {
+            0 => WHOLE,
+            n => u32::from(n) * 8,
+        },
+        palette,
+    }
+}
+
 /// The dyed areas of `item`, in the order the server lists them.
 #[must_use]
 pub fn areas(world: &World, item: ObjectId) -> Vec<Area> {
     world.weenie(item).map_or_else(Vec::new, |w| {
         w.palettes
             .iter()
-            .map(|s| Area {
-                offset: u32::from(s.offset) * 8,
-                count: match s.num_colors {
-                    0 => WHOLE,
-                    n => u32::from(n) * 8,
-                },
-                palette: s.sub_id,
-            })
+            .map(|s| area(s.sub_id, s.offset, s.num_colors))
             .collect()
     })
+}
+
+/// The dyed areas a saved look holds: what [`areas`] answered of the item it was read from.
+#[must_use]
+pub fn areas_of(look: &ModelLook) -> Vec<Area> {
+    look.colors
+        .iter()
+        .map(|&(palette, offset, length)| area(palette, offset, length))
+        .collect()
 }
 
 /// What `item` is drawn from, or `None` where no description has named its setup.
@@ -238,11 +252,32 @@ fn from_piece(
         return Some((most, By::Areas));
     }
     let (mine, theirs) = (main_colours(item), main_colours(piece));
-    // Each of the item's main colours against each of the piece's, over the item's areas.
+    let table = differences(cache, data, now, &mine, &theirs)?;
+    // Every main colour of either has to find one like it in the other.
+    let nearest = |values: &mut dyn Iterator<Item = f64>| values.fold(f64::MAX, f64::min);
+    let mine_found = table.iter().map(|row| nearest(&mut row.iter().copied()));
+    let theirs_found = (0..theirs.len()).map(|j| nearest(&mut table.iter().map(|row| row[j])));
+    Some((
+        mine_found.chain(theirs_found).fold(0.0, f64::max),
+        By::MainColours,
+    ))
+}
+
+/// The palettes of one item and the areas each covers.
+type MainColours = [(u32, Vec<Area>)];
+
+/// Each of the item's main colours against each of the piece's, over the item's areas.
+fn differences(
+    cache: &mut Cache,
+    data: &dyn PluginGameData,
+    now: f64,
+    mine: &MainColours,
+    theirs: &MainColours,
+) -> Option<Vec<Vec<f64>>> {
     let mut table = Vec::with_capacity(mine.len());
-    for (_, held) in &mine {
+    for (_, held) in mine {
         let mut row = Vec::with_capacity(theirs.len());
-        for (palette, _) in &theirs {
+        for (palette, _) in theirs {
             let (mut sum, mut entries) = (0.0, 0.0);
             for a in held {
                 sum += over(cache, data, now, *a, *palette)? * f64::from(a.count);
@@ -252,14 +287,43 @@ fn from_piece(
         }
         table.push(row);
     }
-    // Every main colour of either has to find one like it in the other.
-    let nearest = |values: &mut dyn Iterator<Item = f64>| values.fold(f64::MAX, f64::min);
-    let mine_found = table.iter().map(|row| nearest(&mut row.iter().copied()));
-    let theirs_found = (0..theirs.len()).map(|j| nearest(&mut table.iter().map(|row| row[j])));
-    Some((
-        mine_found.chain(theirs_found).fold(0.0, f64::max),
-        By::MainColours,
-    ))
+    Some(table)
+}
+
+/// How one item's colours go with another's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// As `looks like`: the main colours of each are found in the other.
+    Same,
+    /// One main colour of each is enough.
+    Shares,
+}
+
+/// How far `item` is from `like`, as `how` counts it; with [`How::Shares`], also the colour of
+/// the item's that came closest. `None` when either has no dyes or a colour cannot be read.
+pub fn match_colours(
+    cache: &mut Cache,
+    data: &dyn PluginGameData,
+    now: f64,
+    item: &[Area],
+    like: &[Area],
+    how: How,
+) -> Option<(f64, Option<[u8; 3]>)> {
+    if how == How::Same {
+        return from_piece(cache, data, now, item, like).map(|(d, _)| (d, None));
+    }
+    if item.is_empty() || like.is_empty() {
+        return None;
+    }
+    let (mine, theirs) = (main_colours(item), main_colours(like));
+    let table = differences(cache, data, now, &mine, &theirs)?;
+    let (distance, row) = table
+        .iter()
+        .enumerate()
+        .flat_map(|(i, row)| row.iter().map(move |d| (*d, i)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let largest = mine[row].1.iter().max_by_key(|a| a.count)?;
+    Some((distance, cache.colour(data, now, *largest)))
 }
 
 impl Looks {

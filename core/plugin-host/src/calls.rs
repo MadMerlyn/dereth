@@ -1749,6 +1749,20 @@ impl Call<'_, '_> {
         ch
     }
 
+    /// The dyed areas of argument `i`: an object's, by its id, or a saved look's.
+    fn look_areas(
+        &self,
+        op: &str,
+        args: &[Value],
+        i: usize,
+    ) -> Result<Vec<crate::looks::Area>, CallError> {
+        match args.get(i).filter(|v| v.as_map().is_some()) {
+            Some(look) => Ok(dereth_plugin_api::model::ModelLook::from_value(look)
+                .map_or_else(Vec::new, |l| crate::looks::areas_of(&l))),
+            None => Ok(crate::looks::areas(self.frame(op)?.world, arg_id(args, i)?)),
+        }
+    }
+
     fn loot_profile(&self, args: &[Value]) -> Result<&crate::loot::LoadedProfile, CallError> {
         args.first()
             .and_then(Value::as_i64)
@@ -2946,15 +2960,26 @@ impl HostCalls for Call<'_, '_> {
                 let mut looks =
                     crate::looks::Looks::read(arg_str(args, 0, "the looks file's text")?);
                 let name = look_name(arg_str(args, 1, "the look's name")?)?;
-                let item = arg_id(args, 2)?;
-                let world = self.frame(op)?.world;
-                let areas = crate::looks::areas(world, item);
+                let areas = self.look_areas(op, args, 2)?;
                 if areas.is_empty() {
                     return Ok(Value::Nil);
                 }
-                let piece = world
-                    .weenie(item)
-                    .map_or_else(String::new, |w| w.pwd.name.replace(['"', '\r', '\n'], " "));
+                // A saved look carries its item's name; a live item has its own.
+                let piece = match args.get(2).filter(|v| v.as_map().is_some()) {
+                    Some(look) => look
+                        .get("name")
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(64)
+                        .collect(),
+                    None => self
+                        .frame(op)?
+                        .world
+                        .weenie(arg_id(args, 2)?)
+                        .map_or_else(String::new, |w| w.pwd.name.clone()),
+                };
+                let piece = piece.replace(['"', '\r', '\n'], " ");
                 looks.save(name, crate::looks::Piece { name: piece, areas });
                 let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
                 Ok(Value::from(
@@ -2975,7 +3000,7 @@ impl HostCalls for Call<'_, '_> {
             "loot.test_look" => {
                 let looks = crate::looks::Looks::read(arg_str(args, 0, "the looks file's text")?);
                 let name = arg_str(args, 1, "the look's name")?;
-                let areas = crate::looks::areas(self.frame(op)?.world, arg_id(args, 2)?);
+                let areas = self.look_areas(op, args, 2)?;
                 let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
                 Ok(looks
                     .distance(&mut cache, self.data, now, name, &areas)
@@ -2992,6 +3017,26 @@ impl HostCalls for Call<'_, '_> {
                                 },
                             )
                     }))
+            }
+            "loot.match_colors" => {
+                let item = self.look_areas(op, args, 0)?;
+                let like = self.look_areas(op, args, 1)?;
+                let how = match arg_str(args, 2, "how to match")? {
+                    "same" => crate::looks::How::Same,
+                    "shares" => crate::looks::How::Shares,
+                    _ => return Err(bad("colors match as \"same\" or \"shares\"")),
+                };
+                let (mut cache, now) = (self.slot.colours.borrow_mut(), self.now());
+                Ok(
+                    crate::looks::match_colours(&mut cache, self.data, now, &item, &like, how)
+                        .map_or(Value::Nil, |(distance, colour)| {
+                            let found = Value::map().with("distance", distance);
+                            match colour {
+                                Some(c) => found.with("color", crate::looks::hex(c)),
+                                None => found,
+                            }
+                        }),
+                )
             }
             "loot.rules" => {
                 let p = self.loot_profile(args)?;

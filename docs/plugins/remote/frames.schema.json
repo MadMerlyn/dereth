@@ -2625,25 +2625,25 @@
           }
         },
         {
-          "description": "The looks file's text with an item's colors added under a name; null when the item has no dyes.",
+          "description": "The looks file's text with the colors of an item (its id, or a saved look and its name) added under a name; null when it has no dyes.",
           "properties": {
             "args": {
               "additionalProperties": false,
               "properties": {
+                "item": {
+                  "description": "any JSON value"
+                },
                 "looks": {
                   "type": "string"
                 },
                 "name": {
                   "type": "string"
-                },
-                "object": {
-                  "type": "integer"
                 }
               },
               "required": [
                 "looks",
                 "name",
-                "object"
+                "item"
               ],
               "type": "object"
             },
@@ -2683,30 +2683,61 @@
           }
         },
         {
-          "description": "How far an item is from a saved look, and whether the default rule takes it; null when that cannot be told.",
+          "description": "How far an item (its id, or a saved look) is from a saved look, and whether the default rule takes it; null when that cannot be told.",
           "properties": {
             "args": {
               "additionalProperties": false,
               "properties": {
+                "item": {
+                  "description": "any JSON value"
+                },
                 "looks": {
                   "type": "string"
                 },
                 "name": {
                   "type": "string"
-                },
-                "object": {
-                  "type": "integer"
                 }
               },
               "required": [
                 "looks",
                 "name",
-                "object"
+                "item"
               ],
               "type": "object"
             },
             "op": {
               "const": "loot.test_look"
+            }
+          },
+          "x-result": {
+            "description": "any JSON value"
+          }
+        },
+        {
+          "description": "How far one item's colors are from another's (each an id or a saved look): `same` as `looks like` compares them, or `shares` a main color, which it then names; null when either has no dyes.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "how": {
+                  "type": "string"
+                },
+                "item": {
+                  "description": "any JSON value"
+                },
+                "like": {
+                  "description": "any JSON value"
+                }
+              },
+              "required": [
+                "item",
+                "like",
+                "how"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "loot.match_colors"
             }
           },
           "x-result": {

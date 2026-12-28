@@ -1365,3 +1365,49 @@ fn a_server_applied_set_waits_for_all_twenty_rank_six_families_before_hunting() 
         run.console(ID)
     );
 }
+
+/// Behaviour: none (two real dyes of one coat, a shade apart: a saved look of one is compared
+/// with the stored look of the other by the game's own colours).
+#[test]
+fn a_stored_coat_a_shade_from_a_saved_one_is_found_at_8_and_not_at_5() {
+    // Each coat's areas: first entry, entries, palette; the two differ over every area but the
+    // first.
+    const MAIN: &str = "\
+        local loot = require('dereth.loot')\n\
+        local function coat(second, third)\n\
+          local colors = { { 0x04000694, 216, 24 }, { second, 128, 8 }, { second, 174, 12 } }\n\
+          for _, a in ipairs({ { 96, 12 }, { 116, 12 }, { 186, 12 }, { 206, 10 }, { 108, 8 } }) do\n\
+            colors[#colors + 1] = { third, a[1], a[2] }\n\
+          end\n\
+          return { setup = 0x02000001, colors = colors }\n\
+        end\n\
+        local text = loot.save_look('', 'A', coat(0x040005E0, 0x04000450))\n\
+        local got = loot.test_look(text, 'A', coat(0x040005E1, 0x0400044F))\n\
+        local same = loot.match_colors(coat(0x040005E1, 0x0400044F), coat(0x040005E0, 0x04000450), 'same')\n\
+        print(string.format('distance %.2f same %.2f by %s', got.distance, same.distance, got.by))\n";
+    let package = Package {
+        origin: "coats".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.coats\"\nname = \"Coats\"\nversion = \"1.0.0\"\napi = \"0.17\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), MAIN.as_bytes().to_vec()),
+        ]
+        .into(),
+    };
+    let mut run = PluginRun::new().with_game_data(Box::new(Store(retail_store())));
+    run.load(package);
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    let said = run.printed().join("\n");
+    let distance: f64 = said
+        .split("distance ")
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no distance: {said}\n{:?}", run.console("test.coats")));
+    println!("{said}");
+    assert!(distance > 5.0 && distance <= 8.0, "{said}");
+}

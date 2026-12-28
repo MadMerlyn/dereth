@@ -18,6 +18,8 @@ message that reads differently, or a limit the spec now states as hosts always k
 
 ### Added
 
+- `loot.match_colors` compares two items' colors, and `loot.test_look` and `loot.save_look`
+  take a saved look in place of an item.
 - `items.model` reads an item's look as plain numbers that can be saved, and a `model`
   node shows it turning in a window or HUD. Check the `ui.model` capability first: the node is
   drawn by the Horizon interface and its skins.

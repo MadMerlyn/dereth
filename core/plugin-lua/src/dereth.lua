@@ -1028,6 +1028,13 @@ builtin["dereth.loot"] = function()
 		return hostcall("loot.salvage_combine", self.handle)
 	end
 	local profile_meta = { __index = profile_methods }
+	-- An item's id, or a look `items.model` answered and a plugin saved.
+	local function look_of(item)
+		if type(item) == "table" and rawget(item, "setup") ~= nil then
+			return item
+		end
+		return id_of(item)
+	end
 	return {
 		-- What a profile's text can do: { rules, on, problems }, each problem { rule, why }.
 		check = function(text, looks)
@@ -1038,13 +1045,17 @@ builtin["dereth.loot"] = function()
 			return hostcall("loot.looks", text)
 		end,
 		save_look = function(text, name, item)
-			return hostcall("loot.save_look", text, name, id_of(item))
+			return hostcall("loot.save_look", text, name, look_of(item))
 		end,
 		remove_look = function(text, name)
 			return hostcall("loot.remove_look", text, name)
 		end,
 		test_look = function(text, name, item)
-			return hostcall("loot.test_look", text, name, id_of(item))
+			return hostcall("loot.test_look", text, name, look_of(item))
+		end,
+		-- How one item's colors go with another's: "same" or "shares".
+		match_colors = function(item, like, how)
+			return hostcall("loot.match_colors", look_of(item), look_of(like), how or "same")
 		end,
 		load = function(text)
 			assert(type(text) == "string", "loot.load(text): text must be the profile's contents")

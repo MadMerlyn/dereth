@@ -212,3 +212,66 @@ fn the_looks_file_reads_back_as_it_was_written() {
     assert_eq!(cache.colour(&Palettes, 0.0, area), None, "no such palette");
     assert_eq!(difference([1, 2, 3], [1, 2, 3]), 0.0);
 }
+
+#[test]
+fn a_saved_look_of_an_item_compares_as_the_item_does() {
+    let mut world = World::default();
+    let gold = coat(&mut world, 1, GOLD, BROWN);
+    let pale = coat(&mut world, 2, PALE_GOLD, BROWN);
+    let stored = |w: &World, id| {
+        let mut look = dereth_plugin_api::model::ModelLook {
+            setup: 0x0200_0001,
+            scale: 1.0,
+            ..Default::default()
+        };
+        look.colors = w
+            .weenie(id)
+            .unwrap()
+            .palettes
+            .iter()
+            .map(|s| (s.sub_id, s.offset, s.num_colors))
+            .collect();
+        super::areas_of(&look)
+    };
+    assert_eq!(stored(&world, gold), areas(&world, gold));
+    let mut cache = Cache::default();
+    let mut how =
+        |a: &[Area], b: &[Area], how| super::match_colours(&mut cache, &Palettes, 0.0, a, b, how);
+    let live = how(&areas(&world, pale), &areas(&world, gold), super::How::Same);
+    let saved = how(
+        &stored(&world, pale),
+        &stored(&world, gold),
+        super::How::Same,
+    );
+    assert_eq!(live, saved);
+    assert!(live.unwrap().0 > DEFAULT_WITHIN);
+}
+
+#[test]
+fn a_piece_with_one_of_the_colours_shares_it_but_is_not_the_same() {
+    let mut world = World::default();
+    let worn = coat(&mut world, 1, GOLD, BROWN);
+    let other = coat(&mut world, 2, BLUE, BROWN);
+    let (worn, other) = (areas(&world, worn), areas(&world, other));
+    let mut cache = Cache::default();
+    let mut how = |how| super::match_colours(&mut cache, &Palettes, 0.0, &other, &worn, how);
+    let (same, colour) = how(super::How::Same).unwrap();
+    assert!(same > DEFAULT_WITHIN && colour.is_none(), "{same}");
+    let (shares, colour) = how(super::How::Shares).unwrap();
+    // Brown, halved as the palettes are below entry 1024, over the trim's area.
+    assert_eq!((shares, colour), (0.0, Some([0x2E, 0x0F, 0x02])));
+}
+
+#[test]
+fn an_item_with_no_dyes_matches_nothing() {
+    let mut world = World::default();
+    let coat = coat(&mut world, 1, GOLD, BROWN);
+    let plain = areas(&world, coat);
+    let mut cache = Cache::default();
+    for how in [super::How::Same, super::How::Shares] {
+        assert_eq!(
+            super::match_colours(&mut cache, &Palettes, 0.0, &[], &plain, how),
+            None
+        );
+    }
+}
