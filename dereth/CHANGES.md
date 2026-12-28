@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: clearer menu icons in the Phosphor skins.
 - Horizon: windows stay where you leave them, after logging out and restarting; HUD Layout's Reset puts them back.
 - Horizon: equipping something takes off what is in its way first, rings, jewellery and weapons as well as armour, and puts it back if the new item will not go on.
 - Horizon: drag an item onto your figure or any equipment slot, weapons and jewellery included; rings and bracelets go on the side you drop them on.
