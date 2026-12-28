@@ -15,9 +15,12 @@
 //! An item's dyes come with it, so the exact palette requirement and a text profile's
 //! `looks like` are matched without an appraisal.
 //!
+//! Some requirements read figures "as buffed" ([`buffed`]): without the enchantments on the item
+//! now, with its own cantrips.
+//!
 //! What this client cannot read is never matched: VTank's three similar colour requirements (which
-//! compare a sample colour only VTank itself works out) and the requirements computed from the
-//! character's buffs. A rule holding one of them never matches.
+//! compare a sample colour only VTank itself works out) and its two tinkered damage requirements.
+//! A rule holding one of them never matches.
 
 use std::sync::Arc;
 
@@ -25,7 +28,9 @@ use crate::reads;
 use dereth_client_model::World;
 use dereth_primitives::ObjectId;
 
+mod buffed;
 mod pattern;
+mod spells;
 mod text;
 
 use pattern::{Pattern, Patterns};
@@ -101,8 +106,16 @@ enum Req {
     SlotPalette(usize, u32),
     /// Colours this close to a saved look's.
     Look(String, f64),
-    /// A requirement this client cannot evaluate: never matches.
-    Unsupported,
+    /// A whole number as buffed, at least.
+    BuffedInt(f64, u32),
+    /// A fraction as buffed, at least.
+    BuffedFloat(f64, u32),
+    MissileDamage(f64),
+    MiddleDamage(f64),
+    Ratings(f64),
+    /// A requirement this client cannot evaluate, by its type where a `.utl` file says: never
+    /// matches.
+    Unsupported(Option<i64>),
 }
 
 /// What the matcher needs to know about the character.
@@ -155,30 +168,32 @@ impl Rule {
     }
 }
 
-/// A property of an item a loot profile names, by its kind and key, in words.
+/// A property of an item a loot profile names, by its kind and key, in the words a text profile
+/// names it by.
 fn property(kind: &str, key: u32) -> String {
-    let named = match (kind, key) {
-        ("text", 1) => Some("its name"),
-        ("number", 5) => Some("its burden"),
-        ("number", 19) => Some("its value"),
-        ("number", 25) => Some("its level"),
-        ("number", 28) => Some("its armor level"),
-        ("number", 44) => Some("its damage"),
-        ("number", 105) => Some("its workmanship"),
-        ("number", 106) => Some("its spellcraft"),
-        ("number", 107) => Some("its mana"),
-        ("number", 108) => Some("its most mana"),
-        ("number", 109) => Some("its arcane lore difficulty"),
-        ("number", 131) => Some("its material"),
-        ("number", 158) => Some("its wield requirement"),
-        ("number", 159) => Some("its wield skill"),
-        ("number", 160) => Some("its wield difficulty"),
-        ("fraction", 29) => Some("its melee defense bonus"),
-        ("fraction", 62) => Some("its attack bonus"),
-        ("fraction", 63) => Some("its damage bonus"),
-        _ => None,
+    let named = match kind {
+        "text" => (key == 1).then_some("name"),
+        "number" => text::number_name(key),
+        _ => text::fraction_name(key),
     };
-    named.map_or_else(|| format!("its {kind} property {key}"), str::to_owned)
+    named.map_or_else(
+        || format!("its {kind} property {key}"),
+        |n| format!("its {n}"),
+    )
+}
+
+/// A figure read as buffed, in words.
+fn buffed_property(whole: bool, key: u32) -> String {
+    text::buffed_name(whole, key).map_or_else(
+        || {
+            let kind = if whole { "number" } else { "fraction" };
+            format!(
+                "its buffed {}",
+                property(kind, key).trim_start_matches("its ")
+            )
+        },
+        |n| format!("its {n}"),
+    )
 }
 
 /// An object class's name in words: `MeleeWeapon` as "melee weapon".
@@ -234,12 +249,15 @@ impl Req {
             }
             Self::Disabled(true) => "switched off in the profile (never matches)".to_owned(),
             Self::Disabled(false) => return None,
-            Self::Unsupported => {
+            Self::Unsupported(_) => {
                 "a requirement this client does not read (never matches)".to_owned()
             }
-            Self::SlotPalette(slot, palette) => {
-                format!("dyed area {slot} has palette {palette:06X}")
-            }
+            Self::SlotPalette(slot, palette) => format!("palette {slot} is {palette}"),
+            Self::BuffedInt(v, k) => format!("{} at least {v}", buffed_property(true, *k)),
+            Self::BuffedFloat(v, k) => format!("{} at least {v}", buffed_property(false, *k)),
+            Self::MissileDamage(v) => format!("its missile damage at least {v}"),
+            Self::MiddleDamage(v) => format!("its middle damage at least {v}"),
+            Self::Ratings(v) => format!("its total ratings at least {v}"),
             Self::Look(name, within) => format!("looks like \"{name}\" (within {within})"),
         })
     }
@@ -371,7 +389,7 @@ impl<'a> Lines<'a> {
 
 /// Whether [`read_req`] reads requirement type `ty`.
 fn known(ty: i64) -> bool {
-    matches!(ty, 0..=17 | 1000..=1004 | 9999)
+    matches!(ty, 0..=17 | 1000..=1004 | 2000 | 2001 | 2003 | 2005 | 2007 | 9999)
 }
 
 /// The similar colour requirements: any area, an armor type's areas, one area.
@@ -385,9 +403,21 @@ fn read_req(ty: i64, l: &mut Lines<'_>) -> Result<Req, ReadError> {
         for _ in 0..lines {
             l.line()?;
         }
-        return Ok(Req::Unsupported);
+        return Ok(Req::Unsupported(Some(ty)));
     }
     Ok(match ty {
+        2000 => Req::MiddleDamage(l.float()?),
+        2001 => Req::MissileDamage(l.float()?),
+        2003 | 2005 => {
+            let v = l.float()?;
+            let k = l.key()?;
+            if ty == 2003 {
+                Req::BuffedInt(v, k)
+            } else {
+                Req::BuffedFloat(v, k)
+            }
+        }
+        2007 => Req::Ratings(l.float()?),
         0 => Req::SpellName(l.pattern()?),
         1 => {
             let rx = l.pattern()?;
@@ -442,7 +472,7 @@ fn read_req(ty: i64, l: &mut Lines<'_>) -> Result<Req, ReadError> {
             let slot = l.int()?;
             let palette = l.int()?;
             // As VTank compares them: the low three bytes of each.
-            usize::try_from(slot).map_or(Req::Unsupported, |slot| {
+            usize::try_from(slot).map_or(Req::Unsupported(Some(17)), |slot| {
                 Req::SlotPalette(slot, u32::try_from(palette & 0x00FF_FFFF).unwrap_or(0))
             })
         }
@@ -534,7 +564,7 @@ impl Profile {
                         while skipped < len && !l.eof() {
                             skipped += l.line()?.len() + 2;
                         }
-                        reqs.push(Req::Unsupported);
+                        reqs.push(Req::Unsupported(Some(ty)));
                     }
                 } else {
                     reqs.push(read_req(ty, l)?);
@@ -601,6 +631,33 @@ impl Profile {
             }
         }
         self.patterns.iter().filter(|p| !p.is_compiled()).count()
+    }
+
+    /// Each rule that is switched on and cannot work as written, with the reason: a requirement
+    /// this client does not read, a look `looks` does not hold, or a pattern that does not work
+    /// (call [`Self::prepare`] to the end first).
+    #[must_use]
+    pub fn cannot_work(&self, looks: &crate::looks::Looks) -> Vec<(&str, String)> {
+        let mut out: Vec<(&str, String)> = Vec::new();
+        for r in self.rules.iter().filter(|r| !r.off()) {
+            for q in &r.reqs {
+                let why = match q {
+                    Req::Unsupported(Some(ty @ 14..=16)) => {
+                        format!("compares a similar color (requirement type {ty})")
+                    }
+                    Req::Unsupported(Some(ty)) => format!("requirement type {ty} is not read"),
+                    Req::Unsupported(None) => "holds `unsupported`".to_owned(),
+                    Req::DamagePercent => "a damage share never matches".to_owned(),
+                    Req::Look(name, _) if looks.get(name).is_none() => {
+                        format!("no look is saved as {name}")
+                    }
+                    _ => continue,
+                };
+                out.push((&r.name, why));
+            }
+        }
+        out.extend(self.problems());
+        out
     }
 
     /// Each rule that is switched on and holds a pattern that does not work, with the reason, as
@@ -697,6 +754,13 @@ fn magical(world: &World, item: ObjectId) -> bool {
     reads::int(world, item, reads::INT_EXTRA + 16).unwrap_or(0) & 1 != 0
 }
 
+/// Whether `item`'s class is one of `classes`.
+fn of_class(world: &World, item: ObjectId, classes: &[u32]) -> bool {
+    world
+        .weenie(item)
+        .is_some_and(|w| classes.contains(&reads::class_of(w).0))
+}
+
 /// A rule's decision from what is known before an appraisal: `Some(true)` it matches, `Some(false)`
 /// it cannot, `None` only an appraisal can tell.
 fn early(r: &Rule, world: &World, ch: &Character, item: ObjectId) -> Option<bool> {
@@ -722,16 +786,17 @@ fn early(r: &Rule, world: &World, ch: &Character, item: ObjectId) -> Option<bool
             }
             Req::FloatLe(_, k) | Req::FloatGe(_, k) if float_needs_appraisal(*k) => None,
             Req::MinDamage(_) => {
-                if world
-                    .weenie(item)
-                    .is_some_and(|w| reads::class_of(w).0 == 1)
-                {
+                if of_class(world, item, &[1]) {
                     None
                 } else {
                     Some(false)
                 }
             }
-            Req::Disabled(_) | Req::DamagePercent | Req::Unsupported => Some(false),
+            Req::Disabled(_) | Req::DamagePercent | Req::Unsupported(_) => Some(false),
+            Req::BuffedInt(..) | Req::BuffedFloat(..) | Req::Ratings(_) => None,
+            // Any other kind of item is ruled out at once.
+            Req::MissileDamage(_) => (!of_class(world, item, &[9])).then_some(false),
+            Req::MiddleDamage(_) => (!of_class(world, item, &[1, 9])).then_some(false),
             other => Some(matches(other, world, ch, item)),
         };
         match d {
@@ -810,7 +875,16 @@ fn matches(q: &Req, world: &World, ch: &Character, item: ObjectId) -> bool {
             .looks
             .get(&name.to_lowercase())
             .is_some_and(|d| d <= within),
-        Req::DamagePercent | Req::Unsupported => false,
+        Req::BuffedInt(v, k) => buffed::int(world, item, *k) >= *v,
+        Req::BuffedFloat(v, k) => single(buffed::float(world, item, *k)) >= single(*v),
+        Req::MissileDamage(v) => {
+            of_class(world, item, &[9]) && buffed::missile_damage(world, item) >= *v
+        }
+        Req::MiddleDamage(v) => {
+            of_class(world, item, &[1, 9]) && buffed::middle_damage(world, item) >= *v
+        }
+        Req::Ratings(v) => buffed::total_ratings(world, item) >= *v,
+        Req::DamagePercent | Req::Unsupported(_) => false,
     }
 }
 

@@ -477,3 +477,302 @@ fn a_big_profile_compiles_each_pattern_of_its_live_rules_once_and_in_shares() {
     assert_eq!(p.rules[1].conditions().len(), 2);
     assert!(p.problems().is_empty());
 }
+
+/// What an appraisal of a made-up item says.
+#[derive(Default)]
+struct Figures<'a> {
+    ints: &'a [(u32, i32)],
+    floats: &'a [(u32, f64)],
+    spells: &'a [u32],
+    /// Max damage, variance, damage bonus and attack bonus.
+    weapon: Option<(i32, f64, f64, f64)>,
+}
+
+/// An enchantment on the item, as an appraisal lists it.
+const fn on(spell: u32) -> u32 {
+    spell | 0x8000_0000
+}
+
+/// An item of `ty` appraised as `f`, and a world holding it.
+fn figured(ty: u32, f: &Figures<'_>) -> (World, ObjectId) {
+    let mut w = World::new();
+    let id = item(&mut w, 1, "Thing", ty, 1);
+    let p = AppraisalProfile {
+        success_flag: 1,
+        spell_book: Some(f.spells.to_vec()),
+        tables: dereth_protocol::types::PropertyTables {
+            ints: Some(PackedHash {
+                entries: f.ints.to_vec(),
+                ..PackedHash::default()
+            }),
+            floats: Some(PackedHash {
+                entries: f.floats.to_vec(),
+                ..PackedHash::default()
+            }),
+            ..Default::default()
+        },
+        weapon_profile: f.weapon.map(|(damage, variance, bonus, attack)| {
+            dereth_protocol::types::WeaponProfile {
+                weapon_damage: damage,
+                damage_variance: variance,
+                damage_mod: bonus,
+                weapon_offense: attack,
+                ..Default::default()
+            }
+        }),
+        ..AppraisalProfile::default()
+    };
+    w.appraisal.set(id, p);
+    (w, id)
+}
+
+fn takes(condition: &str, w: &World, id: ObjectId) -> bool {
+    Profile::read(&format!("keep A\n    {condition}\n"))
+        .expect(condition)
+        .classify(w, &Character::default(), id)
+        .is_some()
+}
+
+/// Whether the figure `condition` names, at least `v`, is `v` to two places.
+fn comes_to(condition: &str, v: f64, w: &World, id: ObjectId) -> bool {
+    takes(&format!("{condition} >= {}", v - 0.005), w, id)
+        && !takes(&format!("{condition} >= {}", v + 0.005), w, id)
+}
+
+#[test]
+fn a_missile_weapons_buffed_damage() {
+    const LEGENDARY_BLOOD_THIRST: u32 = 6089;
+    for (bonus, plain, with) in [
+        (2.40, 68.67, 78.67),
+        (2.65, 77.0, 87.0),
+        (2.60, 75.33, 85.33),
+    ] {
+        for (spells, want) in [(&[][..], plain), (&[LEGENDARY_BLOOD_THIRST][..], with)] {
+            let (w, id) = figured(
+                item_type::MISSILE_WEAPON,
+                &Figures {
+                    ints: &[(204, 22)],
+                    spells,
+                    // A max damage of 0 is a figure the item has.
+                    weapon: Some((0, 0.0, bonus, 1.0)),
+                    ..Figures::default()
+                },
+            );
+            assert!(comes_to("missile damage", want, &w, id), "{bonus} {want}");
+        }
+    }
+    // Without one of its three figures it is -1.
+    let (w, id) = figured(
+        item_type::MISSILE_WEAPON,
+        &Figures {
+            weapon: Some((0, 0.0, 2.4, 1.0)),
+            ..Figures::default()
+        },
+    );
+    assert!(takes("missile damage >= -1", &w, id));
+    assert!(!takes("missile damage >= 0", &w, id));
+    // No other kind of item is ever taken by it.
+    let (w, id) = figured(item_type::ARMOR, &Figures::default());
+    assert!(!takes("missile damage >= -5", &w, id));
+}
+
+#[test]
+fn buffed_figures_add_an_items_own_cantrips() {
+    let weapon = |ty, f: &Figures<'_>| figured(ty, f);
+    // Melee defense 1.20 with Legendary Defender is 1.29, and at least 1.29.
+    let (w, id) = weapon(
+        item_type::MELEE_WEAPON,
+        &Figures {
+            floats: &[(29, 1.20)],
+            spells: &[6091],
+            ..Figures::default()
+        },
+    );
+    assert!(takes("buffed melee defense >= 1.29", &w, id));
+    assert!(!takes("buffed melee defense >= 1.30", &w, id));
+    // Elemental damage 1.18 with Legendary Spirit Thirst is 1.25.
+    let (w, id) = weapon(
+        item_type::CASTER,
+        &Figures {
+            floats: &[(152, 1.18)],
+            spells: &[6098],
+            ..Figures::default()
+        },
+    );
+    assert!(takes("buffed elemental damage >= 1.25", &w, id));
+    assert!(!takes("buffed elemental damage >= 1.26", &w, id));
+    // Max damage 74: Legendary Blood Thirst makes it 84, a Blood Drinker of its own nothing.
+    for (spell, want) in [(6089, 84.0), (1616, 74.0), (2096, 74.0)] {
+        let (w, id) = weapon(
+            item_type::MELEE_WEAPON,
+            &Figures {
+                spells: &[spell],
+                weapon: Some((74, 0.5, 0.0, 1.0)),
+                ..Figures::default()
+            },
+        );
+        assert!(comes_to("buffed max damage", want, &w, id), "{spell}");
+    }
+    // Attack 1.10 with Heart Thirst, armor 300 with Impenetrability.
+    let (w, id) = weapon(
+        item_type::MELEE_WEAPON,
+        &Figures {
+            spells: &[2591],
+            weapon: Some((10, 0.0, 0.0, 1.10)),
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("buffed attack bonus", 1.15, &w, id));
+    let (w, id) = weapon(
+        item_type::ARMOR,
+        &Figures {
+            ints: &[(28, 300)],
+            spells: &[4667],
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("buffed armor level", 360.0, &w, id));
+    // Hermetic Link's factor is added, on an item with no mana conversion of its own too.
+    let (w, id) = weapon(
+        item_type::CASTER,
+        &Figures {
+            spells: &[6087],
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("buffed mana conversion", 1.30, &w, id));
+}
+
+#[test]
+fn an_enchantment_on_the_item_is_taken_away() {
+    // A Blood Drinker VIII (24) on it and its own Epic Blood Thirst (7), itself in effect: of 105
+    // the item's own is 74, and as buffed 81.
+    let (w, id) = figured(
+        item_type::MELEE_WEAPON,
+        &Figures {
+            spells: &[4661, on(4395), on(4661)],
+            weapon: Some((105, 0.0, 0.0, 1.0)),
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("buffed max damage", 81.0, &w, id));
+    // A harmful one is given back: Brittlemail VI took 200.
+    let (w, id) = figured(
+        item_type::ARMOR,
+        &Figures {
+            ints: &[(28, 100)],
+            spells: &[on(1492)],
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("buffed armor level", 300.0, &w, id));
+    // Mana conversion is divided by the factor of a spell on it.
+    let (w, id) = figured(
+        item_type::CASTER,
+        &Figures {
+            floats: &[(144, 0.18)],
+            spells: &[on(1480)],
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("buffed mana conversion", 0.1125, &w, id));
+}
+
+#[test]
+fn middle_damage_total_ratings_and_missing_figures() {
+    // (50 + 6089's 10) x (2 - 0.4) / 2 = 48.
+    let (w, id) = figured(
+        item_type::MELEE_WEAPON,
+        &Figures {
+            spells: &[6089],
+            weapon: Some((50, 0.4, 0.0, 1.0)),
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("middle damage", 48.0, &w, id));
+    let (w, id) = figured(
+        item_type::MISC,
+        &Figures {
+            ints: &[(370, 10), (374, 7), (379, 3), (378, 100)],
+            ..Figures::default()
+        },
+    );
+    assert!(comes_to("total ratings", 20.0, &w, id));
+    assert!(!takes("middle damage >= 0", &w, id), "not a weapon");
+    let (w, id) = figured(item_type::ARMOR, &Figures::default());
+    assert!(takes("total ratings >= -1", &w, id));
+    assert!(!takes("total ratings >= 0", &w, id));
+    for missing in [
+        "buffed max damage",
+        "buffed armor level",
+        "buffed attack bonus",
+    ] {
+        assert!(!takes(&format!("{missing} >= 1"), &w, id), "{missing}");
+        assert!(takes(&format!("{missing} >= 0"), &w, id), "{missing}");
+    }
+}
+
+#[test]
+fn the_buffed_requirements_of_a_utl_profile_and_what_is_appraised_for_them() {
+    let p = Profile::read(&utl(&[
+        ("Missile", 1, &[(2001, &["60"])]),
+        ("Middle", 1, &[(2000, &["40"])]),
+        ("Whole", 1, &[(2003, &["84", "218103842"])]),
+        ("Fraction", 1, &[(2005, &["1.29", "29"])]),
+        ("Rated", 1, &[(2007, &["20"])]),
+    ]))
+    .unwrap();
+    let words: Vec<String> = p.rules.iter().flat_map(super::Rule::conditions).collect();
+    assert_eq!(
+        words,
+        [
+            "its missile damage at least 60",
+            "its middle damage at least 40",
+            "its buffed max damage at least 84",
+            "its buffed melee defense at least 1.29",
+            "its total ratings at least 20",
+        ]
+    );
+    assert!(p.cannot_work(&crate::looks::Looks::default()).is_empty());
+    let mut w = World::new();
+    let ch = Character::default();
+    for (i, ty) in [
+        item_type::MELEE_WEAPON,
+        item_type::MISSILE_WEAPON,
+        item_type::GEM,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = item(&mut w, 1 + u32::try_from(i).unwrap(), "Thing", ty, 1);
+        assert!(p.needs_appraisal(&w, &ch, id));
+        assert!(p.classify(&w, &ch, id).is_none(), "not appraised yet");
+    }
+    // The weapon rules alone rule out any other item at once.
+    for (rule, melee, missile) in [(2001, false, true), (2000, true, true)] {
+        let p = Profile::read(&utl(&[("W", 1, &[(rule, &["1"])])])).unwrap();
+        assert_eq!(p.needs_appraisal(&w, &ch, ObjectId(1)), melee);
+        assert_eq!(p.needs_appraisal(&w, &ch, ObjectId(2)), missile);
+        assert!(!p.needs_appraisal(&w, &ch, ObjectId(3)));
+    }
+}
+
+#[test]
+fn a_text_profile_names_a_palette_and_checking_names_what_cannot_work() {
+    let p = Profile::read("keep Coat\n    palette 1 = 1163\n").unwrap();
+    assert_eq!(p.rules[0].conditions(), ["palette 1 is 1163"]);
+    let mut p_utl = utl(&[
+        ("Tinkered", 1, &[(2008, &["1", "2", "3"])]),
+        ("Similar", 1, &[(14, &["1", "2", "3", "10", "0.1"])]),
+        ("Heading", 1, &[(1, &["do not edit", "1"])]),
+        ("Off", 1, &[(2006, &["1"]), (9999, &["true"])]),
+    ]);
+    let read = Profile::read(&p_utl).unwrap();
+    let looks = crate::looks::Looks::default();
+    let names: Vec<&str> = read.cannot_work(&looks).iter().map(|(r, _)| *r).collect();
+    assert_eq!(names, ["Tinkered", "Similar"]);
+    p_utl = "keep Look\n    looks like \"Nobody\"\nkeep Odd\n    name ~ +5 (\n".to_owned();
+    let read = Profile::read(&p_utl).unwrap();
+    read.prepare(|| false);
+    assert_eq!(read.cannot_work(&looks).len(), 2);
+}

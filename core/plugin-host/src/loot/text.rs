@@ -12,7 +12,8 @@
 //! ```
 
 use super::{
-    work_ranges, LootAction, Patterns, Profile, ReadError, Req, Rule, SalvageCombine, WorkRange,
+    buffed, work_ranges, LootAction, Patterns, Profile, ReadError, Req, Rule, SalvageCombine,
+    WorkRange,
 };
 use crate::reads::{class_name, FLOAT_EXTRA, INT_EXTRA};
 
@@ -125,6 +126,34 @@ const FRACTIONS: [(&str, u32); 4] = [
     ("damage bonus", 63),
 ];
 
+/// The figures read as buffed, at least: the name, whether it is a whole number, and its key.
+const BUFFED: [(&str, bool, u32); 6] = [
+    ("buffed max damage", true, buffed::MAX_DAMAGE),
+    ("buffed armor level", true, buffed::ARMOR_LEVEL),
+    ("buffed melee defense", false, buffed::DEFENSE),
+    ("buffed attack bonus", false, buffed::ATTACK),
+    ("buffed elemental damage", false, buffed::ELEMENTAL),
+    ("buffed mana conversion", false, buffed::MANA),
+];
+
+/// The name a condition knows a whole number figure by.
+pub(super) fn number_name(key: u32) -> Option<&'static str> {
+    NUMBERS.iter().find(|(_, k)| *k == key).map(|(n, _)| *n)
+}
+
+/// The name a condition knows a fraction figure by.
+pub(super) fn fraction_name(key: u32) -> Option<&'static str> {
+    FRACTIONS.iter().find(|(_, k)| *k == key).map(|(n, _)| *n)
+}
+
+/// The name a condition knows a figure read as buffed by.
+pub(super) fn buffed_name(whole: bool, key: u32) -> Option<&'static str> {
+    BUFFED
+        .iter()
+        .find(|(_, w, k)| *w == whole && *k == key)
+        .map(|(n, ..)| *n)
+}
+
 /// A name as it is compared: without case or spaces.
 fn plain(s: &str) -> String {
     s.chars()
@@ -177,7 +206,7 @@ fn condition(line: &str, cache: &mut Patterns) -> Result<Option<Req>, String> {
     match line {
         "always" => return Ok(None),
         "disabled" => return Ok(Some(Req::Disabled(true))),
-        "unsupported" => return Ok(Some(Req::Unsupported)),
+        "unsupported" => return Ok(Some(Req::Unsupported(None))),
         _ => {}
     }
     if let Some(rest) = line.strip_prefix("looks like ") {
@@ -239,7 +268,26 @@ fn condition(line: &str, cache: &mut Patterns) -> Result<Option<Req>, String> {
         ("pack slots", ">=") => return Ok(Some(Req::PackSlotsGe(whole(value)?))),
         ("character level", ">=") => return Ok(Some(Req::LevelGe(whole(value)?))),
         ("character level", "<=") => return Ok(Some(Req::LevelLe(whole(value)?))),
+        ("missile damage", ">=") => return Ok(Some(Req::MissileDamage(fraction(value)?))),
+        ("middle damage", ">=") => return Ok(Some(Req::MiddleDamage(fraction(value)?))),
+        ("total ratings", ">=") => return Ok(Some(Req::Ratings(fraction(value)?))),
         _ => {}
+    }
+    if let Some(&(_, whole_number, k)) = BUFFED.iter().find(|(n, ..)| *n == field) {
+        if op != ">=" {
+            return Err(format!("{field} is compared with >="));
+        }
+        let v = fraction(value)?;
+        return Ok(Some(if whole_number {
+            Req::BuffedInt(v, k)
+        } else {
+            Req::BuffedFloat(v, k)
+        }));
+    }
+    if let (Some(area), "=") = (field.strip_prefix("palette "), op) {
+        let area = usize::try_from(whole(area)?).map_err(|_| unknown())?;
+        let palette = u32::try_from(whole(value)? & 0x00FF_FFFF).map_err(|_| unknown())?;
+        return Ok(Some(Req::SlotPalette(area, palette)));
     }
     if let Some(skill) = field.strip_prefix("skill ") {
         return match op {
