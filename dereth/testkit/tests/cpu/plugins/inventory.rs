@@ -26,6 +26,7 @@ dereth_testkit::scenarios! {
     scenario_the_suit_builder_finds_the_best_suit_across_characters_with_its_locks => the_suit_builder_finds_the_best_suit_across_characters_with_its_locks ["plugins.samples.the-suit-builder-finds-the-best-suit-across-characters-with-its-locks"],
 }
 
+mod browse;
 mod looks;
 
 pub(crate) const INVENTORY: &str = "network.dereth.inventory";
@@ -113,6 +114,29 @@ pub(crate) fn no_errors(run: &PluginRun) {
         "{console:#?}"
     );
     assert_eq!(run.status(INVENTORY), "running", "{console:#?}");
+}
+
+/// The id of the main window's node `name` as it is now (a list filled anew is numbered), and its
+/// line in the dump.
+fn found_node(run: &PluginRun, name: &str) -> (String, String) {
+    let dump = run.ui_dump();
+    dump.lines()
+        .find_map(|line| {
+            let id = line.split_whitespace().nth(1)?.strip_prefix('#')?;
+            (id.split('~').next() == Some(name)).then(|| (id.to_owned(), line.to_owned()))
+        })
+        .unwrap_or_else(|| panic!("no #{name}:\n{dump}"))
+}
+
+/// The window node's line in the dump.
+pub(crate) fn node(run: &PluginRun, name: &str) -> String {
+    found_node(run, name).1
+}
+
+/// The player chooses row `row` of the list `name`.
+pub(crate) fn pick(run: &mut PluginRun, name: &str, row: i64) {
+    let path = format!("main.{}", found_node(run, name).0);
+    run.choose(INVENTORY, &path, vec![row]);
 }
 
 /// An Inventory run of `character` holding `objects`, its stores in `storage`.
