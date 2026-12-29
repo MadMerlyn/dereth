@@ -41,6 +41,9 @@ pub(crate) mod xp_meter;
 /// The Tank sample against VTank's documented behavior.
 pub(crate) mod tank;
 
+/// What the Tank does after it leaves the hunt.
+pub(crate) mod tank_away;
+
 /// The Tank sample's looting, items and trading against VTank's documented behavior.
 pub(crate) mod tank_items;
 
