@@ -1005,6 +1005,9 @@ pub struct ScriptedObject {
     /// Used on with an item, it is remade as the server remakes a training weapon an oil is poured
     /// on: it and the item used are gone, and a new item of this name comes into the pack.
     pub remade_as: Option<String>,
+    /// A weapon's block of an appraisal, `(damage type, damage)`, which the server sends in place
+    /// of the properties for most weapons.
+    pub weapon: Option<(u32, u32)>,
 }
 
 /// A vendor of the scripted world: used, it shows its wares (the objects in it, each sold at its
@@ -1289,8 +1292,24 @@ impl Scripted {
                     flags |= af::BASE_ARMOR;
                     values.map(i32::cast_unsigned)
                 });
+                let weapon_profile = o.weapon.map(|(damage_type, damage)| {
+                    flags |= af::WEAPON_PROFILE;
+                    dereth_protocol::types::appraisal::WeaponProfile {
+                        damage_type,
+                        weapon_damage: damage.cast_signed(),
+                        weapon_time: 0,
+                        weapon_skill: 0,
+                        damage_variance: 0.0,
+                        damage_mod: 1.0,
+                        weapon_length: 1.0,
+                        max_velocity: 0.0,
+                        weapon_offense: 1.0,
+                        max_velocity_estimated: 0,
+                    }
+                });
                 let profile = AppraisalProfile {
                     flags,
+                    weapon_profile,
                     base_armor,
                     success_flag: 1,
                     spell_book: Some(o.spells.clone()),
@@ -1931,6 +1950,8 @@ pub struct PluginRun {
     buffs_for_others: Vec<u32>,
     /// Spell table categories given in place of each spell's own ([`PluginRun::with_categories`]).
     categories: Vec<(u32, u32)>,
+    /// Power components given in place of each spell's own ([`PluginRun::with_power_components`]).
+    power_components: Vec<(u32, u32)>,
     /// The player works a movement key at the next frame.
     player_moves: bool,
     /// The server takes control of the character's movement at the next frame.
@@ -2392,6 +2413,7 @@ impl PluginRun {
             trainable_skills: Vec::new(),
             buffs_for_others: Vec::new(),
             categories: Vec::new(),
+            power_components: Vec::new(),
             player_moves: false,
             travel: crate::scripted_travel::ScriptedTravel::default(),
             door_openings: VecDeque::new(),
@@ -2800,6 +2822,14 @@ impl PluginRun {
     #[must_use]
     pub fn with_categories(mut self, categories: &[(u32, u32)]) -> Self {
         self.categories.extend_from_slice(categories);
+        self
+    }
+
+    /// The same run, each spell of `components` (spell, power component) built on that power
+    /// component, which gives its level: `6` level 5, `0x70` level 7, `0xC1` level 8.
+    #[must_use]
+    pub fn with_power_components(mut self, components: &[(u32, u32)]) -> Self {
+        self.power_components.extend_from_slice(components);
         self
     }
 
@@ -3885,6 +3915,11 @@ impl PluginRun {
         for (id, category) in &self.categories {
             if let Some(b) = table.spells.get_mut(id) {
                 b.category = *category;
+            }
+        }
+        for (id, component) in &self.power_components {
+            if let Some(b) = table.spells.get_mut(id) {
+                b.raw_comps[0] = *component;
             }
         }
         w.magic.spell_table = Some(std::sync::Arc::new(table.clone()));

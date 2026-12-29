@@ -7,8 +7,8 @@ public documentation says VTank does; each such statement names its page by a ke
 
 | | |
 |---|---|
-| id | `network.dereth.tank`, version 0.5.1, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots and teleport traps), `away.lua` (after a recall, a death or a teleport), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| id | `network.dereth.tank`, version 0.6.1, API 0.17 |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `weapons.lua` (what a weapon strikes with), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots and teleport traps), `away.lua` (after a recall, a death or a teleport), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
 | capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
@@ -826,8 +826,15 @@ also holds the slots set from the selection (`Weapon`, a bow, `CasterWeapon`, `A
 
 **Choosing the weapon** [main, log 0.3.1.168]: a row whose weapon is `auto` fights with the weapon,
 of those `Weapons` names (VTank's Items tab; empty: every weapon in the pack), that strikes with the
-row's damage type; of those, a rending weapon of that type first, but on a monster made vulnerable
-(a vulnerability of the Tank's on it) a critical-strike, crippling-blow or armor-rending one first.
+row's damage type: one that rends or cleaves that type first, then one whose type it is, and one that
+rends another type only when there is nothing else. On a monster made vulnerable (a vulnerability of
+the Tank's on it) a critical-strike, crippling-blow or armor-rending one comes first.
+
+**A weapon's type**: a weapon with an elemental rend or Resistance Cleaving is of that type and no
+other, whatever else it could deal: a slash/pierce sword with a slash rend is a slashing sword. A
+slash/pierce weapon with neither deals either, as the power bar chooses, and counts as the side the
+monster takes more from, less what a lower bar costs in damage (a melee swing does the bar plus 0.5,
+as the server reckons it).
 
 **Grenades** [main, std, log 1.0.0.0]: a thrown weapon `Consumables` names is a grenade. A fighter
 whose row is marked R throws one at its target, where the crowd a ring would be cast for is about,
@@ -855,9 +862,13 @@ for that fight. Low stamina and Recklessness still limit the bar. The monitor
 shows the accuracy bar as a percentage of full draw.
 
 A melee or missile swing normally goes at `AttackPower` (`TiredAttackPower` when stamina is under
-`Recharge-Norm-Stam`). With `AutoAttackPower` [adv, log 0.3.1.0], a melee weapon that both thrusts
-and slashes is swung on the side of the thrust mark (a third of the bar) that strikes with the
-row's damage type, pierce or slash. With `UseRecklessness` [adv] and Recklessness trained, the
+`Recharge-Norm-Stam`). The thrust mark is at 0.33 of the bar: under it a weapon that both thrusts and
+slashes thrusts. A weapon with a slash rend or slash cleaving is never swung under the mark, even
+when tired or with a `pierce` row, and one with a pierce rend is kept under it. Otherwise, with
+`AutoAttackPower` [adv, log 0.3.1.0], such a weapon is swung on the side that strikes with the row's
+damage type, pierce or slash, or (with `MatchWeakness`, for a slash/pierce weapon) the one the
+monster takes more from. Multi-strike weapons follow the server's rules for their attack type and
+what the other hand holds. With `UseRecklessness` [adv] and Recklessness trained, the
 power stays within Recklessness's band of the bar, 20% to 80%. VTank's `/vt setattackbar` [cmd]
 sets `AttackPower`; its `/vt equipitemsfor <monster>` [cmd] takes one step toward wielding the
 weapon that monster's row names (to peace mode, then the weapon).
@@ -887,6 +898,12 @@ the character instead: a weapon's for a character carrying a weapon, a caster's 
 caster. The buffs that raise the casting skills (the magic masteries, Focus, Willpower) come first.
 Each buff is cast at the highest level its buffed skill casts reliably, the spell's difficulty and
 `SpellDiffExcessThreshold-Buff` more, and is cast again at a higher level once the skill reaches it.
+
+**A stronger buff is left alone.** While a higher level than the character casts is on (from a
+buffbot or another player), a self buff or aura is cast only once it has 30 seconds or less left.
+Before an item buff is cast, the item is appraised: a higher level on it, or the same level that the
+Tank did not cast, is left, and looked at again after 5 minutes (an appraisal tells no time left).
+Force Buff casts everything all the same.
 
 With `FastCastBuffs` [log 1.0.0.0] (VTank's option, under a name of the plugin's own, as VTank's
 documentation gives none) the character moves backward while it casts a buff, which casts it
@@ -1259,7 +1276,12 @@ corpse and between its items.
 **Weakness**: with `MatchWeakness` (on unless turned off) and a monster's damage left to `auto`, a
 carried weapon of the combat style that its species takes clearly more from is taken up, over the
 `Weapon` setting's, once the monster's appraisal tells its species; a row that names a weapon keeps
-it. It passes over a weapon doing under 60% of the other's damage and one marked to sell or salvage.
+it. What a weapon is worth is what the species takes of its type, times its rend or cleaving bonus
+(cleaving is usually x2; a rend grows with the weapon skill, up to x2.5). Weapons within 0.1 of each
+other are decided by damage, and when that is level or cannot be read the one in hand stays. It
+passes over a weapon doing under 60% of the other's damage and one marked to sell or salvage. A
+target's weapon, once decided, stays. The log says why once for each kind of monster and pair of
+weapons, and `/tank why weapon` lists every weapon carried against the current target.
 Of equal war spells, the element the species takes most of is cast.
 
 **The pack** [std, adv, log 0.3.1.157]: with `AutoStack` stacks are merged toward the bottom-most
@@ -1880,6 +1902,7 @@ Any other `/vt` command is said not to be answered.
 | `/tank toggle` | runs (or resumes) the macro, or pauses it while it runs |
 | `/tank forcebuff`, `/tank cancelforcebuff` | Force Buff, and its cancel |
 | `/tank status` | the state, the target and the run's tally |
+| `/tank why weapon` | what each weapon carried is worth against the target, and why it is not taken |
 | `/tank log [n]` | the last lines of the current character's Activity log this login |
 | `/tank trips [1-30]` | show recent shop visits, buffbot visits and early buff losses across logins |
 | `/tank traps [clear]` | check or clear buff loss spots and teleport traps in this dungeon |

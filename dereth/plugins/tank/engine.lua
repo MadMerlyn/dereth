@@ -20,6 +20,7 @@ local pets = require("pets")
 local bb = require("buffbot")
 local craft = require("craft")
 local gear = require("gear")
+local weapons = require("weapons")
 local feedback = require("feedback")
 local recovery = require("recovery")
 local fight = require("dereth.combat")
@@ -2017,11 +2018,6 @@ local function cast_step(target, row)
 	return true
 end
 
--- The game's properties a weapon's appraisal tells: its damage type and its imbued effects.
-local DAMAGE_TYPE, IMBUED = 45, 179
--- The damage type bits, and the rending imbue of each type.
-local DAMAGE_BITS = { slash = 0x1, pierce = 0x2, blunt = 0x4, cold = 0x8, fire = 0x10, acid = 0x20, lightning = 0x40, nether = 0x400 }
-local REND_BITS = { slash = 0x8, pierce = 0x10, blunt = 0x20, acid = 0x40, cold = 0x80, lightning = 0x100, fire = 0x200, nether = 0x4000 }
 -- The imbues that pay on a monster already made vulnerable: critical strike, crippling blow and
 -- armor rending.
 local STRIKES = 0x1 + 0x2 + 0x4
@@ -2050,10 +2046,48 @@ function E.vulned_by_any(o)
 	return imp ~= nil and imp.at ~= nil and (imp.lasts == nil or os.clock() < imp.at + imp.lasts)
 end
 
+-- The character's skills by id.
+function weapons.skills()
+	local out = {}
+	for _, sk in ipairs(game.player.skills or {}) do out[sk.id] = sk end
+	return out
+end
+
+-- The power a swing starts from: AttackPower, or TiredAttackPower when stamina is under
+-- Recharge-Norm-Stam.
+function weapons.base_power()
+	local stamina = share("stamina") or 1
+	return stamina > S.share("Recharge-Norm-Stam") and S.share("AttackPower") or S.share("TiredAttackPower")
+end
+
+-- The stance melee weapon `weapon` is swung in, with what the other hand holds.
+function weapons.stance_of(weapon)
+	if weapon:int(0x0D00000F) == 5 then return "other" end
+	local _, left = gear.worn()
+	if left then return left.class == "MeleeWeapon" and "dual" or "shield" end
+	return gear.style() == "dual" and "dual" or "sword"
+end
+
+-- What monsters of `takes` take from weapon `it` (`weapons.assess`), with the character as it is.
+function weapons.of(it, takes, skills)
+	return weapons.assess(it, takes, { skills = skills or weapons.skills(), power = weapons.base_power(),
+		auto = S.get("AutoAttackPower") == true, stance = weapons.stance_of(it) })
+end
+
+-- One line in the log for a weapon decided on, once a kind of monster and pair of weapons.
+E.weapon_said = {}
+function weapons.say(key, line)
+	if not E.weapon_said[key] then
+		E.weapon_said[key] = true
+		E.note("%s", line)
+	end
+end
+
 -- VTank's automatic weapon choice, for a row whose weapon is `auto`: of the weapons the Weapons
--- setting names (else every melee and missile weapon in the pack), the one that strikes with the
--- row's damage type; of those, a rending weapon of that type first, but on a monster made
--- vulnerable already, a critical-strike, crippling-blow or armor-rending one first.
+-- setting names (else every melee and missile weapon in the pack), for a row naming a damage type,
+-- one that rends or cleaves that type first, then one whose type it is, and one that rends another
+-- type only when there is nothing else; on a monster made vulnerable already, a critical-strike,
+-- crippling-blow or armor-rending one first.
 function E.choose_weapon(o, row)
 	local named = S.lookup("Weapons")
 	local listed = S.lookup("Consumables")
@@ -2070,28 +2104,35 @@ function E.choose_weapon(o, row)
 		end
 	end
 	local vul = vulned(o)
-	local damage, rend = DAMAGE_BITS[row.damage], REND_BITS[row.damage]
-	return gear.rank(choices, function(it)
-		local kind, imbued = it:int(DAMAGE_TYPE) or it:int(0x0D000021) or 0, it:int(IMBUED) or 0
+	local damage = weapons.BITS[row.damage] and row.damage
+	local skills = weapons.skills()
+	local found = gear.rank(choices, function(it)
+		local imbued = it:int(179) or 0 -- the imbued effects
 		local score = 0
-		if damage and bit32.band(kind, damage) ~= 0 then score = score + 2 end
-		if rend and bit32.band(imbued, rend) ~= 0 then score = score + (vul and 1 or 3) end
+		if damage then
+			local forced = weapons.forced(it, skills)
+			if forced then
+				score = forced[damage] and (vul and 3 or 5) or -100
+			else
+				for _, kind in ipairs(weapons.kinds(it)) do
+					if kind == damage then score = 2 end
+				end
+			end
+		end
 		if bit32.band(imbued, STRIKES) ~= 0 then score = score + (vul and 4 or 1) end
 		return score
 	end)[1]
+	if found and damage and o then
+		weapons.say((o.name or "?") .. ":" .. damage .. ":" .. found.id,
+			string.format("weapon: %s is fought with %s; %s for it", o.name, damage, found.name))
+	end
+	return found
 end
 
--- How much of what weapon `it` strikes with monsters of `takes` take: the best of its damage
--- types, or nil when it tells none.
+-- How much monsters of `takes` take from weapon `it`, or nil when it cannot be told.
 function E.taken(it, takes)
-	local kind = it:int(DAMAGE_TYPE) or it:int(0x0D000021) or 0
-	local most = nil
-	for name, bit in pairs(DAMAGE_BITS) do
-		if takes[name] and bit32.band(kind, bit) ~= 0 and (most == nil or takes[name] > most) then
-			most = takes[name]
-		end
-	end
-	return most
+	local a = weapons.of(it, takes)
+	return a and a.score or nil
 end
 
 -- What monster `o`'s kind takes of each damage type, once its appraisal tells its species.
@@ -2101,56 +2142,195 @@ function E.takes_of(o)
 	return E.weakness.SPECIES[o:int(2) or 0]
 end
 
--- The weapons the game would not let the character take up, and each target's choice for a while.
+-- The weapons the game would not let the character take up, and each target's choice.
 E.refused_weapons, E.matched = {}, {}
 
--- MatchWeakness: a carried weapon of the combat style that the monster takes clearly more from than
--- from `name`'s (else the one in hand), or nil to keep that one. It passes over a weapon marked to
--- sell or salvage, and one that does less than 60% of the damage of the one it would replace.
-function E.weak_weapon(o, name)
+-- The weapon to fight monster `o` with, of the combat style, compared with `name`'s (else the one
+-- in hand). Answers `{ current, found, other, have, best, rows, pending }`: `found` the one to take
+-- up (nil to keep), and `rows` every weapon looked at, each with why it was passed over.
+function weapons.decide(o, name, takes)
+	-- The gain the monster must take clearly more by; within it, the harder hitting weapon wins.
+	local CLOSE, EPSILON = 0.1, 0.000001
 	local style = gear.style()
-	if not S.get("MatchWeakness") or gear.magic[style] then return nil end
-	local takes = E.takes_of(o)
-	if takes == nil then return nil end
-	local c = E.matched[o.id]
-	if c and c.name == name and os.clock() < c.until_at then
-		return c.id and game.world:get(c.id) or nil
-	end
 	local current = wielded_weapon()
 	-- With a caster in hand, compared with the weapon last fought with.
 	if (not current or not gear.matches(current, style)) and E.fought then
 		current = game.world:get(E.fought)
 	end
 	local choices, named, listed = {}, S.lookup("Weapons"), S.lookup("Consumables")
+	local rows = {}
 	for _, class in ipairs({ "MeleeWeapon", "MissileWeapon" }) do
 		for i, it in ipairs(game.world:find({ inventory = true, class = class })) do
 			if i % 16 == 0 then task.checkpoint() end
 			if name ~= "" and string.lower(it.name or "") == string.lower(name) then current = it end
-			if (next(named) == nil or named[string.lower(it.name or "")])
-				and gear.primary(it) and not is_grenade(it, listed) and gear.matches(it, style)
-				and it.mark ~= "sell" and it.mark ~= "salvage" and not E.refused_weapons[it.id] then
-				table.insert(choices, it)
+			if gear.primary(it) and not is_grenade(it, listed) then
+				local why = nil
+				if next(named) ~= nil and not named[string.lower(it.name or "")] then why = "not in the Weapons list"
+				elseif not gear.matches(it, style) then why = "not of the " .. tostring(style) .. " style"
+				elseif it.mark == "sell" then why = "marked to sell"
+				elseif it.mark == "salvage" then why = "marked to salvage"
+				elseif E.refused_weapons[it.id] then why = "refused by the game"
+				end
+				local row = { it = it, why = why }
+				table.insert(rows, row)
+				if not why then table.insert(choices, it) end
 			end
 		end
 	end
-	-- Ranking appraises what has not been, so the damage types are read after it.
-	local ranked = gear.rank(choices, function(it)
-		return math.floor((E.taken(it, takes) or 0) * 20)
+	-- Ranking appraises what has not been, so the damage types are read after it. The weapon
+	-- compared with is appraised too.
+	local looked = {}
+	local among = false
+	for _, it in ipairs(choices) do
+		table.insert(looked, it)
+		among = among or (current ~= nil and it.id == current.id)
+	end
+	if current and not among then table.insert(looked, current) end
+	local skills = weapons.skills()
+	local ranked, pending = gear.rank(looked, function(it)
+		local a = weapons.of(it, takes, skills)
+		return math.floor((a and a.score or 0) * 20)
 	end)
-	local found = nil
-	local have = current and E.taken(current, takes)
-	if have then
-		local damage = current:int(44) or 0
-		for _, it in ipairs(ranked) do
-			local w = E.taken(it, takes)
-			if w and w > have + 0.1 and (it:int(44) or damage) >= damage * 0.6 then
-				found = it
-				break
+	local usable = {}
+	for _, it in ipairs(ranked) do usable[it.id] = it end
+	current = current and (game.world:get(current.id) or current)
+	local out = { current = current, rows = rows, pending = pending ~= nil }
+	for _, it in ipairs(looked) do
+		if not it.appraised then out.pending = true end
+	end
+	out.have = current and weapons.of(current, takes, skills)
+	local held_damage = current and weapons.damage(current)
+	local pool, best = {}, out.have and out.have.score or nil
+	for _, row in ipairs(rows) do
+		local id = row.it.id
+		row.it = game.world:get(id) or row.it
+		row.a = weapons.of(row.it, takes, skills)
+		row.damage = weapons.damage(row.it)
+		if current and id == current.id then
+			row.why = nil
+		elseif not row.why then
+			if not usable[id] then row.why = "its wield requirement is not met"
+			elseif not row.a then row.why = "its damage type is not known"
+			elseif held_damage and row.damage and row.damage < held_damage * 0.6 then
+				row.why = string.format("too little damage (%g against %g)", row.damage, held_damage)
+			else
+				table.insert(pool, row)
+				best = best and math.max(best, row.a.score) or nil
 			end
 		end
 	end
-	E.matched[o.id] = { name = name, id = found and found.id, until_at = os.clock() + 5 }
-	return found
+	if not out.have then return out end
+	-- Those within CLOSE of the best, the one in hand among them or not.
+	local close, readable = {}, held_damage ~= nil
+	for _, row in ipairs(pool) do
+		if row.a.score >= best - CLOSE - EPSILON then
+			table.insert(close, row)
+			readable = readable and row.damage ~= nil
+		else
+			row.why = "gain too small"
+		end
+	end
+	local held_close = out.have.score >= best - CLOSE - EPSILON
+	local found = nil
+	if readable then
+		local top, score = held_close and held_damage or nil, held_close and out.have.score or nil
+		for _, row in ipairs(close) do
+			if top == nil or row.damage > top or (row.damage == top and not held_close and row.a.score > score) then
+				found, top, score = row, row.damage, row.a.score
+			end
+		end
+	elseif not held_close then
+		-- Damage that cannot be read: by what the monster takes alone.
+		for _, row in ipairs(close) do
+			if row.a.score > out.have.score + CLOSE + EPSILON and (not found or row.a.score > found.a.score) then
+				found = row
+			end
+		end
+	end
+	for _, row in ipairs(close) do
+		if row ~= found then
+			row.why = row.a.score > out.have.score + CLOSE + EPSILON and "another is better"
+				or "gain too small"
+		end
+	end
+	out.found = found and found.it
+	out.other, out.best = found, found and found.a
+	if not found then
+		for _, row in ipairs(rows) do
+			if row.a and (not current or row.it.id ~= current.id) and (not out.best or row.a.score > out.best.score) then
+				if usable[row.it.id] then out.other, out.best = row, row.a end
+			end
+		end
+	end
+	return out
+end
+
+function weapons.line(o, d)
+	return string.format("weapon: %s takes %s, %s; %s %s", o.name, weapons.describe(d.have), weapons.describe(d.best),
+		d.found and "taking up" or "keeping", d.found and d.found.name or d.current.name)
+end
+
+-- MatchWeakness: a carried weapon of the combat style that the monster takes clearly more from than
+-- from `name`'s (else the one in hand), or one it takes about as much from that hits harder; nil to
+-- keep that one. It passes over a weapon marked to sell or salvage, and one that does less than 60%
+-- of the damage of the one it would replace. A target's choice stands once made.
+function E.weak_weapon(o, name)
+	local style = gear.style()
+	if not S.get("MatchWeakness") or gear.magic[style] then return nil end
+	local takes = E.takes_of(o)
+	if takes == nil then return nil end
+	local c = E.matched[o.id]
+	if c and c.name == name and c.style == style and c.weapons == S.get("Weapons")
+		and not (c.id and (E.refused_weapons[c.id] or not game.world:get(c.id)))
+		and (c.final or os.clock() < c.until_at) then
+		return c.id and game.world:get(c.id) or nil
+	end
+	local d = weapons.decide(o, name, takes)
+	E.matched[o.id] = { name = name, style = style, weapons = S.get("Weapons"),
+		id = d.found and d.found.id, final = not d.pending and d.have ~= nil, until_at = os.clock() + 5 }
+	if d.have and d.best and not d.pending then
+		-- Once for the pair, whichever of the two is in hand by now.
+		local a, b = d.current.id, d.other.it.id
+		weapons.say(string.format("%s:%s:%s", o.name, math.min(a, b), math.max(a, b)), weapons.line(o, d))
+	end
+	return d.found
+end
+
+-- `/tank why weapon`: what each weapon carried is worth against monster `o`, and why it was
+-- passed over.
+function E.why_weapon(o)
+	if o == nil then return { "weapon: no target now" } end
+	local row = monsters.match(o, E.meta_state)
+	local lines = {}
+	if not S.get("MatchWeakness") then table.insert(lines, "weapon: MatchWeakness is off") end
+	if row and row.weapon and row.weapon ~= "" and string.lower(row.weapon) ~= "auto" then
+		table.insert(lines, "weapon: the monster list names " .. row.weapon .. " for " .. tostring(o.name))
+	elseif row and row.damage and row.damage ~= "auto" then
+		table.insert(lines, "weapon: the monster list says " .. row.damage .. " for " .. tostring(o.name))
+	end
+	local style = gear.style()
+	if gear.magic[style] then
+		table.insert(lines, "weapon: fighting with magic, so no weapon is compared")
+		return lines
+	end
+	local takes = E.takes_of(o)
+	if takes == nil then
+		table.insert(lines, "weapon: the species of " .. tostring(o.name) .. " is not known yet")
+		return lines
+	end
+	local d = weapons.decide(o, S.get("Weapon"), takes)
+	if d.current and d.have and d.best then
+		table.insert(lines, weapons.line(o, d))
+	elseif d.current then
+		table.insert(lines, "weapon: keeping " .. d.current.name)
+	end
+	for _, r in ipairs(d.rows) do
+		local state = d.current and r.it.id == d.current.id and "in hand"
+			or d.found and r.it.id == d.found.id and "chosen" or r.why or "passed over"
+		table.insert(lines, string.format("  %s: %s%s, %s", r.it.name,
+			weapons.describe(r.a), r.damage and string.format(", damage %g", r.damage) or "", state))
+	end
+	return lines
 end
 
 -- A row can name a weapon, request an automatic choice, or leave the
@@ -2267,29 +2447,43 @@ local function attacks_of(weapon)
 	return t
 end
 
--- The power bar's mark below which a weapon of both thrusts and slashes thrusts.
-local THRUST_BELOW = 0.33
--- The attack type's thrusts and slashes (single, double and triple strikes).
-local THRUSTS = 0x2 + 0x80 + 0x100
-local SLASHES = 0x4 + 0x20 + 0x40
 -- The band of the power bar Recklessness works in.
 local RECKLESS_LOW, RECKLESS_HIGH = 0.2, 0.8
 
--- The power of a swing at a monster of `row`: AttackPower, or TiredAttackPower when stamina is
--- under Recharge-Norm-Stam. With AutoAttackPower, a melee weapon that both thrusts and slashes is
--- swung on the side of the thrust mark that strikes with the row's damage type (pierce or slash);
--- with UseRecklessness and Recklessness trained, the power stays in Recklessness's band.
-function E.swing_power(weapon, row)
+-- The side of the power bar to swing melee weapon `weapon` on: a slash or pierce rend (or
+-- Resistance Cleaving) always; else, with AutoAttackPower, the row's damage type, or for a
+-- slash/pierce weapon the one the monster takes more from. Answers the type to strike with, or nil.
+function weapons.side_wanted(weapon, row, target, low, high)
+	local forced = weapons.forced(weapon, weapons.skills())
+	if forced then
+		if forced.slash and not forced.pierce then return "slash" end
+		if forced.pierce and not forced.slash then return "pierce" end
+	end
+	if not S.get("AutoAttackPower") or low == high then return nil end
+	if row.damage == "pierce" or row.damage == "slash" then return row.damage end
+	local takes = not forced and target and S.get("MatchWeakness") and E.takes_of(target)
+	local kinds = takes and weapons.kinds(weapon)
+	if kinds and #kinds == 2 and kinds[1] == "slash" and kinds[2] == "pierce" then
+		local a = weapons.of(weapon, takes)
+		return a and a.type
+	end
+	return nil
+end
+
+-- The power of a swing at `target`, a monster of `row`: AttackPower, or TiredAttackPower when
+-- stamina is under Recharge-Norm-Stam, moved to the side of the thrust mark that strikes with the
+-- type wanted (`weapons.side_wanted`); with UseRecklessness and Recklessness trained, the power stays in
+-- Recklessness's band.
+function E.swing_power(weapon, row, target)
 	local stamina = share("stamina") or 1
-	local power = stamina > S.share("Recharge-Norm-Stam") and S.share("AttackPower") or S.share("TiredAttackPower")
-	if S.get("AutoAttackPower") and weapon ~= nil and weapon.class == "MeleeWeapon" then
-		local t = attacks_of(weapon)
-		if bit32.band(t, THRUSTS) ~= 0 and bit32.band(t, SLASHES) ~= 0 then
-			if row.damage == "pierce" then
-				power = math.min(power, THRUST_BELOW - 0.01)
-			elseif row.damage == "slash" then
-				power = math.max(power, THRUST_BELOW)
-			end
+	local power = weapons.base_power()
+	if weapon ~= nil and weapon.class == "MeleeWeapon" then
+		local low, high = weapons.sides(attacks_of(weapon), weapons.stance_of(weapon))
+		local want = weapons.side_wanted(weapon, row, target, low, high)
+		if want == "slash" then
+			power = math.max(power, weapons.THRUST)
+		elseif want == "pierce" and low ~= high then
+			power = weapons.power_for(want, low, high, power)
 		end
 	end
 	-- A launcher spends the bar on accuracy. Once this target dodges a
@@ -2580,7 +2774,7 @@ local function fight_step(target, reason, defending)
 	if not E.running or E.paused or loop ~= coroutine.running() or not E.target or E.target.id ~= target.id then
 		return
 	end
-	local power = E.swing_power(weapon, row)
+	local power = E.swing_power(weapon, row, target)
 	local id = weapon and weapon.id
 	local height, by_armor = monsters.aim(target)
 	E.target.aim = by_armor and (height .. " by armor") or height
@@ -6310,7 +6504,7 @@ local function tick()
 		return
 	end
 	-- Buffs: those running out at once, and with nothing in range, a top-off.
-	if buff_step(buffs.needed(S.get("IdleBuffTopoff") and not nearby), weapon_hunt) then
+	if buff_step(buffs.needed(S.get("IdleBuffTopoff") and not nearby, true), weapon_hunt) then
 		return
 	end
 	-- Buffs the Consumables' buff items give (beers, foods, gems).
@@ -6379,6 +6573,8 @@ function E.start(opts)
 		return
 	end
 	E.running = true
+	E.matched, E.weapon_said = {}, {}
+	buffs.reset()
 	E.travelling, E.own_teleport = nil, nil
 	E.away.reset()
 	E.corpse_lost = nil

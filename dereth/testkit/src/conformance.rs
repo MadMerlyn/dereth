@@ -695,6 +695,7 @@ fn scripted_object(o: &Value, path: &Path) -> ScriptedObject {
             v.as_i64().and_then(|i| u32::try_from(i).ok())
         }),
         armor_levels: None,
+        weapon: None,
         health: o
             .get("health")
             .as_list()

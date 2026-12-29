@@ -9,6 +9,7 @@
 --                               happens after a recall, a death or a teleport
 -- /tank toggle                  run (or resume) the macro, or pause it when it runs: VTank's
 --                               Run Macro switch, for a hotkey
+-- /tank why weapon                  what each weapon is worth against the target, and why not taken
 -- /tank forcebuff | cancelforcebuff   cast every buff again now (VTank's Force Buff), or stop doing so
 -- /tank status                  what it is doing, and the run's tally
 -- /tank log [n]                 the last n lines of the run's log
@@ -1492,6 +1493,16 @@ local function tank_command(args, words)
 		chat.print(string.format("[Tank] %s%s%s. %s", not E.running and E.scan_status or E.state,
 			E.why_paused and (" (" .. E.why_paused .. ")") or E.target and (" on " .. E.target.name) or "",
 			metas.meta and (", meta " .. tostring(metas.name) .. " in " .. tostring(metas.meta.state)) or "", E.tally_text()))
+	elseif w == "why" and (words[2] == nil or string.lower(words[2]) == "weapon") then
+		-- Looking may appraise, which takes a moment.
+		task.spawn(function()
+			local o = E.target and game.world:get(E.target.id)
+			for i, line in ipairs(E.why_weapon(o)) do
+				chat.print("[Tank] " .. line)
+				if i % 40 == 0 then task.sleep(0) end
+			end
+		end)
+		return
 	elseif w == "traps" then
 		chat.print("[Tank] " .. patrol.traps.command(E, patrol.block(game.player.position), words[2]))
 		return
@@ -1714,7 +1725,7 @@ local function tank_command(args, words)
 		E.load_files()
 		chat.print("[Tank] " .. (w == "route" and "Route: " or "Loot profile: ") .. (name ~= "" and name or "none"))
 	else
-		chat.print("[Tank] /tank start | pause | stop | stay | preset | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | fellow [create <name>] | join [leader|status|cancel]")
+		chat.print("[Tank] /tank start | pause | stop | stay | preset | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | why weapon | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | fellow [create <name>] | join [leader|status|cancel]")
 	end
 	-- What a command changed shows in the window (a meta still being read, once it is read).
 	if changed == "Route" or changed == "LootProfile" then
@@ -1736,7 +1747,7 @@ local function tank_command(args, words)
 	refresh()
 end
 
-commands.add("tank", "/tank start | pause | stop | stay | preset unattended|keyboard [apply] | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
+commands.add("tank", "/tank start | pause | stop | stay | preset unattended|keyboard [apply] | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | why weapon | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
 
 -- A `/tank` line a meta's chat action or a route's chat waypoint types is answered as the player's
 -- would be (a line a plugin types never reaches its own command).

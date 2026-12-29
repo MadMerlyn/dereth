@@ -70,6 +70,9 @@ pub(crate) mod tank_crafting;
 /// The Tank sample's following, fellows, summoning and locks against VTank's documented behavior.
 pub(crate) mod tank_fellows;
 
+/// The Tank's choice of weapon and swing, and the buffs it leaves alone.
+pub(crate) mod tank_gear;
+
 /// The Tank sample's quest steps, its journey with the macro stopped, and its Academy profile.
 pub(crate) mod tank_quests;
 
