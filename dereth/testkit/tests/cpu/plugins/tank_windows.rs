@@ -9,7 +9,9 @@ use dereth_plugin_host::PluginFiles;
 use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
-use dereth_testkit::plugins::{PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS};
+use dereth_testkit::plugins::{
+    plugin_id, PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS,
+};
 
 use super::samples;
 use super::tank::{held, int, logged, met, tank, tank_in, text, Rule, NEVER, NONE, TANK};
@@ -49,7 +51,7 @@ fn node_line(dump: &str, id: &str) -> String {
 fn select(run: &mut PluginRun, node: &str, row: i64) {
     run.host()
         .ui_input(
-            TANK,
+            plugin_id(TANK),
             if matches!(node, "editor_pages" | "meta_rules" | "all") {
                 "editor"
             } else {
@@ -290,7 +292,7 @@ fn the_tanks_hotkeys_run_and_pause_it_set_the_attack_height_loot_the_open_contai
     let dump = run.ui_dump();
     assert!(
         node_line(&dump, "hk:HotkeyRun").contains(r#"key="Ctrl+Shift+R""#)
-            && node_line(&dump, "hk:HotkeyRun").contains(r#"command="tank toggle""#)
+            && node_line(&dump, "hk:HotkeyRun").contains(r#"tank toggle""#)
             && node_line(&dump, "hk:HotkeyHigh").is_empty(),
         "{dump}"
     );
@@ -328,7 +330,7 @@ fn the_tanks_hotkeys_run_and_pause_it_set_the_attack_height_loot_the_open_contai
     run.set(TANK, "editor.meta_key", Value::from("Ctrl+1"));
     run.click(TANK, "editor.meta_bind");
     assert!(
-        node_line(&run.ui_dump(), "hk:state:1").contains(r#"command="tank vt setmetastate Hunt""#),
+        node_line(&run.ui_dump(), "hk:state:1").contains(r#"tank vt setmetastate Hunt""#),
         "{}",
         run.ui_dump()
     );

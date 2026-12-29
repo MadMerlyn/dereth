@@ -6,7 +6,7 @@ use dereth_plugin_api::layout::{self, Cells, Metrics};
 use dereth_plugin_api::HostCapability;
 use dereth_plugin_host::PluginFiles;
 use dereth_rules::weenie::item_type;
-use dereth_testkit::plugins::{read_package, PluginRun, ScriptedObject};
+use dereth_testkit::plugins::{plugin_id, read_package, PluginRun, ScriptedObject};
 
 use super::super::samples;
 use super::super::tank::held;
@@ -297,7 +297,7 @@ fn colours_are_matched_and_a_chosen_item_shows_its_model() {
     let saved = storage
         .1
         .clone()
-        .read(TANK, "profiles/saved.looks")
+        .read(plugin_id(TANK), "profiles/saved.looks")
         .map(|b| String::from_utf8(b).expect("text"))
         .unwrap_or_default();
     assert!(

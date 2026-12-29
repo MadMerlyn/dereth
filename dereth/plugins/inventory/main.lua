@@ -868,7 +868,7 @@ local function save_look()
 		return
 	end
 	look.name = f.item.n
-	local asked = services.call("network.dereth.tank", "save_look", { name = name, look = look })
+	local asked = services.call(M.tank(), "save_look", { name = name, look = look })
 	task.spawn(function()
 		local ok, got = pawait(asked)
 		status("found", ok and tostring(got) or "Tank could not save the look: is it loaded?")

@@ -9,7 +9,7 @@ local S = require("suits")
 
 local M = {}
 
-local TANK = "network.dereth.tank"
+local MADTANK, TANK = "io.github.madmerlyn.madtank", "network.dereth.tank"
 -- Tank's looks as last heard.
 local KEPT = "looks.txt"
 -- The most parts a looks file is asked in.
@@ -37,6 +37,17 @@ local function kept()
 	return files.data(KEPT) or ""
 end
 
+-- The macro to ask: MadTank, else Tank. With both on, MadTank stands aside, so Tank.
+function M.tank()
+	local offered = {}
+	for _, s in ipairs(services.list()) do
+		if s.service == "looks" then
+			offered[s.plugin] = true
+		end
+	end
+	return (offered[MADTANK] and not offered[TANK]) and MADTANK or TANK
+end
+
 -- Ask Tank for its looks (inside a task): the file's text, a part at a time. Where Tank does not
 -- answer, the copy kept.
 function M.fetch()
@@ -45,7 +56,7 @@ function M.fetch()
 	end
 	local parts, from, size = {}, 0, nil
 	for _ = 1, PARTS do
-		local ok, got = pawait(services.call(TANK, "looks", { from = from }))
+		local ok, got = pawait(services.call(M.tank(), "looks", { from = from }))
 		if not ok or type(got) ~= "table" or type(got.text) ~= "string" then
 			return kept()
 		end

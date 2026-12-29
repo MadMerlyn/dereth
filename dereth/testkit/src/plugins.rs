@@ -1834,12 +1834,15 @@ pub struct SharedFiles(std::rc::Rc<std::cell::RefCell<dereth_plugin_host::Memory
 
 impl dereth_plugin_host::PluginFiles for SharedFiles {
     fn list(&mut self, plugin: &str) -> Vec<String> {
+        let plugin = plugin_id(plugin);
         self.0.borrow_mut().list(plugin)
     }
     fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
+        let plugin = plugin_id(plugin);
         self.0.borrow_mut().read(plugin, path)
     }
     fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let plugin = plugin_id(plugin);
         self.0.borrow_mut().write(plugin, path, bytes)
     }
 }
@@ -2082,6 +2085,39 @@ impl std::fmt::Debug for PluginRun {
     }
 }
 
+/// The Tank's id, which the Tank's tests name.
+const TANK_ID: &str = "network.dereth.tank";
+
+/// The plugin a test means by `id`: with `DERETH_TEST_TANK_ID` set, the Tank's tests run against
+/// that plugin instead of the Tank.
+#[must_use]
+pub fn plugin_id(id: &str) -> &str {
+    static OTHER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let other = OTHER.get_or_init(|| std::env::var("DERETH_TEST_TANK_ID").ok());
+    match other {
+        Some(other) if id == TANK_ID => other,
+        _ => id,
+    }
+}
+
+/// What a run shows, with the plugin [`plugin_id`] stands in named as the Tank again.
+fn as_tank(text: String) -> String {
+    let other = plugin_id(TANK_ID);
+    if other == TANK_ID {
+        text
+    } else {
+        text.replace(other, TANK_ID)
+    }
+}
+
+/// The folder read in place of the bundled Tank's, when `DERETH_TEST_TANK_DIR` names one.
+#[must_use]
+pub fn tank_folder(dir: &Path) -> std::path::PathBuf {
+    std::env::var_os("DERETH_TEST_TANK_DIR")
+        .filter(|_| dir.ends_with("plugins/tank"))
+        .map_or_else(|| dir.to_owned(), std::path::PathBuf::from)
+}
+
 /// Read a package folder: every file under it by `/`-separated relative path.
 ///
 /// # Panics
@@ -2089,6 +2125,7 @@ impl std::fmt::Debug for PluginRun {
 /// repository.
 #[must_use]
 pub fn read_package(dir: &Path) -> Package {
+    let dir = &tank_folder(dir);
     dereth_headless::plugins::read_package(dir)
         .unwrap_or_else(|e| panic!("the test plugin at {} did not read: {e}", dir.display()))
 }
@@ -3072,6 +3109,18 @@ impl PluginRun {
         }
     }
 
+    /// The next frame's chat holds again each line printed so far that contains `what`, as the
+    /// client's own chat window hands a plugin's and the host's lines back to the plugins.
+    pub fn echo_printed(&mut self, what: &str) {
+        let lines: Vec<_> = self
+            .printed
+            .iter()
+            .filter(|m| m.body.contains(what))
+            .cloned()
+            .collect();
+        self.chat.extend(lines);
+    }
+
     /// A tell from another character of the scripted world.
     pub fn receive_tell(&mut self, sender: u32, name: &str, said: &str) {
         use dereth_protocol::comms::CommunicationHearDirectSpeech;
@@ -3295,6 +3344,7 @@ impl PluginRun {
 
     /// The player presses one of a plugin's hotkeys, and a frame runs.
     pub fn press_hotkey(&mut self, plugin: &str, node: &str) {
+        let plugin = plugin_id(plugin);
         self.host
             .press_hotkey(plugin, node)
             .unwrap_or_else(|e| panic!("hotkey: {e}"));
@@ -3632,6 +3682,7 @@ impl PluginRun {
 
     /// Unload plugin `id` (the player's `/plugin unload`), and run the frame that does it.
     pub fn unload(&mut self, id: &str) {
+        let id = plugin_id(id);
         self.host.request_unload(id);
         self.frame();
     }
@@ -5184,6 +5235,7 @@ impl PluginRun {
     }
 
     fn input(&mut self, plugin: &str, path: &str, input: impl FnOnce(String) -> UiInput) {
+        let plugin = plugin_id(plugin);
         let (window, node) = path
             .split_once('.')
             .unwrap_or_else(|| panic!("{path}: want window.node"));
@@ -5198,6 +5250,7 @@ impl PluginRun {
     /// # Panics
     /// Panics when there is no such window or node.
     pub fn click(&mut self, plugin: &str, path: &str) {
+        let plugin = plugin_id(plugin);
         self.input(plugin, path, |node| UiInput::Click { node });
     }
 
@@ -5206,11 +5259,13 @@ impl PluginRun {
     /// # Panics
     /// Panics when there is no such window or node.
     pub fn set(&mut self, plugin: &str, path: &str, value: Value) {
+        let plugin = plugin_id(plugin);
         self.input(plugin, path, |node| UiInput::Change { node, value });
     }
 
     /// The player chooses rows of a list (from 1), or a tab of a `tabs` node, `window.node`.
     pub fn choose(&mut self, plugin: &str, path: &str, rows: Vec<i64>) {
+        let plugin = plugin_id(plugin);
         self.input(plugin, path, |node| UiInput::Select {
             node,
             rows,
@@ -5220,6 +5275,7 @@ impl PluginRun {
 
     /// The player clicks row `row` of a list in its column `column` (both from 1), `window.node`.
     pub fn click_cell(&mut self, plugin: &str, path: &str, row: i64, column: i64) {
+        let plugin = plugin_id(plugin);
         self.input(plugin, path, |node| UiInput::Select {
             node,
             rows: vec![row],
@@ -5248,13 +5304,15 @@ impl PluginRun {
     /// A plugin's console lines.
     #[must_use]
     pub fn console(&self, plugin: &str) -> Vec<String> {
+        let plugin = plugin_id(plugin);
         self.host.console(plugin).unwrap_or_default()
     }
 
     /// The local lines the plugins printed, in order.
     #[must_use]
     pub fn printed(&self) -> Vec<String> {
-        self.printed.iter().map(|m| m.body.clone()).collect()
+        let lines: Vec<String> = { self.printed.iter().map(|m| m.body.clone()).collect() };
+        lines.into_iter().map(as_tank).collect()
     }
 
     /// Keep a record of what the host does with its plugins from now on ([`Self::notes`]).
@@ -5285,7 +5343,7 @@ impl PluginRun {
     /// and then the tree.
     #[must_use]
     pub fn ui_dump(&self) -> String {
-        self.host.windows_text()
+        as_tank(self.host.windows_text())
     }
 
     /// Every open window laid out as a host with no display lays it out (each character a cell), at
@@ -5293,17 +5351,19 @@ impl PluginRun {
     /// its nodes' places and sizes (`dereth_plugin_api::layout::dump`).
     #[must_use]
     pub fn layout_dump(&self) -> String {
-        self.host.layout_text()
+        as_tank(self.host.layout_text())
     }
 
     /// The plugin bar, `id\tstate\topen|closed` each.
     #[must_use]
     pub fn bar(&self) -> Vec<String> {
-        self.host.bar_lines()
+        let lines: Vec<String> = { self.host.bar_lines() };
+        lines.into_iter().map(as_tank).collect()
     }
 
     /// The player clicks `plugin`'s button on the plugin bar, and a frame runs.
     pub fn bar_click(&mut self, plugin: &str) {
+        let plugin = plugin_id(plugin);
         if let Err(e) = self.host.toggle_window(plugin) {
             panic!("the bar click went nowhere: {e}");
         }
@@ -5312,6 +5372,7 @@ impl PluginRun {
 
     /// The player resizes `plugin`'s `window` to `width` cells by `height` lines, and a frame runs.
     pub fn resize(&mut self, plugin: &str, window: &str, width: i64, height: i64) {
+        let plugin = plugin_id(plugin);
         if let Err(e) = self.host.ui_input(
             plugin,
             window,
@@ -5325,6 +5386,7 @@ impl PluginRun {
     /// The player presses the minimize button of `plugin`'s `window`: it rolls up to its title
     /// bar, or, rolled up, is shown whole again; and a frame runs.
     pub fn minimize(&mut self, plugin: &str, window: &str) {
+        let plugin = plugin_id(plugin);
         let rolled_up = self
             .host
             .window(plugin, window)
@@ -5343,6 +5405,7 @@ impl PluginRun {
     /// The player turns the wheel over the canvas `at` (`window.node`) of `plugin`, or drags
     /// across it: `[x, y, wheel, dx, dy]` in the canvas's own pixels; then a frame runs.
     pub fn canvas(&mut self, plugin: &str, at: &str, v: [f64; 5]) {
+        let plugin = plugin_id(plugin);
         let (window, node) = at.split_once('.').expect("window.node");
         if let Err(e) = self.host.ui_input(
             plugin,
@@ -5364,6 +5427,7 @@ impl PluginRun {
     /// A plugin's status word, or `absent`.
     #[must_use]
     pub fn status(&self, plugin: &str) -> String {
+        let plugin = plugin_id(plugin);
         self.host
             .plugins()
             .into_iter()

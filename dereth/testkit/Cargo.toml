@@ -111,6 +111,11 @@ workspace = true
 # The two tiers. `cpu` runs with no feature flags and reaches no dat; `dat` opens
 # the retail dats and replays recorded sessions through a real `App`, and **must run serially** --
 # two headless `App`s in one process share `dereth_ui_screens`' request globals.
+# Empty here: an outside plugin's tests are written over it to be run.
+[[test]]
+name = "external"
+path = "tests/external.rs"
+
 [[test]]
 name = "cpu"
 path = "tests/cpu/main.rs"

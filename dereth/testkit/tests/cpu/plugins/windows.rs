@@ -8,7 +8,7 @@ use dereth_plugin_api::Value;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
-    read_package, ui_event, PluginRun, ScriptedDoor, ScriptedObject, ScriptedPregame,
+    plugin_id, read_package, ui_event, PluginRun, ScriptedDoor, ScriptedObject, ScriptedPregame,
     SCRIPTED_PLAYER,
 };
 
@@ -57,7 +57,7 @@ fn allow_all(run: &mut PluginRun) {
 fn select(run: &mut PluginRun, plugin: &str, node: &str, row: i64) {
     run.host()
         .ui_input(
-            plugin,
+            plugin_id(plugin),
             if plugin == TANK { "editor" } else { "main" },
             dereth_plugin_host::UiInput::Select {
                 node: node.into(),

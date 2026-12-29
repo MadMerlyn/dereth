@@ -14,7 +14,7 @@ use dereth_plugin_host::{Package, PluginHook};
 use dereth_protocol::admin::{AdminQueryPlugin, AdminQueryPluginList};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::conformance::assert_case;
-use dereth_testkit::plugins::{read_package, PluginRun, SharedFiles};
+use dereth_testkit::plugins::{plugin_id, read_package, tank_folder, PluginRun, SharedFiles};
 
 /// The Trackers sample: Mag-Tools' trackers.
 pub(crate) mod admin;
@@ -2740,7 +2740,10 @@ end)
 "#;
     let mut run = PluginRun::new();
     run.load(package("test.provider", provider));
-    run.load(package("test.caller", caller));
+    run.load(package(
+        "test.caller",
+        &caller.replace("network.dereth.tank", plugin_id("network.dereth.tank")),
+    ));
     run.load(read_package(&samples().join("tank")));
     run.scripted_world("Tester", Vec::new());
     run.advance(1.0);
@@ -2748,8 +2751,8 @@ end)
     run.advance(2.0);
     let console = run.console("test.caller");
     // The Tank's refusal names the line of its main.lua that raised it, wherever that line is.
-    let tank_main =
-        std::fs::read_to_string(samples().join("tank/main.lua")).expect("the Tank's main.lua");
+    let tank_main = std::fs::read_to_string(tank_folder(&samples().join("tank")).join("main.lua"))
+        .expect("the Tank's main.lua");
     let refusal_line = tank_main
         .lines()
         .position(|l| l.contains("\"no meta is loaded\""))
@@ -2765,7 +2768,8 @@ end)
             "missing\tfalse\tno_service".to_owned(),
             "nobody\tfalse\tno_plugin".to_owned(),
             format!(
-                "tank state\tfalse\tnetwork.dereth.tank: main.lua:{refusal_line}: no meta is loaded"
+                "tank state\tfalse\t{}: main.lua:{refusal_line}: no meta is loaded",
+                plugin_id("network.dereth.tank")
             ),
             "tank setting\ttrue".to_owned(),
             "tank running\tfalse".to_owned(),

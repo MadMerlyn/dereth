@@ -5,7 +5,7 @@
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
-    ui_event, PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS,
+    plugin_id, ui_event, PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS,
 };
 
 use super::tank::{logged, monster, tank, TANK};
@@ -1774,7 +1774,7 @@ fn trip_history_reports_a_local_update_gap_and_an_interrupted_request_without_ex
 fn coverage_row(run: &mut PluginRun, row: i64) {
     run.host()
         .ui_input(
-            TANK,
+            plugin_id(TANK),
             "coverage",
             dereth_plugin_host::UiInput::Select {
                 node: "coverage_spells".into(),

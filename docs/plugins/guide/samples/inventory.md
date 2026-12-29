@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| id | `network.dereth.inventory`, version 0.4.0, API 0.7 |
+| id | `network.dereth.inventory`, version 0.4.1, API 0.7 |
 | files | `plugin.toml`, `main.lua` (its window, commands and the task that does the work), `log.lua` (the log of every character's items), `browse.lua` (the Browse page's lists), `record.lua` (a character's list as a file), `look.lua` (an item's look as a line of it), `match.lua` (searching by colour), `info.lua` (an item's line), `tools.lua` (stacking, packing, sets of gear, trading at a vendor), `suits.lua` (the suit builder) |
 | contexts | `world` |
 | permissions | `act.interactive` ("Stacks, packs, trades and puts on a set of gear or a suit when you click or type /inv."), `auto.craft` ("Merges partial stacks and puts items in their packs as they come, when you turn that on."), `auto.vendor` ("Sells and buys by a vendor's profile when its wares show, when you turn that on."), `peers.local` ("Tells your other clients on this machine which character's list changed, so they read it again."), `plugins.call` ("Asks Tank for the looks you saved there, to find the items that match them.") |
