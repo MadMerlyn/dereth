@@ -5,8 +5,8 @@
 
 | | |
 |---|---|
-| id | `network.dereth.inventory`, version 0.3.0, API 0.7 |
-| files | `plugin.toml`, `main.lua` (its window, commands and the task that does the work), `log.lua` (the log of every character's items), `record.lua` (a character's list as a file), `look.lua` (an item's look as a line of it), `match.lua` (searching by colour), `info.lua` (an item's line), `tools.lua` (stacking, packing, sets of gear, trading at a vendor), `suits.lua` (the suit builder) |
+| id | `network.dereth.inventory`, version 0.4.0, API 0.7 |
+| files | `plugin.toml`, `main.lua` (its window, commands and the task that does the work), `log.lua` (the log of every character's items), `browse.lua` (the Browse page's lists), `record.lua` (a character's list as a file), `look.lua` (an item's look as a line of it), `match.lua` (searching by colour), `info.lua` (an item's line), `tools.lua` (stacking, packing, sets of gear, trading at a vendor), `suits.lua` (the suit builder) |
 | contexts | `world` |
 | permissions | `act.interactive` ("Stacks, packs, trades and puts on a set of gear or a suit when you click or type /inv."), `auto.craft` ("Merges partial stacks and puts items in their packs as they come, when you turn that on."), `auto.vendor` ("Sells and buys by a vendor's profile when its wares show, when you turn that on."), `peers.local` ("Tells your other clients on this machine which character's list changed, so they read it again."), `plugins.call` ("Asks Tank for the looks you saved there, to find the items that match them.") |
 | capabilities | `ui.window` required, `peers.local` and `ui.model` optional |
@@ -32,6 +32,22 @@ The inventory tools of Mag-Tools, written for Dereth from what they do for a pla
   **Forget** leaves a marker in the file, until that character enters the world again.
 - **Auto scan.** On by default, kept for each character. Off, nothing is recorded, appraised for the
   log or written; the last list stays searchable. **Scan now** records once either way.
+- **Browsing.** The **Browse** page, the first, needs no search. **Everyone** and the characters
+  are down the left, each with its count of items: the one being played first, then by name. The
+  chosen one's items are at the right (**Item**, **Count**, **Where**, and with Everyone
+  **Character**). **Show** takes Everything, Worn, Weapons (casters with them), Armor, Clothing,
+  Jewelry, Salvage or Other; **Sort** is by Where (worn first, then pack by pack), Name, Value or
+  Burden; **Filter** narrows the list as words are typed, by name, spells and set. The line under
+  them says when that character was last recorded (with Everyone, the oldest list). An item chosen
+  shows its model, details and **Match colors**. The list is read again when a character is
+  recorded, here or on another client, keeping the item chosen. `/inv` opens on this page;
+  `/inv browse <character>` (or `everyone`) shows one. The choices are kept until the character
+  logs out or the plugin is reloaded.
+- **Long lists.** A window holds 64 KiB of text, so Browse, Find and a color search show at most
+  500 rows (fewer where the rows are long), and say how many more are hidden.
+- **The window's size.** The lists, the details and the model share the window's height, down to
+  22 lines; below that a page would scroll, so it is the least. The model is 80 to 320 units a
+  side, by the window's size. The size is kept for the character.
 - **Finding.** `/inv find <words>` (or the **Find** page) lists every logged item, of every
   character, whose name, spells or set's name hold each of the words: `/inv find epic strength`,
   `/inv find defender`. A result chosen in the window shows its line; `/inv info <words>` says the
@@ -44,8 +60,9 @@ The inventory tools of Mag-Tools, written for Dereth from what they do for a pla
   its skins (Phosphor, Chitin Hive) draw models; the others show a placeholder.
 - **Looks** (`ui.model`). `/inv look` lists the looks saved in Tank; `/inv look GSA` finds every
   character's armor and clothing that matches one, closest first, and `/inv look GSA within 8`
-  allows more (5 otherwise, as in loot rules). On **Find**, choose the look and the allowance; the
-  words box narrows it. The comparison is Tank's own. Tank's looks are asked of it, and a copy is
+  allows more (5 otherwise, as in loot rules). On **Find**, **Colors** (closed at first) shows the
+  look, the allowance, how colors are matched, **Worn on** and **Save as look**; choose the look
+  there, and the words box narrows it. Closed, **Search** is by words alone. The comparison is Tank's own. Tank's looks are asked of it, and a copy is
   kept for when it is not loaded. Items recorded without a look are not compared: the line says how
   many and names up to three characters needing **Scan now**; the **Characters** page lists them all.
 - **Match colors** (`ui.model`). The button beside a chosen item, or `/inv match [within <n>]`
@@ -82,24 +99,27 @@ The inventory tools of Mag-Tools, written for Dereth from what they do for a pla
   armor level over each part of the body. `SuitFrom` names the characters to draw from (every one
   when empty). A piece is left out when it takes a higher level to wield than the character has,
   when it is attuned to another character, or when its appraisal is not logged. A piece locked
-  (`/inv suit lock <words>`, or **Lock the piece chosen**) is in every suit. The search tries the
+  (`/inv suit lock <words>`, or **Lock chosen**) is in every suit. The search tries the
   suits in turn, the most promising pieces first, leaving a branch once nothing in it could beat
   the best suit found, so the best it reports is the best there is among each place's eight most
   promising pieces; it shows that and the four best met on the way. `/inv suit wear` (or **Put on
-  what is yours**) puts on the pieces the character holds, and names the characters holding the
+  yours**) puts on the pieces the character holds, and names the characters holding the
   rest.
 
-Its **window** has the **Auto scan** switch and **Scan now** above five pages: **Find** (the words, **Search**, the results and the chosen one's
-details, a fact and a spell to a row; **Suits** and **Gear** show the same for a chosen piece), **Characters** (each logged character, its items, level and when it was last recorded;
-**Log this character now**, **Forget the one chosen** and **Refresh**), **Tools** (the settings above, **Stack now**,
+Its **window** has the **Auto scan** switch and **Scan now** above six pages: **Browse** (above),
+**Find** (the words, **Search**, the results and the chosen one's details, a fact and a spell to a
+row; **Browse**, **Suits** and **Gear** show the same for a chosen piece), **Characters** (each
+logged character, its items, level and when it was last recorded; **Browse** (the one chosen),
+**Log now**, **Forget chosen** and **Refresh**), **Tools** (the settings above, **Stack now**,
 **Pack now** and **Trade now**), **Suits** (the spells, the set and the characters to draw from,
-**Build**, the suits found and the chosen one's pieces, **Put on what is yours**, **Lock the piece
-chosen** and **Unlock all**) and **Gear** (the sets, a name, **Keep what you wear**, **Put it on**
+**Build**, the suits found and the chosen one's pieces, **Put on yours**, **Lock chosen** and
+**Unlock all**) and **Gear** (the sets, a name, **Keep worn**, **Put it on**
 and **Remove**). The commands are shortcuts:
 
 | command | does |
 |---|---|
-| `/inv` | opens the window |
+| `/inv` | opens the window on Browse |
+| `/inv browse [<character>\|everyone]` | opens Browse, on that character's items or everyone's |
 | `/inv find <words>`, `/inv info <words>` | the items of every character holding the words, and their lines |
 | `/inv look`, `/inv look <name> [within <n>]` | the looks saved in Tank; the items matching one |
 | `/inv match [within <n>]` | the items whose colors go with the one selected |
@@ -160,6 +180,10 @@ Places are masks of the bits of where an item may be worn, combined with `bit32`
 
 ## How it is tested
 
+- `dereth/testkit/tests/cpu/plugins/inventory/browse.rs`: each kind and order, the words typed,
+  Everyone and a character with nothing; an item chosen; a list following another client's record
+  and a forgotten character; the row limit; and the layout at the usual, least and a large size,
+  kept over a reload. `browse_frames` there, run by hand, measures the longest frame.
 - `dereth/testkit/tests/cpu/plugins/inventory/looks.rs`: a look saved in Tank found on two
   characters and kept without Tank; matching an item's colors, one shared color, the place worn,
   saving a look and the model beside a chosen row; a list recorded without looks counted as not
