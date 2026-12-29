@@ -473,16 +473,20 @@ fn the_tanks_items_page_keeps_combat_items_and_consumables_from_the_selection() 
     select(&mut run, "consumables", 2);
     run.click(TANK, "setup.cons_remove");
     assert_eq!(setting(&mut run, "Consumables"), "Handy Healing Kit");
-    // The monster list: the selected monster's name, and the combat items as its weapon.
-    run.click(TANK, "main.editor");
-    run.select(MONSTER);
-    run.click(TANK, "editor.monster_selected");
-    let dump = run.ui_dump();
-    assert!(
-        node_line(&dump, "monster_name").contains(r#"value="Drudge Skulker""#)
-            && node_line(&dump, "monster_weapon").contains(r#"options=["","auto","Sword","Wand"]"#),
-        "{dump}"
-    );
+    // MadTank has the monster list in a window of its own, tested in its repository.
+    if std::env::var_os("DERETH_TEST_TANK_ID").is_none() {
+        // The monster list: the selected monster's name, and the combat items as its weapon.
+        run.click(TANK, "main.editor");
+        run.select(MONSTER);
+        run.click(TANK, "editor.monster_selected");
+        let dump = run.ui_dump();
+        assert!(
+            node_line(&dump, "monster_name").contains(r#"value="Drudge Skulker""#)
+                && node_line(&dump, "monster_weapon")
+                    .contains(r#"options=["","auto","Sword","Wand"]"#),
+            "{dump}"
+        );
+    }
     run.set(TANK, "setup.s:ManaChargesWhenOff", Value::Bool(true));
     assert_eq!(setting(&mut run, "ManaChargesWhenOff"), "true");
     note_asserted("plugins.samples.the-tanks-items-page-keeps-combat-items-and-consumables-from-the-selection");
@@ -1157,10 +1161,16 @@ fn a_thousand_items() -> Vec<ScriptedObject> {
 fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget() {
     let files = SharedFiles::default();
     let mut run = tank_in(PluginRun::on_a_work_clock(3.0), &files, a_thousand_items());
-    assert!(!node_line(&run.ui_dump(), "monster_weapon").contains("Sword 1"));
+    // MadTank has the monster list in a window of its own, tested in its repository.
+    if std::env::var_os("DERETH_TEST_TANK_ID").is_none() {
+        assert!(!node_line(&run.ui_dump(), "monster_weapon").contains("Sword 1"));
+    }
     run.click(TANK, "main.setup");
     run.advance(1.0);
-    assert!(!node_line(&run.ui_dump(), "monster_weapon").contains("Sword 1"));
+    // MadTank has the monster list in a window of its own, tested in its repository.
+    if std::env::var_os("DERETH_TEST_TANK_ID").is_none() {
+        assert!(!node_line(&run.ui_dump(), "monster_weapon").contains("Sword 1"));
+    }
     run.click(TANK, "main.editor");
     run.advance(1.0);
     for line in [
@@ -1209,16 +1219,19 @@ fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget()
         ),
         "{buys}"
     );
-    let weapon = node_line(&dump, "monster_weapon");
-    assert!(
+    // MadTank has the monster list in a window of its own, tested in its repository.
+    if std::env::var_os("DERETH_TEST_TANK_ID").is_none() {
+        let weapon = node_line(&dump, "monster_weapon");
+        assert!(
         weapon.contains(r#"options=["","auto","Sword 1","Bow 2","Wand 0","Sword 0","Bow 0","Wand 1","Bow 1","Sword 2","Wand 2","Sword 3","Bow 3","Sword 4","Sword 5","Sword 6"]"#),
         "{weapon}"
     );
-    let offhand = node_line(&dump, "monster_offhand");
-    assert!(
+        let offhand = node_line(&dump, "monster_offhand");
+        assert!(
         offhand.contains(r#"options=["","Sword 1","Bow 2","Wand 0","Sword 0","Kite Shield 0","Kite Shield 1","Sword 2","Kite Shield 2","Sword 3","Kite Shield 3","Sword 4","Kite Shield 4","Sword 5","Sword 6"]"#),
         "{offhand}"
     );
+    }
     let buffs = node_line(&dump, "buffs");
     assert!(
         buffs.contains("Aura of Blood Drinker Self")

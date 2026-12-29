@@ -2106,7 +2106,9 @@ fn as_tank(text: String) -> String {
     if other == TANK_ID {
         text
     } else {
+        // Its chat lines carry its own name too.
         text.replace(other, TANK_ID)
+            .replace("[MadTank] ", "[Tank] ")
     }
 }
 
