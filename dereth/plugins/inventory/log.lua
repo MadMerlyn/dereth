@@ -410,10 +410,17 @@ local function entry_of(name)
 	return e ~= nil and not e.forgotten and e or nil
 end
 
--- A character's log, or nil (inside a task: a few items a frame).
-function L.record(name)
+-- The text of a character's list as last read, or nil: it changes when the list does.
+function L.text(name)
 	local e = entry_of(name)
-	return e and R.decode(e.text, L.RATINGS, pause) or nil
+	return e and e.text or nil
+end
+
+-- A character's log, or nil (inside a task: a few items a frame, or as `between`, called every
+-- few items, shares them out).
+function L.record(name, between)
+	local e = entry_of(name)
+	return e and R.decode(e.text, L.RATINGS, between or pause) or nil
 end
 
 -- Forget a character's log; answers whether there was one. A marker takes the list's place in

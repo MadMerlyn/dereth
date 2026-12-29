@@ -10,7 +10,8 @@
 -- - The suit builder: from every character's logged gear, the best suits for this character by
 --   the spells and the set asked for (suits.lua).
 --
--- /inv                       open the window
+-- /inv                       open the window, on the Browse page
+-- /inv browse [<character>|everyone]   a character's items, or everyone's
 -- /inv find <words>          the items of every character holding the words
 -- /inv look                  the looks saved in Tank
 -- /inv look <name> [within n]   every character's armor and clothing matching a look
@@ -36,6 +37,7 @@ local T = require("tools")
 local Suits = require("suits")
 local K = require("look")
 local M = require("match")
+local B = require("browse")
 
 -- Whether this host reads an item's look, draws its model and compares colors.
 local MODELS = host.has("ui.model")
@@ -157,150 +159,335 @@ for _, p in ipairs(M.PLACES) do
 	table.insert(places, p[2])
 end
 
--- The chosen item's facts, a row each: a list of one height, whatever it holds.
-local function details(slot)
-	return ui.list({ id = "detail_" .. slot, height = 6, rows = {},
-		columns = { { title = "Detail", width = 9 }, { title = "" } } })
+---------------------------------------------------------------------------------------------------
+-- What the window shows. It is kept here, not only in the window, because the window is declared
+-- afresh when the Colors controls come or go, and when a list is filled anew: a list keeps its
+-- place by its id, and follows its end as rows are added, so a list to be read from the top is
+-- given a new id.
+
+local win
+-- What each node shows: id -> properties.
+local V = {}
+-- Each node's id in the window as declared now: "results", or "results~2" once filled anew.
+local present = {}
+local generation = {}
+-- A new declaration is waiting.
+local stale = false
+
+local function kept(id)
+	local t = V[id]
+	if t == nil then
+		t = {}
+		V[id] = t
+	end
+	return t
 end
 
--- A line of status over several labels, which together never widen the window.
-local STATUS_WIDTH, STATUS_LINES = 60, { found = 5, suitstate = 2 }
-local function status_labels(id)
-	local labels = {}
-	for i = 1, STATUS_LINES[id] do
-		table.insert(labels, ui.label({ id = id .. i, text = "" }))
-	end
-	labels.gap = 0
-	return ui.column(labels)
-end
-
--- A list with, beside it, the chosen row's model and the button that finds what goes with it.
-local function beside(list, slot)
-	if not MODELS then
-		return list
-	end
-	return ui.row({
-		grow = 1,
-		list,
-		ui.column({
-			ui.model({ id = "model_" .. slot, width = 160, height = 160 }),
-			ui.button({ id = "match_" .. slot, text = "Match colors", enabled = false,
-				tooltip = "Find the armor and clothing that go with this one" }),
-		}),
+-- A node, whether or not the window holds it now.
+local function at(id)
+	return setmetatable({}, {
+		__index = function(_, k)
+			return kept(id)[k]
+		end,
+		__newindex = function(_, k, v)
+			kept(id)[k] = v
+			if not stale and present[id] ~= nil then
+				win:get(present[id])[k] = v
+			end
+		end,
 	})
 end
 
-local find_page = of(ui.group, { title = "Find" },
-	ui.row({
-		ui.input({ id = "find", text = "Find", value = "", placeholder = "epic strength", grow = 1 }),
-		ui.button({ id = "search", text = "Search" }),
-	}),
-	seeing(function()
-		return ui.row({
-			ui.choice({ id = "look", text = "Look", options = { ANY_LOOK }, value = ANY_LOOK }),
-			ui.input({ id = "within", text = "Within", value = "5", width = 6 }),
-		})
-	end),
-	seeing(function()
-		return ui.row({
-			ui.choice({ id = "how", text = "Match", options = { "Same colors", SHARES }, value = "Same colors" }),
-			ui.choice({ id = "place", text = "Worn on", options = places, value = places[1] }),
-		})
-	end),
-	seeing(function()
-		return ui.row({
-			ui.input({ id = "lookname", text = "Name", value = "", placeholder = "GSA", grow = 1 }),
-			ui.button({ id = "savelook", text = "Save as look", enabled = false,
-				tooltip = "Save the chosen item's colors in Tank under this name" }),
-		})
-	end),
-	status_labels("found"),
-	beside(ui.list({ id = "results", columns = { "Item", "Count", "Character", "Where" }, rows = {}, grow = 1 }), "find"),
-	details("find"),
-	seeing(function()
-		return ui.canvas({ id = "swatch", width = 14, height = 14, draw = {} })
-	end))
+-- A node of `kind` with what it shows now, `props` where it shows nothing yet.
+local function node(kind, id, props)
+	local t = kept(id)
+	for k, v in pairs(props) do
+		if t[k] == nil then
+			t[k] = v
+		end
+	end
+	local real = id .. (generation[id] and ("~" .. generation[id]) or "")
+	present[id] = real
+	local out = { id = real }
+	for k, v in pairs(t) do
+		out[k] = v
+	end
+	return kind(out)
+end
 
-local suit_pieces = ui.list({ id = "suitpieces", columns = { "Where", "Item", "Character" }, rows = {}, grow = 1 })
+-- The window's size as the player left it, in cells and lines, and what follows from it.
+local USUAL_W, USUAL_H, LEAST_W, LEAST_H = 66, MODELS and 40 or 34, 64, 22
+local size = { w = USUAL_W, h = USUAL_H }
 
-local gear_page = of(ui.group, { title = "Gear" },
-	ui.list({ id = "gear", columns = { "Set", "Items" }, rows = {}, grow = 1 }),
-	seeing(function()
-		return beside(ui.list({ id = "gearpieces", columns = { "Piece" }, rows = {}, grow = 1 }), "gear")
-	end),
-	seeing(function()
-		return details("gear")
-	end),
-	ui.input({ id = "gearname", text = "Name", value = "", placeholder = "melee" }),
-	ui.row({
-		ui.button({ id = "gearsave", text = "Keep what you wear" }),
-		ui.button({ id = "gearwear", text = "Put it on" }),
-		ui.button({ id = "gearremove", text = "Remove" }),
-	}))
+-- A model's side: smaller as the window is shorter, larger as it is taller, never much of its
+-- width.
+local function model_side()
+	local side = 80 + (size.h - LEAST_H) * 80 / (40 - LEAST_H)
+	return math.floor(math.clamp(math.min(side, size.w * 7 * 0.36), 80, 320))
+end
 
-local win = ui.window({
-	id = "main",
-	title = "Inventory",
-	width = 64,
-	height = MODELS and 42 or 34,
-	ui.row({
-		ui.toggle({ id = "AutoScan", text = "Auto scan: On", value = true }),
-		ui.button({ id = "scan", text = "Scan now" }),
-	}),
-	ui.tabs({
-		id = "tabs",
-		find_page,
-		ui.group({
-			title = "Characters",
-			ui.list({ id = "chars", columns = { "Character", "Items", "Level", "Last recorded" }, rows = {}, grow = 1 }),
+-- The characters a line of the details holds.
+local function detail_width()
+	local beside = MODELS and math.ceil(model_side() / 7) or 0
+	return math.clamp(size.w - beside - 14, 24, 60)
+end
+
+-- About the most rows a list shows at the window's size.
+local function in_sight(id)
+	if string.sub(id, 1, 7) == "detail_" then
+		return math.max(10, math.floor(size.h * 0.3))
+	end
+	return math.max(6, math.floor(size.h * 0.45))
+end
+
+local declare
+
+-- Declare the window again, once, after what is being done now.
+local function redeclare()
+	if stale then
+		return
+	end
+	stale = true
+	task.spawn(function()
+		task.sleep(0)
+		declare()
+	end)
+end
+
+-- A list's rows. It is read from the top again when `fresh` (another view), and when it grows
+-- from few enough rows that all were in sight, which would else show its end.
+local function set_rows(id, rows, fresh)
+	local t = kept(id)
+	local had = t.rows and #t.rows or 0
+	if (fresh and had > 0) or (#rows > had and had <= in_sight(id)) then
+		generation[id] = (generation[id] or 0) + 1
+		t.rows = rows
+		redeclare()
+	else
+		at(id).rows = rows
+	end
+end
+
+-- The most rows, and bytes of them, a long list shows: a window holds 64 KiB of text all told.
+local MOST_ROWS, MOST_BYTES = 500, 20000
+
+-- As many of `rows` as a list may show.
+local function fitting(rows)
+	local out, bytes = {}, 0
+	for i, row in ipairs(rows) do
+		for _, cell in ipairs(row) do
+			bytes = bytes + #tostring(cell)
+		end
+		if i > MOST_ROWS or bytes > MOST_BYTES then
+			break
+		end
+		out[i] = row
+	end
+	return out
+end
+
+-- The chosen item's facts, a row each: about ten lines, six at the least usual, whatever it
+-- holds.
+local function details(slot)
+	return node(ui.list, "detail_" .. slot, { height = 10, width = 24, grow = 1, rows = {},
+		columns = { { title = "Detail", width = 9 }, { title = "" } } })
+end
+
+-- The chosen item's details, and beside them its model and the button that finds what goes
+-- with it.
+local function detail_row(slot)
+	if not MODELS then
+		return details(slot)
+	end
+	local side = model_side()
+	local model = node(ui.model, "model_" .. slot, { text = "Choose an item" })
+	model.width, model.height = side, side
+	local button = node(ui.button, "match_" .. slot, { text = "Match colors", enabled = false,
+		tooltip = "Find the armor and clothing that go with this one" })
+	if slot == "find" then
+		button = ui.row({ button, node(ui.canvas, "swatch", { width = 14, height = 14, draw = {} }) })
+	end
+	return ui.row({
+		details(slot),
+		ui.column({ model, button }),
+	})
+end
+
+-- A line of status: one line when there is little to say, more as there is more (scrolled past
+-- four).
+local STATUS_WIDTH = 60
+local function status_box(id)
+	return node(ui.textbox, id, { value = "", height = 1, width = 40 })
+end
+
+local function status(id, first, rest)
+	local text = first
+	if rest ~= nil and rest ~= "" then
+		text = text .. "\n" .. rest
+	end
+	local lines = 0
+	for line in string.gmatch(text, "[^\n]+") do
+		lines = lines + math.max(1, #I.wrap(line, STATUS_WIDTH))
+	end
+	at(id).value = text
+	at(id).height = math.clamp(lines, 1, 4)
+end
+
+local function people_page()
+	return of(ui.group, { title = "Browse" },
+		ui.row({
+			node(ui.list, "people", { rows = {}, height = 12, width = 22,
+				columns = { { title = "Character", width = 12 }, { title = "Items", width = 5 } } }),
+			node(ui.list, "things", { rows = {}, height = 12, width = 38, grow = 2,
+				columns = { "Item", "Count", "Where" } }),
+		}),
+		ui.row({
+			node(ui.choice, "show", { text = "Show", options = B.SHOW, value = B.SHOW[1] }),
+			node(ui.choice, "sort", { text = "Sort", options = B.SORT, value = B.SORT[1] }),
+			node(ui.input, "filter", { text = "Filter", value = "", placeholder = "words", width = 8, grow = 1 }),
+		}),
+		status_box("browsestate"),
+		detail_row("browse"))
+end
+
+local function find_page()
+	local open = MODELS and kept("colors").value == true
+	return of(ui.group, { title = "Find" },
+		of(ui.row, {},
+			node(ui.input, "find", { text = "Find", value = "", placeholder = "epic strength", width = 12, grow = 1 }),
+			node(ui.button, "search", { text = "Search" }),
 			seeing(function()
-				return ui.list({ id = "uncompared", height = 4, rows = {},
-					columns = { "No colors recorded", "Items" } })
-			end),
-			ui.row({
-				ui.button({ id = "lognow", text = "Log this character now" }),
-				ui.button({ id = "forget", text = "Forget the one chosen" }),
-				ui.button({ id = "reread", text = "Refresh" }),
-			}),
+				return node(ui.toggle, "colors", { text = "Colors", value = false,
+					tooltip = "Search by a saved look, and choose how colors are matched" })
+			end)),
+		open and ui.row({
+			node(ui.choice, "look", { text = "Look", options = { ANY_LOOK }, value = ANY_LOOK }),
+			node(ui.input, "within", { text = "Within", value = "5", width = 4 }),
+			node(ui.choice, "how", { text = "Match", options = { "Same colors", SHARES }, value = "Same colors" }),
+		}) or nil,
+		open and ui.row({
+			node(ui.choice, "place", { text = "Worn on", options = places, value = places[1] }),
+			node(ui.input, "lookname", { text = "Name", value = "", placeholder = "GSA", width = 8, grow = 1 }),
+			node(ui.button, "savelook", { text = "Save as look", enabled = false,
+				tooltip = "Save the chosen item's colors in Tank under this name" }),
+		}) or nil,
+		status_box("found"),
+		node(ui.list, "results", { columns = { "Item", "Count", "Character", "Where" }, rows = {},
+			height = 12, width = 56, grow = 2 }),
+		detail_row("find"))
+end
+
+local function characters_page()
+	return of(ui.group, { title = "Characters" },
+		node(ui.list, "chars", { columns = { "Character", "Items", "Level", "Last recorded" }, rows = {},
+			height = 8, width = 56, grow = 1 }),
+		seeing(function()
+			return node(ui.list, "uncompared", { height = 3, width = 56, rows = {},
+				columns = { "No colors recorded", "Items" } })
+		end),
+		ui.row({
+			node(ui.button, "browsechar", { text = "Browse", tooltip = "Show this character's items" }),
+			node(ui.button, "lognow", { text = "Log now", tooltip = "Record this character now" }),
+			node(ui.button, "forget", { text = "Forget chosen" }),
+			node(ui.button, "reread", { text = "Refresh" }),
+		}))
+end
+
+local function tools_page()
+	return of(ui.group, { title = "Tools" },
+		node(ui.toggle, "Info", { text = "Say what an item is when you appraise it", value = true }),
+		node(ui.toggle, "Appraise", { text = "Appraise your gear for the log", value = true }),
+		node(ui.toggle, "AutoStack", { text = "Merge partial stacks as items come", value = false }),
+		node(ui.toggle, "AutoPack", { text = "Put items in their packs as they come", value = false }),
+		node(ui.input, "PackRules", { text = "Pack rules (words=pack, ...)", value = "", placeholder = "Scarab=2, Taper=2, Salvage=3" }),
+		node(ui.toggle, "AutoTrade", { text = "Trade at a vendor by its profile when its wares show", value = false }),
+		ui.row({
+			node(ui.button, "stack", { text = "Stack now" }),
+			node(ui.button, "pack", { text = "Pack now" }),
+			node(ui.button, "trade", { text = "Trade now" }),
 		}),
-		ui.group({
-			title = "Tools",
-			ui.toggle({ id = "Info", text = "Say what an item is when you appraise it", value = true }),
-			ui.toggle({ id = "Appraise", text = "Appraise your gear for the log", value = true }),
-			ui.toggle({ id = "AutoStack", text = "Merge partial stacks as items come", value = false }),
-			ui.toggle({ id = "AutoPack", text = "Put items in their packs as they come", value = false }),
-			ui.input({ id = "PackRules", text = "Pack rules (words=pack, ...)", value = "", placeholder = "Scarab=2, Taper=2, Salvage=3" }),
-			ui.toggle({ id = "AutoTrade", text = "Trade at a vendor by its profile when its wares show", value = false }),
-			ui.row({
-				ui.button({ id = "stack", text = "Stack now" }),
-				ui.button({ id = "pack", text = "Pack now" }),
-				ui.button({ id = "trade", text = "Trade now" }),
-			}),
-			ui.label({ id = "toolstate", text = "" }),
+		node(ui.label, "toolstate", { text = "" }))
+end
+
+local function suits_page()
+	return of(ui.group, { title = "Suits" },
+		node(ui.input, "SuitSpells", { text = "Spells", value = "", placeholder = "Strength, Invulnerability, Heavy Weapon" }),
+		ui.row({
+			node(ui.input, "SuitSet", { text = "Set", value = "", placeholder = "Defender's", width = 10, grow = 1 }),
+			node(ui.input, "SuitFrom", { text = "From", value = "", placeholder = "every character", width = 14, grow = 1 }),
 		}),
-		ui.group({
-			title = "Suits",
-			ui.input({ id = "SuitSpells", text = "Spells", value = "", placeholder = "Strength, Invulnerability, Heavy Weapon" }),
-			ui.input({ id = "SuitSet", text = "Set", value = "", placeholder = "Defender's" }),
-			ui.input({ id = "SuitFrom", text = "From (empty: every character)", value = "", placeholder = "Alice, Bob" }),
-			ui.row({
-				ui.button({ id = "build", text = "Build" }),
-				ui.button({ id = "suitwear", text = "Put on what is yours" }),
-				ui.button({ id = "lock", text = "Lock the piece chosen" }),
-				ui.button({ id = "unlockall", text = "Unlock all" }),
-			}),
-			status_labels("suitstate"),
-			ui.list({ id = "suits", columns = { "Suit", "What it holds" }, rows = {}, height = 5 }),
-			beside(suit_pieces, "suits"),
-			details("suits"),
+		ui.row({
+			node(ui.button, "build", { text = "Build" }),
+			node(ui.button, "suitwear", { text = "Put on yours", tooltip = "Put on the pieces this character holds" }),
+			node(ui.button, "lock", { text = "Lock chosen", tooltip = "Keep the chosen piece in every suit" }),
+			node(ui.button, "unlockall", { text = "Unlock all" }),
 		}),
-		gear_page,
-	}),
-})
+		status_box("suitstate"),
+		ui.row({
+			node(ui.list, "suits", { columns = { { title = "Suit", width = 4 }, "What it holds" }, rows = {},
+				height = 8, width = 22, grow = 1 }),
+			node(ui.list, "suitpieces", { columns = { { title = "Where", width = 9 }, "Item",
+				{ title = "Character", width = 9 } }, rows = {}, height = 8, width = 36, grow = 2 }),
+		}),
+		detail_row("suits"))
+end
+
+local function gear_page()
+	return of(ui.group, { title = "Gear" },
+		of(ui.row, {},
+			node(ui.list, "gear", { columns = { { title = "Set", width = 9 }, "Items" }, rows = {},
+				height = 8, width = 28, grow = 2 }),
+			seeing(function()
+				return node(ui.list, "gearpieces", { columns = { "Piece" }, rows = {}, height = 8, width = 28,
+					grow = 1 })
+			end)),
+		seeing(function()
+			return detail_row("gear")
+		end),
+		ui.row({
+			node(ui.input, "gearname", { text = "Name", value = "", placeholder = "melee", width = 8, grow = 1 }),
+			node(ui.button, "gearsave", { text = "Keep worn", tooltip = "Keep what you wear as a set of this name" }),
+			node(ui.button, "gearwear", { text = "Put it on" }),
+			node(ui.button, "gearremove", { text = "Remove" }),
+		}))
+end
+
+-- The pages, by the number of each.
+local BROWSE, FIND = 1, 2
+
+declare = function()
+	stale, present = false, {}
+	win = ui.window({
+		id = "main",
+		title = "Inventory",
+		width = USUAL_W,
+		height = USUAL_H,
+		min_width = LEAST_W,
+		min_height = LEAST_H,
+		resizable = true,
+		auto_open = false,
+		ui.row({
+			node(ui.toggle, "AutoScan", { text = "Auto scan: On", value = true }),
+			node(ui.button, "scan", { text = "Scan now" }),
+		}),
+		node(function(props)
+			table.insert(props, people_page())
+			table.insert(props, find_page())
+			table.insert(props, characters_page())
+			table.insert(props, tools_page())
+			table.insert(props, suits_page())
+			table.insert(props, gear_page())
+			return ui.tabs(props)
+		end, "tabs", { selected = BROWSE }),
+	})
+end
+declare()
 win:close()
 
 -- The item chosen on each page that shows one: { character, item } (the item as logged).
 local chosen = {}
+-- Which item each page's details are of.
+local detailed = {}
 
 -- The page's chosen item: its model beside the list, and the buttons that act on it.
 local function choose(slot, found)
@@ -308,37 +495,197 @@ local function choose(slot, found)
 	-- Without models the Gear page lists no pieces, and has no details.
 	if MODELS or slot ~= "gear" then
 		local item = found and found.item
-		win:get("detail_" .. slot).rows = item
-			and I.rows(item, found.character, item.w ~= nil and where_text(item.w) or nil) or {}
+		local which = item and (found.character .. "\n" .. tostring(item.id)) or ""
+		set_rows("detail_" .. slot, item
+			and I.rows(item, found.character, item.w ~= nil and where_text(item.w) or nil, detail_width()) or {},
+			which ~= detailed[slot])
+		detailed[slot] = which
 	end
 	if not MODELS then
 		return
 	end
-	local node = win:get("model_" .. slot)
+	local model = at("model_" .. slot)
 	local item = found and get("Models") and found.item or nil
-	node.look = item and K.decode(item.lk) or nil
-	node.text = (item and item.lk == nil) and "Scan this character to see its model" or ""
-	win:get("match_" .. slot).enabled = found ~= nil
+	model.look = item and K.decode(item.lk) or nil
+	-- A box with nothing to say would take no room.
+	model.text = not get("Models") and "Models are off" or item == nil and "Choose an item"
+		or item.lk == nil and "Scan this character to see its model" or ""
+	at("match_" .. slot).enabled = found ~= nil
 	if slot == "find" then
-		win:get("savelook").enabled = found ~= nil and (K.dyes(found.item.lk) or "") ~= ""
-		win:get("swatch").draw = found and found.color
+		at("savelook").enabled = found ~= nil and (K.dyes(found.item.lk) or "") ~= ""
+		at("swatch").draw = found and found.color
 			and { { op = "rect", x = 0, y = 0, w = 14, h = 14, color = "#" .. found.color, fill = true } } or {}
 	end
 end
 
--- Say `first`, then `rest`, in the status labels `id`, cutting off what they cannot hold.
-local function status(id, first, rest)
-	local lines = I.wrap(first, STATUS_WIDTH)
-	for _, line in ipairs(I.wrap(rest or "", STATUS_WIDTH)) do
-		table.insert(lines, line)
+---------------------------------------------------------------------------------------------------
+-- The Browse page.
+
+-- Whose items are shown (nil: the one being played), and the rows' entries.
+local browse_who = nil
+local browse_rows = {}
+-- The characters the left list names, its first row Everyone (false).
+local browse_people = {}
+-- What the item list was last filled for: a change of it reads the list from the top.
+local browse_view = nil
+-- The item chosen, by character and id.
+local browse_key = nil
+-- Counts up as a newer list is wanted.
+local browse_wanted = 0
+
+local function entry_key(e)
+	return e.character .. "\n" .. tostring(e.item.id)
+end
+
+-- The characters as listed: the one being played, then by name.
+local function by_playing(sums)
+	local me = string.lower(game.player.name or "")
+	table.sort(sums, function(a, b)
+		local x, y = string.lower(a.name), string.lower(b.name)
+		if (x == me) ~= (y == me) then
+			return x == me
+		end
+		return x < y
+	end)
+	return sums
+end
+
+local function when(t)
+	return t and os.date("%Y-%m-%d %H:%M", t) or "never"
+end
+
+-- Fill the Browse page (inside a task).
+local function fill_browse(mine)
+	local function old()
+		return mine ~= browse_wanted
 	end
-	local most = STATUS_LINES[id]
-	if #lines > most then
-		lines[most] = string.sub(lines[most], 1, STATUS_WIDTH - 3) .. "..."
+	L.wait()
+	if old() then
+		return
 	end
-	for i = 1, most do
-		win:get(id .. i).text = lines[i] or ""
+	local sums = by_playing(L.summaries())
+	local me = game.player.name or ""
+	local total, listed_names = 0, {}
+	for _, c in ipairs(sums) do
+		total = total + (c.items or 0)
+		listed_names[c.name] = c
 	end
+	local who = browse_who
+	-- A forgotten character gives way to the one being played.
+	if who ~= nil and who ~= B.EVERYONE and listed_names[who] == nil then
+		who, browse_who = nil, nil
+	end
+	if who == nil then
+		who = me
+		for _, c in ipairs(sums) do
+			if string.lower(c.name) == string.lower(me) then
+				who = c.name
+			end
+		end
+	end
+	local everyone = who == B.EVERYONE
+
+	local people, people_rows = { false }, { { "Everyone", total } }
+	local marked = everyone and 1 or nil
+	for _, c in ipairs(sums) do
+		table.insert(people, c.name)
+		table.insert(people_rows, { c.name, c.items or 0 })
+		if c.name == who then
+			marked = #people
+		end
+	end
+	browse_people = people
+
+	local names = {}
+	if everyone then
+		for _, c in ipairs(sums) do
+			table.insert(names, c.name)
+		end
+	elseif listed_names[who] ~= nil then
+		names = { who }
+	end
+	local show, sort, filter = at("show").value, at("sort").value, at("filter").value or ""
+	local items = #names > 0 and B.items(names, sort, old) or {}
+	if items == nil or old() then
+		return
+	end
+	local found = B.narrow(items, show, filter, I.set_name, old)
+	if found == nil or old() then
+		return
+	end
+	local rows = {}
+	for i = 1, math.min(#found, MOST_ROWS) do
+		local e = found[i]
+		local r = e.item
+		rows[i] = { r.n, r.k or 1, where_text(r.w), everyone and e.character or nil }
+	end
+	rows = fitting(rows)
+
+	-- Writing what is shown in a frame of its own, and the window declared once for all of it,
+	-- is far cheaper than a write at a time (each is checked against the window's whole text).
+	task.sleep(0)
+	if old() then
+		return
+	end
+	redeclare()
+	set_rows("people", people_rows)
+	at("people").selected = marked
+	local view = table.concat({ who, show, sort, filter }, "\n")
+	local fresh = view ~= browse_view
+	browse_view = view
+	at("things").columns = everyone
+		and { { title = "Item", min_width = 8 }, { title = "Count", width = 5 }, { title = "Where", width = 9 },
+			{ title = "Character", width = 10 } }
+		or { { title = "Item", min_width = 8 }, { title = "Count", width = 5 }, { title = "Where", width = 9 } }
+	-- The item chosen stays chosen while it is listed at all.
+	local selected, still = nil, nil
+	for i, e in ipairs(found) do
+		if entry_key(e) == browse_key then
+			still = e
+			selected = i <= #rows and i or nil
+			break
+		end
+	end
+	browse_rows = found
+	at("things").selected = selected
+	set_rows("things", rows, fresh)
+	if still == nil then
+		browse_key = nil
+	end
+	choose("browse", still and { character = still.character, item = still.item })
+
+	local line
+	if everyone then
+		local oldest = nil
+		for _, c in ipairs(sums) do
+			if oldest == nil or (c.at or 0) < (oldest.at or 0) then
+				oldest = c
+			end
+		end
+		line = oldest == nil and "No character is recorded yet."
+			or string.format("%d characters. Oldest list: %s, recorded %s.", #sums, oldest.name, when(oldest.at))
+	elseif listed_names[who] == nil then
+		line = who == "" and "No character is recorded yet." or (who .. " has not been recorded yet: Scan now.")
+	else
+		line = string.format("%s: recorded %s.", who, when(listed_names[who].at))
+	end
+	local more = ""
+	if #found > #rows then
+		more = string.format("Showing %d of %d: %d more are hidden. Type in Filter to narrow.", #rows, #found,
+			#found - #rows)
+	elseif #found < #items then
+		more = string.format("%d of %d shown.", #found, #items)
+	elseif #found == 0 and listed_names[who] ~= nil then
+		more = "No items."
+	end
+	status("browsestate", line, more)
+end
+
+-- Filled whether the window is up or not: the host opens one that was open again on a reload,
+-- and says nothing of it.
+local function browse()
+	browse_wanted = browse_wanted + 1
+	task.spawn(fill_browse, browse_wanted)
 end
 
 local results = {}
@@ -346,21 +693,28 @@ local chosen_char = nil
 -- The characters the Characters page lists.
 local listed = ""
 
+-- What a list of `all` showing `shown` of them leaves unsaid.
+local function hidden_text(all, shown)
+	if all <= shown then
+		return ""
+	end
+	return string.format("Showing %d of %d: %d more are hidden. Add words to narrow.", shown, all, all - shown)
+end
+
 local function show_results(text)
 	L.wait()
 	results = L.find(text, I.set_name)
 	local rows = {}
-	for i, f in ipairs(results) do
-		if i > 500 then
-			break
-		end
-		table.insert(rows, { f.item.n, f.item.k or 1, f.character, where_text(f.item.w) })
+	for i = 1, math.min(#results, MOST_ROWS) do
+		local f = results[i]
+		rows[i] = { f.item.n, f.item.k or 1, f.character, where_text(f.item.w) }
 	end
-	local list = win:get("results")
-	list.columns = { "Item", "Count", "Character", "Where" }
-	list.rows = rows
-	list.selected = nil
-	status("found", string.format("%d found in %d characters' logs.", #results, #L.characters()))
+	rows = fitting(rows)
+	at("results").columns = { "Item", "Count", "Character", "Where" }
+	at("results").selected = nil
+	set_rows("results", rows, true)
+	status("found", string.format("%d found in %d characters' logs.", #results, #L.characters()),
+		hidden_text(#results, #rows))
 	choose("find", nil)
 	return results
 end
@@ -378,27 +732,24 @@ local function hear_looks()
 	if table.concat(names, "\n") ~= table.concat(look_names, "\n") then
 		look_names = names
 		local options = { ANY_LOOK }
+		local was, now = at("look").value, ANY_LOOK
 		for _, n in ipairs(names) do
 			table.insert(options, n)
-		end
-		local node = win:get("look")
-		local was = node.value
-		node.options = options
-		node.value = ANY_LOOK
-		for _, n in ipairs(names) do
 			if n == was then
-				node.value = n
+				now = n
 			end
 		end
+		at("look").options = options
+		at("look").value = now
 	end
 end
 
 local function typed_within()
-	return math.max(0, tonumber(win:get("within").value) or M.WITHIN)
+	return math.max(0, tonumber(at("within").value) or M.WITHIN)
 end
 
 local function chosen_place()
-	local name = win:get("place").value
+	local name = at("place").value
 	for _, p in ipairs(M.PLACES) do
 		if p[2] == name then
 			return p[1]
@@ -411,34 +762,33 @@ end
 local function show_matches(found, skipped, what, within, shares)
 	results = found
 	local rows = {}
-	for i, f in ipairs(results) do
-		if i > 500 then
-			break
-		end
+	for i = 1, math.min(#results, MOST_ROWS) do
+		local f = results[i]
 		local row = { f.item.n, f.character, Suits.place_names(f.item.loc or 0), string.format("%.1f", f.distance) }
 		if shares then
 			table.insert(row, f.color and ("#" .. f.color) or "")
 		end
-		table.insert(rows, row)
+		rows[i] = row
 	end
+	rows = fitting(rows)
 	local columns = { "Item", "Character", "Worn on", "Distance" }
 	if shares then
 		table.insert(columns, "Shared")
 	end
-	local list = win:get("results")
-	list.columns = columns
-	list.rows = rows
-	list.selected = nil
+	at("results").columns = columns
+	at("results").selected = nil
+	set_rows("results", rows, true)
 	local line = string.format("%d match %s within %g.", #found, what, within)
 	local missed = M.skipped_text(skipped)
-	status("found", line, missed)
+	local hidden = hidden_text(#found, #rows)
+	status("found", line, hidden == "" and missed or (missed == "" and hidden or (hidden .. "\n" .. missed)))
 	if MODELS then
 		-- Every character with items not compared, on the Characters page.
 		local all = {}
 		for _, s in ipairs(skipped) do
 			table.insert(all, { s.name, s.count })
 		end
-		win:get("uncompared").rows = all
+		set_rows("uncompared", all)
 	end
 	choose("find", nil)
 	if missed ~= "" then
@@ -451,7 +801,7 @@ local function say_matches(line, found)
 	say("%s", line)
 	for i, f in ipairs(found) do
 		if i > 20 then
-			say("... and %d more (the window lists them all)", #found - 20)
+			say("... and %d more", #found - 20)
 			break
 		end
 		say("%.1f  %s (%s, %s)", f.distance, f.item.n, f.character, where_text(f.item.w))
@@ -498,9 +848,9 @@ local function match_button(slot)
 	if f == nil then
 		return
 	end
-	local opt = { within = typed_within(), words = win:get("find").value, place = chosen_place(),
-		how = win:get("how").value == SHARES and "shares" or "same" }
-	win:get("tabs").selected = 1
+	local opt = { within = typed_within(), words = at("find").value, place = chosen_place(),
+		how = at("how").value == SHARES and "shares" or "same" }
+	at("tabs").selected = FIND
 	status("found", "Matching...")
 	task.spawn(function()
 		search_item(f.character, f.item, opt)
@@ -511,7 +861,7 @@ end
 -- counts as the player's.
 local function save_look()
 	local f = chosen.find
-	local name = string.match(win:get("lookname").value or "", "^%s*(.-)%s*$")
+	local name = string.match(at("lookname").value or "", "^%s*(.-)%s*$")
 	local look = f and K.decode(f.item.lk)
 	if look == nil or name == "" then
 		status("found", "Choose an item and type a name for the look.")
@@ -529,21 +879,21 @@ end
 refresh = function()
 	local s = settings()
 	for _, k in ipairs({ "Info", "Appraise", "AutoStack", "AutoPack", "PackRules", "AutoTrade", "SuitSet", "SuitSpells", "SuitFrom" }) do
-		win:get(k).value = s[k]
+		at(k).value = s[k]
 	end
-	win:get("AutoScan").value = s.AutoScan
-	win:get("AutoScan").text = "Auto scan: " .. (s.AutoScan and "On" or "Off")
+	at("AutoScan").value = s.AutoScan
+	at("AutoScan").text = "Auto scan: " .. (s.AutoScan and "On" or "Off")
 	local rows, names = {}, {}
 	for _, c in ipairs(L.summaries()) do
 		table.insert(names, c.name)
 		table.insert(rows, { c.name, c.items or 0, c.level or "", c.at and os.date("%Y-%m-%d %H:%M", c.at) or "" })
 	end
-	win:get("chars").rows = rows
+	set_rows("chars", rows)
 	-- Rows that moved leave nothing chosen.
 	names = table.concat(names, "\n")
 	if names ~= listed then
 		listed, chosen_char = names, nil
-		win:get("chars").selected = nil
+		at("chars").selected = nil
 	end
 	local gear = {}
 	for _, name in ipairs(T.set_names()) do
@@ -553,13 +903,14 @@ refresh = function()
 		end
 		table.insert(gear, { name, table.concat(names, ", ") })
 	end
-	win:get("gear").rows = gear
+	set_rows("gear", gear)
 	if MODELS then
 		-- Turned off or on, the chosen items show their models or not.
 		for _, slot in ipairs({ "find", "suits", "gear" }) do
 			choose(slot, chosen[slot])
 		end
 	end
+	browse()
 end
 
 -- The set chosen on the Gear page: its pieces listed.
@@ -573,8 +924,8 @@ local function show_gear(name)
 	for _, it in ipairs(gear_set) do
 		table.insert(rows, { it.name })
 	end
-	win:get("gearpieces").rows = rows
-	win:get("gearpieces").selected = nil
+	at("gearpieces").selected = nil
+	set_rows("gearpieces", rows, true)
 	choose("gear", nil)
 end
 
@@ -612,6 +963,8 @@ end
 
 -- The suits found last, best first; the one chosen in the window; its piece chosen.
 local suits, chosen_suit, chosen_piece = {}, nil, nil
+-- The set the suits were built for, by name.
+local suits_set = nil
 
 -- The pieces locked into every suit, by key ("<character>:<item id>").
 local function locks()
@@ -628,7 +981,8 @@ local function show_suit(n)
 		local c = p.candidate
 		table.insert(rows, { Suits.place_names(p.place), c.item.n .. (locks()[c.key] and " (locked)" or ""), c.owner })
 	end
-	win:get("suitpieces").rows = rows
+	at("suitpieces").selected = nil
+	set_rows("suitpieces", rows, true)
 end
 
 -- Build the best suits by the settings (inside a task); answers the lines to say.
@@ -657,7 +1011,9 @@ local function build()
 	for i, suit in ipairs(suits) do
 		table.insert(rows, { i, Suits.summary(suit, set_name) })
 	end
-	win:get("suits").rows = rows
+	suits_set = set_name
+	at("suits").selected = #suits > 0 and 1 or nil
+	set_rows("suits", rows, true)
 	show_suit(#suits > 0 and 1 or nil)
 	local lines = { string.format("%d pieces from %d characters; %d suits tried%s", #cands, #records, tried,
 		stopped and " (the limit; the best found so far)" or "") }
@@ -916,7 +1272,29 @@ local function reread()
 	refresh()
 end
 
+-- The size the player left the window at, which the host gives it again.
+local function sized(w, h)
+	if type(w) ~= "number" or type(h) ~= "number" or (w == size.w and h == size.h) then
+		return
+	end
+	size.w, size.h = w, h
+	redeclare()
+	for slot, found in pairs(chosen) do
+		choose(slot, found)
+	end
+end
+
+on("ui.resized", function(e)
+	if e.window == "main" then
+		store.character.inv_window = { w = e.width, h = e.height }
+		sized(e.width, e.height)
+	end
+end)
+
 on("context.begin", function()
+	local was = store.character.inv_window or {}
+	sized(was.w or USUAL_W, was.h or USUAL_H)
+	browse_who, browse_key = nil, nil
 	drop_scan()
 	tries = {}
 	local none = L.enter()
@@ -1037,12 +1415,26 @@ on("commerce.vendor_opened", function()
 	end
 end)
 
+-- A node's id as the plugin knows it, without the number of the list's filling.
+local function plain(id)
+	return (string.match(id or "", "^[^~]*"))
+end
+
 on("ui.changed", function(e)
-	if e.window == "main" and setting_name(e.id) ~= nil then
-		print(set(e.id, e.value))
-		if e.id == "AutoStack" and e.value then
+	if e.window ~= "main" then
+		return
+	end
+	local id = plain(e.id)
+	kept(id).value = e.value
+	if id == "colors" then
+		redeclare()
+	elseif id == "show" or id == "sort" or id == "filter" then
+		browse()
+	elseif setting_name(id) ~= nil then
+		print(set(id, e.value))
+		if id == "AutoStack" and e.value then
 			stack_wanted = true
-		elseif e.id == "AutoPack" and e.value then
+		elseif id == "AutoPack" and e.value then
 			pack_wanted = true
 		end
 	end
@@ -1052,23 +1444,40 @@ on("ui.selected", function(e)
 	if e.window ~= "main" or e.rows == nil then
 		return
 	end
-	if e.id == "results" then
-		local f = results[e.rows[1]]
-		choose("find", f)
-	elseif e.id == "gearpieces" then
-		choose_piece(e.rows[1])
-	elseif e.id == "chars" then
-		chosen_char = L.characters()[e.rows[1]]
-	elseif e.id == "gear" then
-		local name = T.set_names()[e.rows[1]]
+	local id, row = plain(e.id), e.rows[1]
+	kept(id).selected = row
+	if id == "results" then
+		choose("find", results[row])
+	elseif id == "things" then
+		local found = browse_rows[row]
+		browse_key = found and entry_key(found) or nil
+		choose("browse", found and { character = found.character, item = found.item })
+	elseif id == "people" then
+		local name = browse_people[row]
+		if name ~= nil then
+			browse_who = name or B.EVERYONE
+			browse_key = nil
+			choose("browse", nil)
+			browse()
+		end
+	elseif id == "gearpieces" then
+		choose_piece(row)
+	elseif id == "chars" then
+		chosen_char = L.characters()[row]
+	elseif id == "gear" then
+		local name = T.set_names()[row]
 		if name then
-			win:get("gearname").value = name
+			at("gearname").value = name
 			show_gear(name)
 		end
-	elseif e.id == "suits" then
-		show_suit(e.rows[1])
-	elseif e.id == "suitpieces" then
-		chosen_piece = e.rows[1]
+	elseif id == "suits" then
+		show_suit(row)
+		local suit = suits[row]
+		if suit ~= nil then
+			status("suitstate", Suits.summary(suit, suits_set))
+		end
+	elseif id == "suitpieces" then
+		chosen_piece = row
 		local suit = chosen_suit and suits[chosen_suit]
 		local p = suit and suit.pieces[chosen_piece]
 		choose("suits", p and { character = p.candidate.owner, item = p.candidate.item })
@@ -1080,8 +1489,9 @@ on("ui.clicked", function(e)
 		return
 	end
 	if e.id == "search" then
-		local text = win:get("find").value
-		local look = MODELS and win:get("look").value or ANY_LOOK
+		local text = at("find").value or ""
+		-- A look searches only while its choice shows.
+		local look = MODELS and at("colors").value and at("look").value or ANY_LOOK
 		if look ~= ANY_LOOK then
 			local within = typed_within()
 			status("found", "Matching...")
@@ -1093,6 +1503,13 @@ on("ui.clicked", function(e)
 				show_results(text)
 			end)
 		end
+	elseif e.id == "match_browse" then
+		match_button("browse")
+	elseif e.id == "browsechar" and chosen_char ~= nil then
+		browse_who, browse_key = chosen_char, nil
+		choose("browse", nil)
+		at("tabs").selected = BROWSE
+		browse()
 	elseif e.id == "match_find" then
 		match_button("find")
 	elseif e.id == "match_suits" then
@@ -1116,15 +1533,15 @@ on("ui.clicked", function(e)
 	elseif e.id == "trade" then
 		trade_wanted = true
 	elseif e.id == "gearsave" then
-		say("%s", T.save_set(win:get("gearname").value))
+		say("%s", T.save_set(at("gearname").value))
 		refresh()
 	elseif e.id == "gearwear" then
-		local name = win:get("gearname").value
+		local name = at("gearname").value
 		task.spawn(function()
 			say("%s", T.wear_set(name))
 		end)
 	elseif e.id == "gearremove" then
-		say("%s", T.remove_set(win:get("gearname").value))
+		say("%s", T.remove_set(at("gearname").value))
 		refresh()
 	elseif e.id == "build" then
 		status("suitstate", "Building...")
@@ -1168,6 +1585,24 @@ local function within_of(text)
 	return string.match(before, "^%s*(.-)$"), tonumber(n) or M.WITHIN
 end
 
+-- /inv browse <name> (inside a task).
+local function browse_to(name)
+	L.wait()
+	local want = string.lower(name)
+	local who = want == "everyone" and B.EVERYONE or nil
+	for _, n in ipairs(L.characters()) do
+		if string.lower(n) == want then
+			who = n
+		end
+	end
+	if who == nil then
+		return say("no log of %s", name)
+	end
+	browse_who, browse_key = who, nil
+	choose("browse", nil)
+	browse()
+end
+
 local function look_command(args)
 	if not MODELS then
 		return say("this client cannot compare colors")
@@ -1201,14 +1636,24 @@ local function match_command(args)
 	end)
 end
 
-local USAGE = "/inv [look [<name> [within <n>]] | match [within <n>] | find <words> | scan | log | auto [on|off] | refresh | chars | forget <character> | info <item> | stack | pack | trade | gear [save|wear|remove <name>] | suit [lock|unlock <words> | wear [n]] | set <setting> <value> | settings]"
+local USAGE = "/inv [browse [<character>|everyone] | look [<name> [within <n>]] | match [within <n>] | find <words> | scan | log | auto [on|off] | refresh | chars | forget <character> | info <item> | stack | pack | trade | gear [save|wear|remove <name>] | suit [lock|unlock <words> | wear [n]] | set <setting> <value> | settings]"
 
 commands.add("inv", USAGE, function(args, words)
 	local w = string.lower(words[1] or "")
-	if w == "" then
+	if w == "" or w == "browse" then
+		at("tabs").selected = BROWSE
 		refresh()
 		win:show()
 		opened()
+		if w == "browse" then
+			local name = rest(args)
+			if name ~= nil then
+				task.spawn(function()
+					browse_to(name)
+				end)
+			end
+			return
+		end
 		task.spawn(function()
 			reread()
 			L.wait()
@@ -1225,7 +1670,7 @@ commands.add("inv", USAGE, function(args, words)
 			say("%d found", #found)
 			for i, f in ipairs(found) do
 				if i > 20 then
-					say("... and %d more (the window lists them all)", #found - 20)
+					say("... and %d more", #found - 20)
 					break
 				end
 				say("%s: %s%s (%s)", f.character, f.item.n, (f.item.k or 1) > 1 and (" x" .. f.item.k) or "", where_text(f.item.w))

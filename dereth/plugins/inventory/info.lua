@@ -162,10 +162,10 @@ end
 
 -- The rows of a details list, { name, value }: an item held by `character` at `where`, one fact a
 -- row and one spell a row, a long value over several.
-function I.rows(r, character, where, skills)
+function I.rows(r, character, where, width, skills)
 	local f, rows = I.facts(r, skills), {}
 	local function add(name, value)
-		for i, line in ipairs(I.wrap(value or "", ROW)) do
+		for i, line in ipairs(I.wrap(value or "", width or ROW)) do
 			table.insert(rows, { i == 1 and name or "", line })
 		end
 	end
