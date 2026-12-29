@@ -3581,6 +3581,12 @@ impl PluginRun {
         self.frame();
     }
 
+    /// The scripted character goes into portal space and does not arrive, and a frame run.
+    pub fn enter_portal_space(&mut self) {
+        self.session.portal_space = true;
+        self.frame();
+    }
+
     /// The player works a movement key (the hook hears it at the next frame), and the frame runs.
     pub fn player_moves(&mut self) {
         self.player_moves = true;

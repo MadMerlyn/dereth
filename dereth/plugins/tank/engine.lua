@@ -3694,9 +3694,18 @@ function E.restock(reason, spell)
 	return true
 end
 
+-- Whether the character is in portal space (between a teleport's start and its arrival).
+local function teleporting()
+	local info = session.info()
+	return info ~= nil and info.portal_space == true
+end
+
 -- One leg of the route: on to the current waypoint, stopping for anything more pressing.
 local function interrupt_nav()
 	if dead_at or E.btrip or E.trip or (E.hunt_due and E.hunt) then return true end
+	-- A walk ends in portal space; where it comes out is judged before the dungeon check.
+	if teleporting() then return true end
+	E.arrived()
 	if E.route and E.route.dungeon and patrol.block(game.player.position) ~= E.route.dungeon then
 		E.stop(E.left_dungeon())
 		return true
@@ -3742,22 +3751,54 @@ local function waypoint_object(p, class, within)
 	return game.world:first(filter)
 end
 
--- Whether the character is in portal space (between a teleport's start and its arrival).
-local function teleporting()
-	local info = session.info()
-	return info ~= nil and info.portal_space == true
-end
-
 -- The way into each dungeon the character went into from beside a portal, by landblock: the
 -- portal it stood at as portal space began. A portal used by hand or walked into may be one no
 -- journey has learned, and a journey back into the dungeon then goes in by it.
 E.entrances = {}
-task.every(500, function()
-	if teleporting() then
-		if not E.entry_teleport and E.taken_elsewhere() then E.leave_route() end
-		E.entry_teleport = true
+
+-- How long a dungeon patrol waits to learn where a teleport comes out.
+local ARRIVAL_WAIT = 60
+
+-- A teleport that was none of the Tank's doing, taken on a dungeon patrol, is judged on arrival:
+-- in the patrol's own dungeon (a trap, a portal between its rooms) the patrol goes on, from the
+-- nearest waypoint; anywhere else the character was taken elsewhere. `E.pending_arrival` is when
+-- it began.
+function E.arrived()
+	if not E.pending_arrival then return end
+	local p = game.player.position
+	local waited = teleporting() or not p
+	if waited and os.clock() - E.pending_arrival < ARRIVAL_WAIT then return end
+	E.pending_arrival = nil
+	-- Stopped or died meanwhile: what becomes of the route is theirs to say.
+	if not E.taken_elsewhere() then return end
+	local r = E.route
+	if waited or not r or not r.dungeon or patrol.block(p) ~= r.dungeon then
+		E.leave_route()
 		return
 	end
+	E.retreat.clear()
+	r.ahead, r.guard, r.planned_note = nil, nil, nil
+	-- Not begun yet (or being mapped again): it starts from the nearest waypoint anyway.
+	if not r.at then return end
+	r.at = patrol.rejoin(r, p) or E.nearest_point() or r.at
+	E.note("teleported within the dungeon: carrying on the patrol from waypoint %d", r.at)
+end
+
+task.every(500, function()
+	if teleporting() then
+		if not E.entry_teleport and E.taken_elsewhere() then
+			if E.route and E.route.dungeon then
+				E.pending_arrival = os.clock()
+				nav.stop()
+			else
+				E.leave_route()
+			end
+		end
+		E.entry_teleport = true
+		E.arrived()
+		return
+	end
+	E.arrived()
 	local p = game.player.position
 	if not p then return end
 	if E.entry_teleport then
@@ -3920,8 +3961,9 @@ end
 -- step).
 local portal_tries = 0
 local function at_waypoint(r, p)
-	-- What a waypoint asks may teleport: a typed recall, a portal, an NPC.
-	E.own_teleport = os.clock() + 30
+	-- What a waypoint asks may teleport: a typed recall, a portal, an NPC. A patrol's plain point
+	-- asks nothing, so a teleport after one is a trap or the player's doing.
+	if p.kind ~= "point" or not r.dungeon then E.own_teleport = os.clock() + 30 end
 	if p.kind == "chat" and p.text then
 		-- A VTank command is answered as the meta's are; anything else is typed.
 		if not (E.command ~= nil and E.command(p.text)) then
@@ -5935,6 +5977,7 @@ local function tick()
 		give_in(why, true)
 		return
 	end
+	E.arrived()
 	local mapped = E.route and E.route.dungeon
 	local outside = mapped and patrol.block(game.player.position) ~= mapped
 	if dead_at ~= nil then
@@ -6334,7 +6377,7 @@ function E.start(opts)
 		return
 	end
 	E.running = true
-	E.travelling, E.own_teleport = nil, nil
+	E.travelling, E.own_teleport, E.pending_arrival = nil, nil, nil
 	E.corpse_lost = nil
 	gear.remember_worn()
 	E.retreat.clear()

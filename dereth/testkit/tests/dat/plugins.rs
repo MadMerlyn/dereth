@@ -751,7 +751,9 @@ fn the_tank_maps_a_patrol_of_connected_dungeon_rooms() {
     assert!(run
         .console(ID)
         .iter()
-        .any(|l| l.contains("choose another route")));
+        .any(|l| l.contains("the patrol is for another dungeon")));
+    // The run goes on without the patrol, and mapping waits for it to stop.
+    run.type_line("/tank stop");
     run.type_line("/tank route none");
     run.place_player_at(inside);
     run.advance(0.5);
@@ -984,6 +986,51 @@ fn a_named_dungeon_hunt_buffs_before_leaving_then_returns_to_patrol_after_a_refr
 
 /// Behaviour: plugins.samples.the-tank-maps-a-patrol-of-connected-dungeon-rooms
 #[test]
+fn a_mapped_patrol_carries_on_after_a_teleport_back_to_its_entrance() {
+    use dereth_testkit::plugins::{START_EW, START_NS};
+    const ID: &str = "network.dereth.tank";
+    let (mut run, _) = mite_hole();
+    run.type_line("/tank set EnableBuffing false");
+    run.type_line("/tank hunt Mite Hole");
+    run.advance(1.0);
+    for _ in 0..60 {
+        if run.player_place().is_none() {
+            break;
+        }
+        run.advance(0.5);
+    }
+    let entrance = run.player_position().expect("in the dungeon");
+    run.advance(30.0);
+    assert_patrolling(&mut run);
+    // The entrance stands on the way out, so no waypoint is in its room.
+    run.teleport_to(entrance);
+    run.advance(1.0);
+    let lines = run.console(ID);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("carrying on the patrol from waypoint")),
+        "{lines:?}"
+    );
+    let before = run.moves().len();
+    run.advance(20.0);
+    assert!(run.moves().len() > before, "{:?}", run.console(ID));
+    assert!(run.player_place().is_none(), "{:?}", run.console(ID));
+    assert_patrolling(&mut run);
+    // Out of the dungeon it is left, as before.
+    run.teleport(START_NS, START_EW);
+    run.advance(10.0);
+    let lines = run.console(ID);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("running without the route")),
+        "{lines:?}"
+    );
+}
+
+/// Behaviour: plugins.samples.the-tank-maps-a-patrol-of-connected-dungeon-rooms
+#[test]
 fn a_mapped_hunt_returns_after_a_death_only_when_recovery_is_enabled() {
     use dereth_rules::weenie::{bitfield, item_type};
     use dereth_testkit::plugins::{ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS};
@@ -1060,7 +1107,7 @@ fn a_mapped_hunt_returns_after_a_death_only_when_recovery_is_enabled() {
             assert!(
                 run.console(ID)
                     .iter()
-                    .any(|l| l.contains("left the mapped dungeon")),
+                    .any(|l| l.contains("taken elsewhere by a portal or recall")),
                 "{:?}",
                 run.console(ID)
             );

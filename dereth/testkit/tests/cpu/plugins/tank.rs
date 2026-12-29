@@ -773,6 +773,112 @@ fn a_tank_taken_elsewhere_by_the_players_portal_does_not_journey_back() {
     );
 }
 
+#[test]
+fn a_patrol_survives_a_teleport_within_its_dungeon_and_is_left_by_one_out_of_it() {
+    use dereth_plugin_api::Value;
+    use dereth_plugin_host::PluginFiles;
+    let route = [
+        "uTank2 NAV 1.2",
+        "1",
+        "2",
+        "0",
+        "33.8",
+        "42.2",
+        "0",
+        "0",
+        "0",
+        "33.8",
+        "42.3",
+        "0",
+        "0",
+        "# Dereth cells 01EF 03DD03DE",
+    ]
+    .join("\r\n");
+    // Inside the dungeon, `north` map units from the first waypoint.
+    let inside = |cell: u32, north: f64| {
+        dereth_plugin_host::places::from_value(
+            &Value::map()
+                .with("cell", cell)
+                .with("x", (33.8 + 101.9) * 240.0 - 192.0)
+                .with("y", (42.2 + north + 101.9) * 240.0 - 239.0 * 192.0)
+                .with("z", 0.0),
+        )
+        .expect("inside")
+    };
+    let files = SharedFiles::default();
+    let mut put = files.clone();
+    put.write(TANK, "routes/below.nav", route.as_bytes())
+        .expect("in memory");
+    let mut run = tank_in(PluginRun::new(), &files, Vec::new());
+    run.place_player_at(inside(0x01EF_03DD, 0.0));
+    hunt(&mut run, &["/tank set Route below.nav"], 3.0);
+    // A trap: elsewhere in the same dungeon, beside the second waypoint.
+    let before = run.moves().len();
+    run.teleport_to(inside(0x01EF_03DE, 0.09));
+    run.advance(10.0);
+    let console = run.console(TANK);
+    assert!(!logged(&run, "running without"), "{console:#?}");
+    assert!(!logged(&run, "left the mapped dungeon"), "{console:#?}");
+    assert!(
+        logged(&run, "carrying on the patrol from waypoint 2"),
+        "{console:#?}"
+    );
+    assert!(run.moves().len() > before, "{console:#?}");
+    // Out of the dungeon: the patrol is left, and the run goes on where it lands.
+    run.teleport(10.0, 10.0);
+    run.advance(10.0);
+    let console = run.console(TANK);
+    assert!(logged(&run, "running without the route"), "{console:#?}");
+    assert!(!logged(&run, "left the mapped dungeon"), "{console:#?}");
+}
+
+#[test]
+fn a_patrol_does_not_wait_for_ever_for_a_teleport_to_end() {
+    use dereth_plugin_api::Value;
+    use dereth_plugin_host::PluginFiles;
+    let route = [
+        "uTank2 NAV 1.2",
+        "1",
+        "2",
+        "0",
+        "33.8",
+        "42.2",
+        "0",
+        "0",
+        "0",
+        "33.8",
+        "42.3",
+        "0",
+        "0",
+        "# Dereth cells 01EF 03DD03DE",
+    ]
+    .join("\r\n");
+    let inside = dereth_plugin_host::places::from_value(
+        &Value::map()
+            .with("cell", 0x01EF_03DD_u32)
+            .with("x", (33.8 + 101.9) * 240.0 - 192.0)
+            .with("y", (42.2 + 101.9) * 240.0 - 239.0 * 192.0)
+            .with("z", 0.0),
+    )
+    .expect("inside");
+    let files = SharedFiles::default();
+    let mut put = files.clone();
+    put.write(TANK, "routes/below.nav", route.as_bytes())
+        .expect("in memory");
+    let mut run = tank_in(PluginRun::new(), &files, Vec::new());
+    run.place_player_at(inside);
+    hunt(&mut run, &["/tank set Route below.nav"], 3.0);
+    run.enter_portal_space();
+    run.advance(30.0);
+    assert!(!logged(&run, "running without"), "{:#?}", run.console(TANK));
+    run.advance(45.0);
+    assert!(
+        logged(&run, "running without the route"),
+        "{:#?}",
+        run.console(TANK)
+    );
+}
+
 /// A loot profile's keep-up-to rule: the Tank takes the rule's items from a corpse until the pack
 /// holds the rule's count, counting what it held before, and leaves the rest.
 fn the_tank_keeps_a_keep_up_to_rules_items_until_the_pack_holds_its_count() {
