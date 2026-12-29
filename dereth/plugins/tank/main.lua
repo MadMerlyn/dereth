@@ -4,6 +4,9 @@
 -- it has died too often, or it has run long enough.
 --
 -- /tank start | pause | stop    run the macro (or resume it), pause it keeping the run, or stop it
+-- /tank stay                    call off a way back and keep on where the character stands
+-- /tank preset unattended|keyboard [apply]   what a preset would change, or change it: what
+--                               happens after a recall, a death or a teleport
 -- /tank toggle                  run (or resume) the macro, or pause it when it runs: VTank's
 --                               Run Macro switch, for a hotkey
 -- /tank forcebuff | cancelforcebuff   cast every buff again now (VTank's Force Buff), or stop doing so
@@ -816,6 +819,7 @@ on("context.begin", function(e)
 	E.destination_error = nil
 	window.hunt_draft, window.destination, window.places = nil, nil, nil
 	bb.reset()
+	E.away.reset()
 	patrol.traps.reset()
 	fellows.clear_requests()
 	gear.clear_used()
@@ -827,7 +831,7 @@ on("context.begin", function(e)
 	-- Why the last run stopped for good (and logged out), said once at the next login.
 	local last = store.character.tank_last_stop
 	if last and last.why then
-		chat.print("[Tank] The last run stopped: " .. last.why .. ".")
+		chat.print(E.away.last_line(last))
 		store.character.tank_last_stop = nil
 	end
 	E.load_files()
@@ -1076,6 +1080,25 @@ on("ui.clicked", function(e)
 	elseif e.id == "stop" then
 		cancel_pending()
 		E.stop("stopped by you")
+	elseif e.id == "stay" then
+		E.note("%s", E.away.stay())
+	elseif e.id == "preset_unattended" or e.id == "preset_keyboard" then
+		local name = string.sub(e.id, 8)
+		local lines = E.away.changes(name)
+		E.away.preview = #lines > 0 and name or nil
+		local rows = {}
+		for _, line in ipairs(#lines > 0 and lines or { E.away.PRESET_NAMES[name] .. ": nothing to change." }) do
+			table.insert(rows, { line })
+		end
+		win:get("preset_changes").rows = rows
+		win:get("preset_apply").enabled = E.away.preview ~= nil
+		return
+	elseif e.id == "preset_apply" then
+		if E.away.preview then
+			E.away.apply(E.away.preview)
+			E.away.preview = nil
+			window.build(E)
+		end
 	elseif e.id == "pause" then
 		cancel_pending()
 		E.pause("by you")
@@ -1421,6 +1444,32 @@ local function tank_command(args, words)
 		chat.print("[Tank] " .. (canceled or "Paused."))
 	elseif w == "toggle" then
 		toggle()
+	elseif w == "stay" then
+		chat.print("[Tank] " .. E.away.stay() .. ".")
+	elseif w == "preset" then
+		local name = string.lower(words[2] or "")
+		if not E.away.PRESETS[name] then
+			chat.print("[Tank] /tank preset unattended|keyboard [apply]")
+			return
+		end
+		local lines = E.away.changes(name)
+		if #lines == 0 then
+			chat.print("[Tank] " .. E.away.PRESET_NAMES[name] .. ": nothing to change.")
+			return
+		end
+		local apply = string.lower(words[3] or "") == "apply"
+		chat.print(string.format("[Tank] %s %s:", E.away.PRESET_NAMES[name], apply and "changed" or "would change"))
+		for _, line in ipairs(lines) do
+			chat.print("[Tank]   " .. line)
+		end
+		if apply then
+			E.away.apply(name)
+			window.build(E)
+			refresh()
+		else
+			chat.print("[Tank] /tank preset " .. name .. " apply")
+		end
+		return
 	elseif w == "look" then
 		for _, line in ipairs(looks.command(E, words)) do
 			chat.print("[Tank] " .. line)
@@ -1665,7 +1714,7 @@ local function tank_command(args, words)
 		E.load_files()
 		chat.print("[Tank] " .. (w == "route" and "Route: " or "Loot profile: ") .. (name ~= "" and name or "none"))
 	else
-		chat.print("[Tank] /tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | fellow [create <name>] | join [leader|status|cancel]")
+		chat.print("[Tank] /tank start | pause | stop | stay | preset | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | fellow [create <name>] | join [leader|status|cancel]")
 	end
 	-- What a command changed shows in the window (a meta still being read, once it is read).
 	if changed == "Route" or changed == "LootProfile" then
@@ -1687,7 +1736,7 @@ local function tank_command(args, words)
 	refresh()
 end
 
-commands.add("tank", "/tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
+commands.add("tank", "/tank start | pause | stop | stay | preset unattended|keyboard [apply] | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile [check] <file> | look [save|test|list|remove] [name] | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
 
 -- A `/tank` line a meta's chat action or a route's chat waypoint types is answered as the player's
 -- would be (a line a plugin types never reaches its own command).

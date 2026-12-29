@@ -233,6 +233,15 @@ W.PAGES = {
 		{ "SellVendor", "Loot buyer", "text" },
 		{ "NoteVendor", "Note shop", "text" },
 	} },
+	{ "Leaving", {
+		{ "WhenRecalled", "When recalled out", "pick", S.CHOICES.WhenRecalled },
+		{ "WhenKilled", "When killed", "pick", S.CHOICES.WhenKilled },
+		{ "WhenTaken", "When taken elsewhere", "pick", S.CHOICES.WhenTaken },
+		{ "IfNoReturn", "If it can't get back", "pick", S.CHOICES.IfNoReturn },
+		{ "ReturnTries", "Tries at getting back", "number", { 1, 20, 1 } },
+		{ "ReturnMinutes", "Minutes at getting back", "number", { 1, 120, 1 } },
+		{ "ReturnWait", "Wait when you're here (s)", "number", { 0, 300, 5 } },
+	} },
 	{ "Stop", {
 		{ "StopMacroOnDeath", "Stop when dead", "toggle" },
 		{ "RecoverCorpse", "Go back for the corpse", "toggle" },
@@ -895,6 +904,7 @@ local function dashboard(E)
 			ui.button({ id = "start", text = "Start", tooltip = "Start or resume" }),
 			ui.button({ id = "pause", text = "Pause" }),
 			ui.button({ id = "stop", text = "Stop" }),
+			ui.button({ id = "stay", text = "Stay here", enabled = false, tooltip = "Call off the way back" }),
 			ui.label({ id = "state", text = "Stopped", grow = 1 }),
 		}),
 		ui.label({ id = "plan", text = "", width = 43 }),
@@ -1113,6 +1123,14 @@ local function pages(E)
 					ui.button({ id = "buy_vendor", text = "Set shop", tooltip = "Buy this item at the selected vendor" }),
 					ui.button({ id = "buy_default", text = "Default", tooltip = "Buy this item at your supply shop" }),
 				}))
+			elseif page[1] == "Leaving" then
+				-- The two presets: what one would change is shown before it is applied.
+				table.insert(nodes, ui.row({
+					ui.button({ id = "preset_unattended", text = "Leave unattended" }),
+					ui.button({ id = "preset_keyboard", text = "At the keyboard" }),
+					ui.button({ id = "preset_apply", text = "Apply", enabled = false }),
+				}))
+				table.insert(nodes, ui.list({ id = "preset_changes", columns = { "Would change" }, rows = {}, height = 5 }))
 			elseif page[1] == "Buffs" then
 				-- VTank's Buffs tab: the buffs kept up, a buff added (a skill not trained, say)
 				-- and one left out.
@@ -1442,6 +1460,9 @@ function W.sync_setting(name)
 		components.refresh(win)
 	end
 	show_cards(win)
+	-- A death's two settings show each other.
+	local other = name == "WhenKilled" and "StopMacroOnDeath" or name == "StopMacroOnDeath" and "WhenKilled"
+	if other and win:has("s:" .. other) then win:get("s:" .. other).value = control(entries[other]).value end
 	local id = "s:" .. name
 	if win:has(id) then
 		local entry = entries[name]
@@ -1605,6 +1626,7 @@ function W.refresh(E)
 		or (not E.running or E.state == "Mapping") and E.scan_status or plan
 	win:get("state").text = E.go and "Traveling" or E.state .. (E.target and (" " .. E.target.name) or "")
 	win:get("vitals").text = E.vitals_text()
+	win:get("stay").enabled = E.away.returning()
 	if not W.activity_open then return end
 	win:get("watch").value = E.watching == true
 	win:get("run_meta").text = m and string.format("Meta %s • %s", tostring(metas.name), tostring(m.state)) or "No meta"
@@ -1706,6 +1728,7 @@ function W.changed(e)
 		end
 	end
 	S.set(name, value)
+	if name == "WhenKilled" or name == "StopMacroOnDeath" then W.sync_setting(name) end
 	if switches[name] then W.win:get("quick:" .. name).value = S.get(name) end
 	if name == "TargetSelectMethod" or name == "CombatStyle" or name == "BuffbotRequest" or name == "BuffbotMinutes" or empty_choice[name] then
 		W.win:get("quick:" .. name).value = e.value == "" and empty_choice[name] or e.value

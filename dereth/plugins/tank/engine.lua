@@ -31,6 +31,8 @@ local E = {}
 E.weakness = require("weakness")
 E.retreat = require("retreat")
 E.trips = require("trips")
+E.away = require("away")
+E.away.E = E
 fellows.E = E
 pets.E = E
 gear.E = E
@@ -3702,7 +3704,7 @@ end
 
 -- One leg of the route: on to the current waypoint, stopping for anything more pressing.
 local function interrupt_nav()
-	if dead_at or E.btrip or E.trip or (E.hunt_due and E.hunt) then return true end
+	if dead_at or E.btrip or E.trip or E.away.state or (E.hunt_due and E.hunt) then return true end
 	-- A walk ends in portal space; where it comes out is judged before the dungeon check.
 	if teleporting() then return true end
 	E.arrived()
@@ -3756,42 +3758,18 @@ end
 -- journey has learned, and a journey back into the dungeon then goes in by it.
 E.entrances = {}
 
--- How long a dungeon patrol waits to learn where a teleport comes out.
-local ARRIVAL_WAIT = 60
-
--- A teleport that was none of the Tank's doing, taken on a dungeon patrol, is judged on arrival:
--- in the patrol's own dungeon (a trap, a portal between its rooms) the patrol goes on, from the
--- nearest waypoint; anywhere else the character was taken elsewhere. `E.pending_arrival` is when
--- it began.
+-- A teleport that was none of the Tank's doing is judged on arrival (away.lua).
 function E.arrived()
-	if not E.pending_arrival then return end
-	local p = game.player.position
-	local waited = teleporting() or not p
-	if waited and os.clock() - E.pending_arrival < ARRIVAL_WAIT then return end
-	E.pending_arrival = nil
-	-- Stopped or died meanwhile: what becomes of the route is theirs to say.
-	if not E.taken_elsewhere() then return end
-	local r = E.route
-	if waited or not r or not r.dungeon or patrol.block(p) ~= r.dungeon then
-		E.leave_route()
-		return
-	end
-	E.retreat.clear()
-	r.ahead, r.guard, r.planned_note = nil, nil, nil
-	-- Not begun yet (or being mapped again): it starts from the nearest waypoint anyway.
-	if not r.at then return end
-	r.at = patrol.rejoin(r, p) or E.nearest_point() or r.at
-	E.note("teleported within the dungeon: carrying on the patrol from waypoint %d", r.at)
+	E.away.arrived()
 end
 
 task.every(500, function()
 	if teleporting() then
-		if not E.entry_teleport and E.taken_elsewhere() then
-			if E.route and E.route.dungeon then
-				E.pending_arrival = os.clock()
-				nav.stop()
+		if not E.entry_teleport then
+			if E.own_free() then
+				E.away.teleported()
 			else
-				E.leave_route()
+				E.away.forget_recall()
 			end
 		end
 		E.entry_teleport = true
@@ -3961,9 +3939,9 @@ end
 -- step).
 local portal_tries = 0
 local function at_waypoint(r, p)
-	-- What a waypoint asks may teleport: a typed recall, a portal, an NPC. A patrol's plain point
+	-- What a waypoint asks may teleport: a typed recall, a portal, an NPC. A plain point
 	-- asks nothing, so a teleport after one is a trap or the player's doing.
-	if p.kind ~= "point" or not r.dungeon then E.own_teleport = os.clock() + 30 end
+	if p.kind ~= "point" then E.own_teleport = os.clock() + 30 end
 	if p.kind == "chat" and p.text then
 		-- A VTank command is answered as the meta's are; anything else is typed.
 		if not (E.command ~= nil and E.command(p.text)) then
@@ -4711,6 +4689,9 @@ end
 local function end_trip(why, onward)
 	local t = E.trip
 	E.trip = nil
+	if t ~= nil and t.away and not t.reached then
+		E.trip_missed = E.vendor_reason or why
+	end
 	if t ~= nil and t.full then
 		E.full_trip_done = true
 	end
@@ -4733,6 +4714,8 @@ local function go_to(place, why)
 	end
 	return walk(place, VENDOR_REACH)
 end
+
+E.go_to = go_to
 
 -- One step of the trip. Bound both path and interaction failures. A merchant
 -- can disappear between arrival and use, including when the shop is indoors.
@@ -4787,6 +4770,7 @@ local function trip_step()
 		back("the settings changed")
 		return
 	end
+	if t.stage == "trading" then t.reached = true end
 	if t.stage == "going" then
 		local shop = vendor_object(t.vendor)
 		local d = shop and shop:distance()
@@ -4948,6 +4932,7 @@ function E.stop(why)
 	E.trips.interrupted(E, why == "left the world" and "logged out" or "stopped")
 	bb.interrupted()
 	E.running, E.hunt_due = false, false
+	E.away.state, E.away.pending = nil, nil
 	E.tally.ended_at = os.time()
 	if E.hunt_scan then E.hunt_scan, E.scan_status = nil, nil end
 	E.paused, E.why_paused, E.target = false, nil, nil
@@ -5034,32 +5019,32 @@ end
 -- chat and kept for the next login, the run stopped, and with LogOutOnGiveUp the character logged
 -- out, rather than left standing.
 function E.give_up_for_good(why)
-	E.note("stopped for good: %s", why)
-	chat.print("[Tank] Stopped: " .. why .. (S.get("LogOutOnGiveUp") and ". Logging out." or "."))
-	pcall(function() store.character.tank_last_stop = { why = why, at = os.time() } end)
-	E.stop(why)
-	if S.get("LogOutOnGiveUp") and session.logout then
-		task.spawn(function()
-			local ok, err = pawait(session.logout())
-			if not ok then E.note("could not log out: %s", tostring(err)) end
-		end)
-	end
+	E.away.leave(why, S.get("LogOutOnGiveUp"))
 end
 
 -- What to do when the pack is full, or the run has died too often: stop, or recall then stop;
 -- `for_good`, stopped for good (`E.give_up_for_good`).
-local function give_in(why, for_good)
+local function give_in(why, for_good, full_pack)
+	local after = full_pack and S.get("WhenRecalled")
 	local spell = S.get("RecallSpell")
 	if spell ~= nil and spell > 0 then
 		set_state("Recalling")
+		E.away_from = game.player.position
 		E.note("%s: recalling (spell %d)", why, spell)
 		E.own_teleport = os.clock() + 30
 		feedback.stop()
 		nav.stop()
-		pawait(combat.set_mode("peace"))
-		local ok, err = pawait(magic.cast(spell))
+		-- A spell is cast in magic stance, with a wand.
+		local ok, err = false, "no wand to cast it with"
+		if E.ready_magic() then ok, err = pawait(magic.cast(spell)) end
 		if not ok then
 			E.note("recall failed: %s", tostring(err))
+		elseif after == "resupply" and E.away_from then
+			E.away.state = { stage = "start", cause = "recall", from = E.away_from, landed = os.clock() }
+			return
+		elseif after == "logout" then
+			E.away.leave(why .. ", recalled", true)
+			return
 		end
 	end
 	if for_good then
@@ -5322,9 +5307,9 @@ function far_step()
 	far_fails = far_fails + 1
 	if far_fails >= 3 then
 		if hunt_now then
-			E.stop("could not travel to " .. tostring(E.hunt_name) .. ": " .. tostring(r))
+			E.away.cant_return("could not travel to " .. tostring(E.hunt_name) .. ": " .. tostring(r))
 		else
-			E.stop(string.format("the route is %d m away and no journey reaches it (%s)", math.floor(d or -1), tostring(r)))
+			E.away.cant_return(string.format("the route is %d m away and no journey reaches it (%s)", math.floor(d or -1), tostring(r)))
 		end
 	end
 	return true
@@ -5364,7 +5349,11 @@ function E.died()
 	E.note("died (%d so far)%s", E.tally.deaths,
 		p and string.format(" at %08X (%.1f, %.1f, %.1f)", p.cell or 0, p.x or 0, p.y or 0, p.z or 0) or "")
 	dead_at = os.clock()
+	E.died_at = p
 	E.target = nil
+	-- A way back under way is the death's now.
+	E.away.pending = nil
+	if E.away.state and E.away.state.stage ~= "logout" then E.away.state = nil end
 	feedback.stop()
 	nav.stop()
 	if E.route ~= nil then
@@ -5970,6 +5959,11 @@ local function tick()
 		task.sleep(500)
 		return
 	end
+	local away = E.away.state
+	if away and away.stage == "logout" then
+		E.away.step()
+		return
+	end
 	-- A corpse given up leaves the character without what it fell with: the run stops for good.
 	if E.corpse_lost then
 		local why = E.corpse_lost
@@ -5983,7 +5977,7 @@ local function tick()
 	if dead_at ~= nil then
 		dead_at = nil
 		if S.get("StopMacroOnDeath") then
-			E.stop("died")
+			E.away.leave("died", S.get("WhenKilled") == "logout")
 			return
 		end
 		if S.get("StopAfterDeaths") > 0 and E.tally.deaths >= S.get("StopAfterDeaths") then
@@ -5997,6 +5991,10 @@ local function tick()
 		if #deaths >= E.DEATHS_TOO_OFTEN then
 			E.recent_deaths = {}
 			give_in(string.format("died %d times in %d minutes", E.DEATHS_TOO_OFTEN, E.DEATH_WINDOW // 60), true)
+			return
+		end
+		if (E.corpse or E.route or E.hunt) and not E.away.count_return() then
+			E.away.cant_return("died, and " .. E.away.LOOPING)
 			return
 		end
 		-- A respawn can put the character outside a mapped hunt. A buffbot visit and
@@ -6016,7 +6014,7 @@ local function tick()
 		if E.route == E.respawn_route then E.hunt_due = false end
 		E.respawn_route = nil
 	end
-	if outside and not E.trip and not E.btrip then
+	if outside and not E.trip and not E.btrip and not E.away.state then
 		local to_corpse = E.respawn_route == E.route and E.corpse and E.can("loot")
 		if not (E.can("nav") and (to_corpse or E.hunt_due)) then
 			E.stop(E.left_dungeon())
@@ -6042,15 +6040,18 @@ local function tick()
 	if E.retreat.keep_clear(E, set_state) then
 		return
 	end
-	if stamina_first() and E.can("heal") and restore("stamina", "Recharge-Norm-Stam", false, stamina_first) then
-		return
+	if stamina_first() and E.can("heal") then
+		E.away.own_action()
+		if restore("stamina", "Recharge-Norm-Stam", false, stamina_first) then return end
 	end
 	if E.need_heal() then
 		-- Healing can take several turns while a bot is still casting.
 		if E.btrip and E.can("nav") then bb.step(true) end
+		E.away.own_action()
 		E.heal_now()
 		return
 	end
+	if E.away.step() then return end
 	if not recharge.active() then return end
 	-- A heavy vulnerability on the character is dispelled next.
 	if E.can("heal") and dispel_step() then
@@ -6163,7 +6164,8 @@ local function tick()
 			end
 			E.trip.full = true
 		else
-			give_in(E.full_trip_done and "the pack is still full after the vendor" or "the pack is full")
+			give_in(E.full_trip_done and "the pack is still full after the vendor" or "the pack is full", nil,
+				S.get("OnFullPack") == "recall")
 			return
 		end
 	end
@@ -6377,7 +6379,8 @@ function E.start(opts)
 		return
 	end
 	E.running = true
-	E.travelling, E.own_teleport, E.pending_arrival = nil, nil, nil
+	E.travelling, E.own_teleport = nil, nil
+	E.away.reset()
 	E.corpse_lost = nil
 	gear.remember_worn()
 	E.retreat.clear()
@@ -6562,8 +6565,8 @@ end
 -- Whether a teleport beginning now is none of the Tank's doing: the player used a portal or a
 -- recall of their own. Its journeys, route actions, trips, corpse runs and deaths are its own, as
 -- are a meta's commands and the portals of a leader it follows.
-function E.taken_elsewhere()
-	return E.running and (E.route ~= nil or E.hunt ~= nil)
+function E.own_free()
+	return E.running
 		and not E.travelling and os.clock() >= (E.own_teleport or 0)
 		and not E.trip and not E.btrip and not E.corpse and not E.hunt_due
 		and dead_at == nil and (share("health") or 1) > 0 and S.get("Meta") == ""

@@ -78,7 +78,7 @@ end
 
 local function record(E, spot, lost)
 	local now = os.clock()
-	if last and now - last.at < 10 and near(spot, last) then return end
+	if last and now - last.at < 10 and near(spot, last) then return nil end
 	last = spot
 	spot.at = now
 	local rows, count = read(), 1
@@ -93,10 +93,27 @@ local function record(E, spot, lost)
 	if #rows > LIMIT then table.remove(rows, 1) end
 	save()
 	if count >= 2 then update(E, spot.block) end
-	local message = string.format("%d buffs lost early in %08X at %.1f, %.1f, %.1f. %s",
-		lost, spot.cell, spot.x, spot.y, spot.z, count >= 2 and "Marked for patrols." or "Watching for a repeat.")
+	local what = lost and string.format("%d buffs lost early", lost) or "Teleported from a spot"
+	local message = string.format("%s in %08X at %.1f, %.1f, %.1f. %s",
+		what, spot.cell, spot.x, spot.y, spot.z, count >= 2 and "Marked for patrols." or "Watching for a repeat.")
 	E.note("%s", message)
 	E.trips.loss(message)
+	return count
+end
+
+-- A teleport within the dungeon, none of the Tank's, began at `p`. The second from a spot plans
+-- the patrol round it; a third means there is no way round, and the patrol stays where it is.
+function T.teleport(E, p)
+	if not p.cell or p.cell % 65536 < 256 or not p.x or not p.y or not p.z then return end
+	local count = record(E, { block = math.floor(p.cell / 65536), cell = p.cell, x = p.x, y = p.y, z = p.z })
+	if count and count >= 3 and E.route then
+		E.route.remap, E.route_done = nil, true
+		nav.stop()
+		local message = string.format("A trap has taken the character %d times and there is no way round it. " ..
+			"Staying here and fighting. /tank traps clear forgets it.", count)
+		E.note("patrol: %s", message)
+		chat.print("[Tank] " .. message)
+	end
 end
 
 local function inside(E)
