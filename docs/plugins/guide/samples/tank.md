@@ -8,7 +8,7 @@ public documentation says VTank does; each such statement names its page by a ke
 | | |
 |---|---|
 | id | `network.dereth.tank`, version 0.5.1, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots and teleport traps), `away.lua` (after a recall, a death or a teleport), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
 | capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
@@ -662,7 +662,8 @@ the most pressing thing:
    given up, or a buffbot visit that cannot finish stops the run for good: Tank says why and,
    with **Log out when it stops for good** (`LogOutOnGiveUp`, on by default, where the world
    allows a plugin to log out), logs the character out. The next login says why the last run
-   stopped;
+   stopped. After a recall, a death or a teleport it does what [Leaving the hunt](#leaving-the-hunt)
+   says;
 3. heals when health is under `Recharge-Norm-HitP`, then dispels a heavy vulnerability
    (`UseDispelItems`, `CastDispelSelf`, under *Vitals*), then helps a fellow in need (`DoHelp`,
    under *Fellows*);
@@ -1513,6 +1514,56 @@ three failed attempts to reach it, or a recovery older than 30 minutes. It
 returns to your hunting place or patrol once recovery is done. An ordinary
 exit from a mapped dungeon still stops the patrol.
 
+### Leaving the hunt
+
+**Setup → Leaving** says what happens when the character leaves the hunt. Each is also a
+`/tank set` setting, kept with the character.
+
+| setting | choices (default first) |
+|---|---|
+| **When recalled out** (`WhenRecalled`) | `fight` keep fighting here; `resupply` and go back; `stop`; `logout` |
+| **When killed** (`WhenKilled`) | `recover` and go back; `stop`; `logout` |
+| **When taken elsewhere** (`WhenTaken`) | `fight` keep fighting here; `back` go back; `stop`; `logout` |
+| **If it can't get back** (`IfNoReturn`) | `stop`; `recall` lifestone recall, then stop; `logout` lifestone recall, then log out |
+
+`stop` stops Tank, `logout` stops it and logs out. **Leave unattended** sets `resupply`, `logout`,
+`back` and `logout`; **At the keyboard** sets the defaults back. Either button lists what would
+change, and **Apply** changes it (`/tank preset unattended|keyboard [apply]`).
+
+**Recalled or taken.** A teleport counts as a recall when, within 30 seconds, the client sent a
+recall command, cast a recall spell or used a gem or recall item. Anything else is *taken
+elsewhere*: a portal, a trap, an unknown cause, a portal within 2.5 m of where it began, or a
+recall broken off by moving. Landing inside the dungeon it was in is not leaving it. Teleports of
+Tank's own (journeys, trips, corpse runs, a route's portals and recalls) count as neither, and with
+a meta loaded or on a follow route neither setting applies. Paused, Tank leaves the character to
+you.
+
+**Going back.** `resupply` takes the ordinary vendor trip, then the buffbot if its buffs are due,
+then returns to where it was. With no vendor set it says so and goes back. It waits a few seconds
+first. If you move, cast or use something then, it says what it will do and waits `ReturnWait`
+seconds (15) from the last of it; once on the way, only your movement makes it wait. `/tank stop`
+or **Stay here** (`/tank stay`) calls it off. It tries `ReturnTries` times (3) within
+`ReturnMinutes` (10), and needs `NavJourneys` to travel far.
+
+**No loops.** Tank goes back at most three times in 30 minutes, counting all three causes. After
+that, or when the vendor trip or the return fails, it does what **If it can't get back** says. A
+lifestone recall that is interrupted or refused is tried four times; if it never works, Tank stops,
+or logs out, where the character stands.
+
+**Logging out** waits for an attack to end, up to 60 seconds. Where the world does not let plugins
+log out, Tank stops and says so. Every stop of these says why in chat and in the log, and again at
+the next login with where, when and where a corpse was left.
+
+**The old settings.** `WhenKilled` `stop` and `logout` are `StopMacroOnDeath` on, so either shows
+the other. `RecoverCorpse` and `StopAfterDeaths` work as before under `recover`.
+`LogOutOnGiveUp` still says whether stopping for good (too many deaths, a corpse given up, a
+buffbot visit) logs out. `OnFullPack` `recall` recalls and stops as before, unless **When recalled
+out** is `resupply` (it resupplies and goes back) or `logout`.
+
+**Traps.** A teleport that lands inside the same dungeon is remembered where it began. The second
+from within four meters, the patrol plans around the spot. A third means there is no way round:
+the patrol stays where it is, says so and keeps fighting. `/tank traps clear` forgets it.
+
 ### Doors
 
 With `OpenDoors` [adv] on, Tank opens closed doors within `DoorOpenRange` of the
@@ -1831,7 +1882,9 @@ Any other `/vt` command is said not to be answered.
 | `/tank status` | the state, the target and the run's tally |
 | `/tank log [n]` | the last lines of the current character's Activity log this login |
 | `/tank trips [1-30]` | show recent shop visits, buffbot visits and early buff losses across logins |
-| `/tank traps [clear]` | check or clear buff loss spots in this dungeon |
+| `/tank traps [clear]` | check or clear buff loss spots and teleport traps in this dungeon |
+| `/tank stay` | calls off a way back |
+| `/tank preset unattended\|keyboard [apply]` | what a preset would change, or changes it |
 | `/tank settings` | every setting and its value, forty lines a frame |
 | `/tank set <setting> <value>` | changes a setting (names without case; distances in map units, 1 = 240 m, as VTank's) |
 | `/tank route <file>`, `/tank profile <file>` | the route and the loot profile, from its folders |
