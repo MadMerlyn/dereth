@@ -560,16 +560,25 @@ pub struct DddPatcher {
     unchecked: Vec<(DatTarget, u32)>,
     /// Whether the manifest has arrived.
     manifest_seen: bool,
+    /// The world has named itself without its files since the server's question: its manifest is
+    /// still to come with the patch.
+    manifest_due: bool,
     /// The parts of a manifest sent in parts that have arrived, by index, until all of them have.
     manifest_parts: BTreeMap<u32, DddOverlayManifest>,
     /// The parts of each record sent in parts that have arrived, by the record's file and id,
     /// until all of its parts have.
     record_parts: BTreeMap<(u32, u32, u32), RecordParts>,
-    /// Nothing is pending, and the `0xF7EA` waits for the rest of a manifest sent in parts.
+    /// Nothing is pending, and the `0xF7EA` waits for the manifest: one that is due, or the rest
+    /// of one sent in parts.
     end_held: bool,
     /// When, by the caller's clock, the `0xF7EA` was first seen waiting since the last part came
     /// in ([`Self::end_if_parts_stall`]).
     end_held_since: Option<std::time::Duration>,
+    /// When, by the caller's clock, the last part of the manifest to come in was first seen here
+    /// ([`Self::parts_quiet_for`]).
+    parts_quiet_since: Option<std::time::Duration>,
+    /// The manifest comes in parts: at least one has come in, whether or not all have.
+    parts_came: bool,
     /// The files a manifest that came after the patch's end wrote deletions to, for the caller to
     /// read again.
     late_changed: BTreeSet<DatTarget>,
@@ -751,10 +760,13 @@ impl DddPatcher {
             created: BTreeSet::new(),
             unchecked: Vec::new(),
             manifest_seen: false,
+            manifest_due: false,
             manifest_parts: BTreeMap::new(),
             record_parts: BTreeMap::new(),
             end_held: false,
             end_held_since: None,
+            parts_quiet_since: None,
+            parts_came: false,
             late_changed: BTreeSet::new(),
             answered: None,
             switched: false,
@@ -872,6 +884,11 @@ impl DddPatcher {
         std::mem::take(&mut self.switched)
     }
 
+    /// The server has named a different world and needs that world's iteration lists.
+    pub(crate) fn waiting_for_interrogation(&self) -> bool {
+        self.asked_again
+    }
+
     /// The file a patch target names, as this client holds it (`portal.dat` beside an older
     /// world, `client_portal.dat` beside a later one).
     fn name_of(&self, target: DatTarget) -> String {
@@ -906,12 +923,12 @@ impl DddPatcher {
     /// count past [`MOST_MANIFEST_PARTS`], is noted and dropped; one of another count than the
     /// parts held starts a manifest of its own.
     ///
-    /// The patch's `0xF7EA` waits while a manifest's parts are partly in; the caller sends it when
-    /// the answer says so.
+    /// The patch's `0xF7EA` waits while a manifest is due or its parts are partly in; the caller
+    /// sends it when the answer says so.
     pub fn on_manifest_part(&mut self, m: &DddOverlayManifest) -> DddAction {
         self.take_manifest_part(m);
         let mut action = DddAction::default();
-        if self.end_held && self.manifest_parts.is_empty() {
+        if self.end_held && !self.awaits_manifest() {
             self.end_held = false;
             self.phase = DddPhase::EndSent;
             action.send_end = true;
@@ -919,15 +936,20 @@ impl DddPatcher {
         action
     }
 
-    /// Whether nothing is pending and the patch's `0xF7EA` waits for the rest of a manifest sent
-    /// in parts.
+    /// Whether a manifest is due, or partly in.
+    fn awaits_manifest(&self) -> bool {
+        self.manifest_due || !self.manifest_parts.is_empty()
+    }
+
+    /// Whether nothing is pending and the patch's `0xF7EA` waits for the manifest: one that is
+    /// due, or the rest of one sent in parts.
     #[must_use]
     pub fn end_held(&self) -> bool {
         self.end_held
     }
 
-    /// The patch's `0xF7EA`, when it has waited `wait` by the caller's clock (`now`) for the rest
-    /// of a manifest sent in parts with no part coming in: the parts held are dropped, and the
+    /// The patch's `0xF7EA`, when it has waited `wait` by the caller's clock (`now`) for the
+    /// manifest or the rest of its parts with none coming in: the parts held are dropped, and the
     /// patch ends with its records as they came, without the checks and deletions the manifest
     /// names, as a stream declined for want of it does. Each part that comes in starts the wait
     /// again; until the end is first seen waiting here, it has not begun.
@@ -951,15 +973,23 @@ impl DddPatcher {
             .next()
             .and_then(|p| p.part)
             .map_or(0, |p| p.count);
+        let came = if count == 0 {
+            "nothing of the manifest came".to_owned()
+        } else {
+            format!(
+                "{} of the manifest's {count} part(s) came, and no more",
+                self.manifest_parts.len()
+            )
+        };
         let line = format!(
-            "0xF7EC {} of the manifest's {count} part(s) came, and no more in {:.0} s: they are \
-             dropped, and the patch ends without the checks and deletions the manifest names",
-            self.manifest_parts.len(),
+            "0xF7EC {came} in {:.0} s: the patch ends without the checks and deletions the \
+             manifest names",
             waited.as_secs_f64()
         );
         tracing::warn!("DDD {line}");
         self.notices.push(line);
         self.manifest_parts.clear();
+        self.manifest_due = false;
         self.end_held = false;
         self.end_held_since = None;
         self.phase = DddPhase::EndSent;
@@ -969,9 +999,20 @@ impl DddPatcher {
         }
     }
 
+    /// How long, by the caller's clock at `now`, no part of a manifest sent in parts has come in,
+    /// as far as the calls have seen, the last part's coming included; `None` while none has.
+    pub fn parts_quiet_for(&mut self, now: std::time::Duration) -> Option<std::time::Duration> {
+        if !self.parts_came {
+            return None;
+        }
+        let since = *self.parts_quiet_since.get_or_insert(now);
+        Some(now.saturating_sub(since))
+    }
+
     fn take_manifest_part(&mut self, m: &DddOverlayManifest) {
         let Some(part) = m.part else {
             self.manifest_parts.clear();
+            self.parts_came = false;
             self.on_manifest(m);
             return;
         };
@@ -992,8 +1033,10 @@ impl DddPatcher {
             self.manifest_parts.clear();
         }
         self.manifest_parts.insert(part.index, m.clone());
-        // A part came in: the `0xF7EA` waits afresh for the rest.
+        // A part came in: the `0xF7EA`, and a stream's records, wait afresh for the rest.
         self.end_held_since = None;
+        self.parts_quiet_since = None;
+        self.parts_came = true;
         if u32::try_from(self.manifest_parts.len()).is_ok_and(|n| n == part.count) {
             let joined = join_manifest(std::mem::take(&mut self.manifest_parts));
             self.on_manifest(&joined);
@@ -1093,7 +1136,13 @@ impl DddPatcher {
             );
             return;
         }
-        self.manifest_seen = true;
+        // One that names the world and no file of it says which world the patch to come is of; the
+        // manifest itself is still to come.
+        let name_alone = !keeps_none && m.files.is_empty();
+        if !name_alone {
+            self.manifest_seen = true;
+            self.manifest_due = false;
+        }
         if self.target.is_none() {
             if keeps_none {
                 return;
@@ -1180,6 +1229,10 @@ impl DddPatcher {
             }
         }
         target.world_key.clone_from(&m.world_key);
+        if name_alone {
+            self.manifest_due = !self.manifest_seen;
+            return;
+        }
         let mut mismatch = None;
         // A manifest names every deletion of the world: one sent again names the same ones, which
         // are not taken twice.
@@ -1337,8 +1390,14 @@ impl DddPatcher {
         if let Some(held) = next.world_key().filter(|h| *h != world) {
             return Err(other_world(&to, held));
         }
-        // What the world sent there over other files than these is never laid over them.
-        crate::world_overlay::discard_other_bases(&next, |t| target.bases.get(&t).map(|(f, _)| f));
+        // When the server asks again, the next folder can be over a different set of files.
+        // The application checks its bases after selecting that set, before answering again.
+        let ask_again = self.answered.as_deref().is_some_and(|a| a != world);
+        if !ask_again {
+            crate::world_overlay::discard_other_bases(&next, |t| {
+                target.bases.get(&t).map(|(f, _)| f)
+            });
+        }
         let made_here = target.dir.containers();
         let ours = !made_here.is_empty()
             && made_here
@@ -1402,7 +1461,7 @@ impl DddPatcher {
         self.switched = true;
         // The answer carried another world's lists: a server that knows the world it answered for
         // asks again, and one that does not has patched this world as that one.
-        if self.answered.as_deref().is_some_and(|a| a != world) {
+        if ask_again {
             self.asked_again = true;
         }
         // The containers that moved are written on, and held to the manifest, where they are now.
@@ -1472,7 +1531,9 @@ impl DddPatcher {
         self.asked_again = false;
         // Each exchange's manifest is its own, and so are its revisions and its records' parts.
         self.manifest_seen = false;
+        self.manifest_due = false;
         self.manifest_parts.clear();
+        self.parts_came = false;
         self.record_parts.clear();
         self.manifest_tombstones.clear();
         self.end_held = false;
@@ -1747,8 +1808,11 @@ impl DddPatcher {
         // writer still holding the handle is the kind of thing that works on this platform and
         // not on the next one.
         self.writers.clear();
+        // With the files closed, a manifest still to come has nothing left to hold them to.
+        self.unchecked.clear();
         self.expected.clear();
         self.manifest_tombstones.clear();
+        self.manifest_due = false;
         self.end_held = false;
         self.end_held_since = None;
         self.phase = DddPhase::RunTime;
@@ -1901,16 +1965,12 @@ impl DddPatcher {
         })
     }
 
-    /// Whether the patch's `0xF7EA` goes now that nothing is pending: not while a manifest sent in
-    /// parts is partly in, since the deletions it names are part of the patch. It goes when the
-    /// last part does ([`Self::on_manifest_part`]).
+    /// Whether the patch's `0xF7EA` goes now that nothing is pending: not while the manifest is
+    /// due, or partly in, since its checks and the deletions it names are part of the patch. It
+    /// goes when the manifest is in ([`Self::on_manifest_part`]).
     fn end_now(&mut self) -> bool {
-        if self.manifest_parts.is_empty() {
-            true
-        } else {
-            self.end_held = true;
-            false
-        }
+        self.end_held = self.awaits_manifest();
+        !self.end_held
     }
 
     /// Write the deletions the manifest names in the revision at `index` that the revision's own
@@ -2081,21 +2141,18 @@ impl DddPatcher {
     /// and each deletion it no longer makes is lifted, so the base's records it hid are read
     /// again. A file whose list is only what is new ([`lists_additions`]) keeps everything.
     fn forget_dropped(&mut self, m: &DddOverlayManifest) {
-        let named: Vec<(DatTarget, Vec<(u32, u32)>)> = m
-            .files
-            .iter()
-            .filter_map(|f| {
-                let t = target_from_wire(f.dat_file_type, f.dat_file_id)
-                    .filter(|t| !self.additions.contains(t))?;
-                Some((t, f.tombstones.iter().map(|x| (x.id, x.mask)).collect()))
-            })
-            .collect();
         let mut dropped = 0usize;
         let mut lifted = 0usize;
-        for (t, deletions) in named {
+        for file in &m.files {
+            let Some(t) = target_from_wire(file.dat_file_type, file.dat_file_id)
+                .filter(|t| !self.additions.contains(t))
+            else {
+                continue;
+            };
             if !self.target.as_ref().is_some_and(|d| d.dir.holds(t)) {
                 continue;
             }
+            let deletions: BTreeSet<_> = file.tombstones.iter().map(|x| (x.id, x.mask)).collect();
             // The deletions of a revision this patch has begun were written by its own purges.
             let this_patch: BTreeSet<u32> = self
                 .revisions
@@ -2103,32 +2160,25 @@ impl DddPatcher {
                 .filter(|r| r.target == t)
                 .map(|r| r.iteration)
                 .collect();
-            let (stale, old_deletions): (Vec<DataId>, Vec<(u32, u32)>) = match self.writer(t) {
-                Ok(w) => (
-                    w.record_ids().collect(),
-                    w.tombstones()
-                        .iter()
-                        .filter(|x| !this_patch.contains(&x.iteration))
-                        .map(|x| (x.id, x.mask))
-                        .collect(),
-                ),
+            let held: Vec<DataId> = match self.writer(t) {
+                Ok(w) => w.record_ids().collect(),
                 Err(_) => continue,
             };
-            let stale: Vec<DataId> = stale
+            let stale: Vec<DataId> = held
                 .into_iter()
                 .filter(|id| !self.expected.contains_key(&(t, id.raw())))
                 .collect();
-            let unmade: Vec<(u32, u32)> = old_deletions
-                .into_iter()
-                .filter(|d| !deletions.contains(d))
-                .collect();
-            if stale.is_empty() && unmade.is_empty() {
-                continue;
-            }
-            let date = entry_date(crate::platform::clock::system_unix_time());
             let Ok(w) = self.writer(t) else {
                 continue;
             };
+            let removed = w.retain_tombstones(|x| {
+                this_patch.contains(&x.iteration) || deletions.contains(&(x.id, x.mask))
+            });
+            if stale.is_empty() && removed == 0 {
+                continue;
+            }
+            lifted += removed;
+            let date = entry_date(crate::platform::clock::system_unix_time());
             let mut failed = None;
             for id in &stale {
                 if let Err(e) = w.forget(*id) {
@@ -2136,9 +2186,6 @@ impl DddPatcher {
                     break;
                 }
                 dropped += 1;
-            }
-            for (id, mask) in unmade {
-                lifted += usize::from(w.lift_tombstone(id, mask));
             }
             if let Err(e) = w.flush(date) {
                 failed.get_or_insert(e);
@@ -3370,6 +3417,7 @@ mod tests {
         let base = language_file(&dir.join("base"), [0x2100_0001, 0x2100_0002], 1);
         let overlay = OverlayDir::new(&dir.join("overlay")).expect("an overlay folder");
         let hidden = DataId(0x2100_0001);
+        let still_hidden = DataId(0x2100_0002);
         {
             let mut w = overlay
                 .writer(
@@ -3381,6 +3429,7 @@ mod tests {
                 )
                 .expect("the older overlay");
             w.tombstone(hidden, 0, 2).expect("deleted");
+            w.tombstone(still_hidden, 0, 2).expect("second deletion");
             w.add_iteration(2, 1).expect("its revision");
             w.flush(1).expect("flushed");
         }
@@ -3408,7 +3457,11 @@ mod tests {
                 exact_iterations: false,
                 revisions: vec![2],
                 records: Vec::new(),
-                tombstones: Vec::new(),
+                tombstones: vec![dereth_protocol::admin::OverlayTombstone {
+                    id: still_hidden.raw(),
+                    mask: 0,
+                    iteration: 2,
+                }],
             }],
             part: None,
         };
@@ -3429,6 +3482,13 @@ mod tests {
             Some(&0x2100_0001u32.to_le_bytes()[..]),
             "the base's record reads again"
         );
+        let current = overlay
+            .layer_over(DatTarget::Local, &base, Some("a world"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.tombstones().len(), 1);
+        assert!(current.hides(still_hidden));
+        drop(current);
         drop(scratch);
     }
 
@@ -3688,6 +3748,82 @@ mod tests {
         assert!(!p.take_switched());
         drop(p);
         drop(scratch);
+    }
+
+    /// Behaviour: net.dat-patch.each-world-a-server-serves-keeps-its-own-folder
+    /// A world the client already keeps, reached at an address it has not played it at: named ahead
+    /// of the patch's start, with its manifest to come behind it, the start's deletions go into the
+    /// folder the client keeps for that world. The name alone is not taken for the manifest.
+    #[test]
+    fn a_world_named_ahead_of_the_patchs_start_is_patched_in_the_folder_kept_for_it() {
+        const ADDRESS: &str = "127.0.0.1:9000";
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-named").expect("scratch");
+        let (gone, kept) = (0x2100_0001, 0x2100_0002);
+        let base = language_file(&scratch.path().join("base"), [gone, kept], 1);
+        let root = scratch.path().join("server");
+        let own = crate::world_overlay::world_folder(&root, "World");
+        land_overlay(&own, &base, "World", 0x2100_0003, &[5; 24]);
+        let start = crate::world_overlay::world_folder(&root, ADDRESS);
+        let mut p = DddPatcher::new(Some(
+            OverlayTarget::with_bases(
+                OverlayDir::new(&start).expect("a folder"),
+                [(DatTarget::Local, base.clone())],
+                ADDRESS,
+            )
+            .for_each_world_in(&root, ADDRESS, ADDRESS),
+        ));
+        p.on_interrogation();
+        p.answered_for(None);
+        let name = DddOverlayManifest {
+            world_key: "World".into(),
+            ..DddOverlayManifest::default()
+        };
+        p.on_manifest_part(&name);
+        assert!(!p.manifest_seen(), "the manifest is still to come");
+        assert!(p.take_switched());
+        assert_eq!(p.dir(), Some(own.as_path()));
+        p.on_begin(&DddBeginDdd {
+            data_expected: 0,
+            revisions: vec![dereth_protocol::admin::PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration: 3,
+                ids_to_download: Vec::new(),
+                ids_to_purge: vec![gone],
+            }],
+        });
+        p.on_manifest_part(&DddOverlayManifest {
+            files: vec![dereth_protocol::admin::OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions: vec![3],
+                records: Vec::new(),
+                tombstones: vec![dereth_protocol::admin::OverlayTombstone {
+                    id: gone,
+                    mask: 0,
+                    iteration: 3,
+                }],
+            }],
+            ..name
+        });
+        p.on_end();
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+        assert!(p.manifest_seen());
+        let layer = OverlayDir::new(&own)
+            .unwrap()
+            .layer_over(DatTarget::Local, &base, Some("World"))
+            .expect("the world's overlay")
+            .expect("a container");
+        assert!(layer.read(DataId(gone)).is_err(), "deleted there");
+        assert!(
+            !start.is_dir() || OverlayDir::new(&start).unwrap().containers().is_empty(),
+            "nothing is written under the address"
+        );
     }
 
     /// Behaviour: none (tooling: which side a player is told to update)
@@ -4128,6 +4264,136 @@ mod tests {
             );
         }
         drop(scratch);
+    }
+
+    /// Behaviour: net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts
+    /// A world that named itself without its files has its manifest still to come with the patch:
+    /// the `0xF7EA` waits for it though every record is in and no part of it has come, and goes
+    /// with the last part, the records held to it. One that never comes ends the patch after a
+    /// minute; coming later still, it is taken, not refused for the records of a patch that has
+    /// ended. Nothing waits for a world that asked again after its name, nor for one with nothing
+    /// to patch.
+    #[test]
+    fn a_patch_waits_for_the_manifest_of_a_world_that_named_itself_ahead_of_it() {
+        use dereth_protocol::admin::{ManifestPart, OverlayFileManifest, PatchRevision};
+        use std::time::Duration;
+        const MINUTE: Duration = Duration::from_secs(60);
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-due-manifest").expect("scratch directory");
+        let (old, new) = (0x2100_0001, 0x2100_0002);
+        let base = language_file(&scratch.path().join("base"), [old], 1);
+        let data = vec![7u8; 24];
+        let manifest = |sha256| DddOverlayManifest {
+            world_key: "a world".into(),
+            files: vec![OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions: vec![2],
+                records: vec![dereth_protocol::admin::OverlayRecord {
+                    id: new,
+                    iteration: 2,
+                    size: 24,
+                    sha256,
+                }],
+                tombstones: Vec::new(),
+            }],
+            ..DddOverlayManifest::default()
+        };
+        let whole = manifest(dereth_dat::overlay::record_hash(&data));
+        let name = DddOverlayManifest {
+            files: Vec::new(),
+            ..whole.clone()
+        };
+        let part = |m: &DddOverlayManifest, index| DddOverlayManifest {
+            files: if index == 0 {
+                m.files.clone()
+            } else {
+                Vec::new()
+            },
+            part: Some(ManifestPart { index, count: 2 }),
+            ..m.clone()
+        };
+        let begin = |ids: &[u32]| DddBeginDdd {
+            data_expected: 0,
+            revisions: vec![PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration: 2,
+                ids_to_download: ids.to_vec(),
+                ids_to_purge: Vec::new(),
+            }],
+        };
+        let mut record = language_record(new, 1, data.clone());
+        record.iteration = 2;
+        let patcher = |tag: &str| {
+            let overlay = OverlayDir::new(&scratch.path().join(tag)).expect("an overlay folder");
+            let mut p = DddPatcher::new(Some(OverlayTarget::with_bases(
+                overlay,
+                [(DatTarget::Local, base.clone())],
+                "a world",
+            )));
+            p.on_interrogation();
+            p
+        };
+        // Named, patched, and every record in ahead of the manifest.
+        let waiting = |tag: &str| {
+            let mut p = patcher(tag);
+            assert!(!p.on_manifest_part(&name).send_end, "{tag}");
+            assert!(
+                !p.end_held(),
+                "{tag}: nothing waits before the patch starts"
+            );
+            assert!(!p.on_begin(&begin(&[new])).1.send_end, "{tag}");
+            assert!(!p.on_data(&record).1.send_end, "{tag}: the 0xF7EA waits");
+            assert!(p.end_held(), "{tag}");
+            assert_eq!(p.pending(), 0, "{tag}");
+            p
+        };
+
+        let mut p = waiting("in-parts");
+        assert!(!p.on_manifest_part(&part(&whole, 1)).send_end, "one of two");
+        assert!(p.on_manifest_part(&part(&whole, 0)).send_end, "both are in");
+        assert!(p.manifest_seen());
+        assert_eq!(p.on_end().applied, 1);
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+
+        let mut p = waiting("another-record");
+        p.on_manifest_part(&manifest([9; 32]));
+        assert_eq!(p.refusal(), Some(&Refusal::BadRecord), "it is held to it");
+
+        let mut p = waiting("never");
+        let at = Duration::from_secs;
+        assert!(!p.end_if_parts_stall(at(5), MINUTE).send_end);
+        assert!(!p.end_if_parts_stall(at(64), MINUTE).send_end);
+        assert!(p.end_if_parts_stall(at(65), MINUTE).send_end, "a minute");
+        assert!(!p.end_if_parts_stall(at(200), MINUTE).send_end, "once");
+        p.on_end();
+        assert!(!p.on_manifest_part(&whole).send_end, "late");
+        assert!(p.manifest_seen());
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+
+        // The world asks again after its name, and then sends its patch with no manifest.
+        let mut p = patcher("asked-again");
+        p.on_manifest_part(&name);
+        p.on_interrogation();
+        assert!(!p.on_begin(&begin(&[new])).1.send_end);
+        assert!(p.on_data(&record).1.send_end, "nothing is waited for");
+        assert!(!p.end_held());
+
+        // It has nothing to patch: its own `0xF7EA` is the end.
+        let mut p = patcher("nothing-to-patch");
+        p.on_manifest_part(&name);
+        assert!(!p.end_held());
+        p.on_end();
+        assert!(!p.end_held());
+        assert_eq!(p.phase(), DddPhase::RunTime);
+        assert!(!p.end_if_parts_stall(at(100), MINUTE).send_end);
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
     }
 
     /// Behaviour: net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts

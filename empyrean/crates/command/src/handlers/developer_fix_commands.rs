@@ -41,6 +41,7 @@ use empyrean_world::entity::verify_xp_result::VerifyXpResult;
 use empyrean_world::factories::loot_tables::CANTRIP_SETS;
 use empyrean_world::factories::world_object_factory;
 use empyrean_world::managers::player_manager;
+use empyrean_world::world_objects::heritage_skills::creation_table;
 use empyrean_world::world_objects::{player_attributes, player_skills, player_vitals};
 use empyrean_world::World;
 
@@ -743,10 +744,9 @@ pub fn handle_verify_skill_credits(
         };
 
         let heritage: u32 = heritage.cs_cast();
-        let heritage_group = w
-            .dats
-            .portal_dat()
-            .char_gen()
+        // DIVERGE: V-second-heritage-skills, the costs of the set the character has.
+        let heritage_group = creation_table(w, offline(w, player).into())
+            .expect("the creation table")
             .heritage_groups
             .get(&heritage)
             .cloned()
@@ -758,7 +758,10 @@ pub fn handle_verify_skill_credits(
 
         let start_credits: i32 = heritage_group.skill_credits.cs_cast();
 
-        let level_credits = get_additional_credits(offline(w, player).level().unwrap_or(1));
+        let level_credits = get_additional_credits(
+            &w.dats.portal_dat().xp_table().level_credits,
+            offline(w, player).level().unwrap_or(1),
+        );
 
         let mut quest_credits = 0;
 
@@ -821,14 +824,7 @@ pub fn handle_verify_skill_credits(
 
             if sac == SkillAdvancementClass::Specialized {
                 // these can only be speced through augs, they have >= 999 in the spec data
-                if matches!(
-                    skill,
-                    Skill::ArmorTinkering
-                        | Skill::ItemTinkering
-                        | Skill::MagicItemTinkering
-                        | Skill::WeaponTinkering
-                        | Skill::Salvaging
-                ) {
+                if player_skills::augmentation_skill(w, skill) {
                     continue;
                 }
 
@@ -857,13 +853,15 @@ pub fn handle_verify_skill_credits(
             continue;
         }
 
-        if spec_credits_spent > 70 {
+        // DIVERGE: V-specialization-limit. Use the same limit as the temples.
+        let limit = w.era.formulas.specialization_credit_limit;
+        if spec_credits_spent > limit {
             // if the player has already spent more skill credits than they should have,
             // unfortunately this situation requires a partial reset..
 
             console_write_line(&format!(
-                "{player_name} (0x{player}) has spent {spec_credits_spent} skill credits on specialization, {} over the limit of 70. To fix this situation, specialized skill reset will need to be applied{fix_str}",
-                spec_credits_spent - 70
+                "{player_name} (0x{player}) has spent {spec_credits_spent} skill credits on specialization, {} over the limit of {limit}. To fix this situation, specialized skill reset will need to be applied{fix_str}",
+                spec_credits_spent - limit
             ));
             found_issues = true;
 
@@ -919,67 +917,16 @@ pub fn handle_verify_skill_credits(
 }
 
 // ACE: DeveloperFixCommands.GetAdditionalCredits
-/// The skill credits earned by reaching `level` (the last `AdditionalCredits` entry at or below it).
+/// The skill credits a character has earned by reaching `level`, by a table that says what each
+/// level gives.
+///
+/// Not ACE's (V-skill-credits-by-the-world): ACE counts by a list of its own, the end of retail's.
 #[must_use]
-pub fn get_additional_credits(level: i32) -> i32 {
-    for &(key, value) in ADDITIONAL_CREDITS.iter().rev() {
-        if level >= key {
-            return value;
-        }
-    }
-
-    0
+pub fn get_additional_credits(level_credits: &[u32], level: i32) -> i32 {
+    let level = usize::try_from(level).unwrap_or(0);
+    let earned: u32 = level_credits.iter().take(level + 1).sum();
+    earned.cs_cast()
 }
-
-/// `AdditionalCredits`: level => total additional credits (a static `SortedDictionary`).
-pub const ADDITIONAL_CREDITS: [(i32, i32); 46] = [
-    (2, 1),
-    (3, 2),
-    (4, 3),
-    (5, 4),
-    (6, 5),
-    (7, 6),
-    (8, 7),
-    (9, 8),
-    (10, 9),
-    (12, 10),
-    (14, 11),
-    (16, 12),
-    (18, 13),
-    (20, 14),
-    (23, 15),
-    (26, 16),
-    (29, 17),
-    (32, 18),
-    (35, 19),
-    (40, 20),
-    (45, 21),
-    (50, 22),
-    (55, 23),
-    (60, 24),
-    (65, 25),
-    (70, 26),
-    (75, 27),
-    (80, 28),
-    (85, 29),
-    (90, 30),
-    (95, 31),
-    (100, 32),
-    (105, 33),
-    (110, 34),
-    (115, 35),
-    (120, 36),
-    (125, 37),
-    (130, 38),
-    (140, 39),
-    (150, 40),
-    (160, 41),
-    (180, 42),
-    (200, 43),
-    (225, 44),
-    (250, 45),
-    (275, 46),
-];
 
 // ACE: DeveloperFixCommands.UntrainSkills
 /// This method is only required in the rare situation when the amount of available skill credits
@@ -1004,6 +951,9 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
             continue;
         };
 
+        if !player_skills::can_untrain(w, offline(w, player).into(), skill) {
+            continue;
+        }
         let Some(value) = biota_mut(w, player)
             .properties_skill
             .as_mut()
@@ -1013,7 +963,7 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
         };
         let sac = value.sac;
 
-        if sac != SkillAdvancementClass::Trained || !player_skills::is_skill_untrainable(skill) {
+        if sac != SkillAdvancementClass::Trained {
             continue;
         }
 
@@ -1048,8 +998,7 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
 }
 
 // ACE: DeveloperFixCommands.UnspecializeSkills
-/// This method is only required if the player is found to be over the spec skill limit of 70
-/// credits.
+/// Used when a player exceeds the world's specialization limit.
 fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
     let mut refund_xp: i64 = 0;
 
@@ -1072,6 +1021,11 @@ fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
             continue;
         };
 
+        if player_skills::augmentation_skill(w, skill)
+            || player_skills::free_specialization(w, offline(w, player).into(), skill)
+        {
+            continue;
+        }
         let Some(value) = biota_mut(w, player)
             .properties_skill
             .as_mut()
@@ -1081,9 +1035,7 @@ fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
         };
         let sac = value.sac;
 
-        if sac != SkillAdvancementClass::Specialized
-            || player_skills::AUG_SPEC_SKILLS.contains(&skill)
-        {
+        if sac != SkillAdvancementClass::Specialized {
             continue;
         }
 

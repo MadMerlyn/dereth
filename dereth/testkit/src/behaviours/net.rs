@@ -433,6 +433,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.a-bulk-stream-can-bring-the-manifest-ahead-of-its-records",
+        says: "A client that takes the world's manifest from the patch stream reads it there ahead \
+               of the records, behind the patch's start. A stream that ends before the manifest is \
+               whole is declined at once, and the manifest and the records come the old way; one \
+               that breaks behind it is declined with the records still pending alone. The patch \
+               completes each way.",
+        since: THIS_CLIENT,
+        divergence: "CD-bulk-patch",
+        evidence: Evidence::Private("AC-EVID-BULK-PATCH-MANIFEST-STREAM"),
+        station: "dereth-client-runtime::lib::app::tests::bulk_patch::a_stream_that_carries_the_manifest_completes_the_patch_wherever_it_breaks",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.a-bulk-stream-holds-a-bounded-number-of-bytes-for-the-frame-loop",
         says: "The records a patch stream has read and the frame loop has not yet applied are bounded \
                by their bytes: past the bound the stream waits, and goes on as they are applied.",
@@ -493,8 +506,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined",
         says: "A patch stream that has brought all it can while the world's manifest has not come \
-               waits a minute by the patch's clock, applying nothing, then is declined with every \
-               record still pending; they come the old way and the patch completes.",
+               waits a minute by the patch's clock, applying nothing, and a minute more after each \
+               part of a manifest sent in parts, then is declined with every record still \
+               pending; they come the old way and the patch completes.",
         since: THIS_CLIENT,
         divergence: "CD-bulk-patch",
         evidence: Evidence::Private("AC-EVID-BULK-PATCH-LOST-MANIFEST"),
@@ -556,9 +570,10 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts",
-        says: "The client's end of a patch waits for the rest of a world's overlay manifest sent \
-               in parts a minute at most from the last part that came; then the parts held are \
-               dropped, the end goes once, and the patch ends without the manifest's deletions.",
+        says: "The client's end of a patch waits for a world's overlay manifest that is still to \
+               come, or for the rest of one sent in parts, a minute at most from the last part \
+               that came; then the parts held are dropped, the end goes once, and the patch ends \
+               without the manifest's checks and deletions.",
         since: THIS_CLIENT,
         divergence: "CD-031",
         evidence: Evidence::Private("AC-EVID-MANIFEST-PARTS-STALL"),
@@ -870,6 +885,30 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-RECEIVE-BUFFER-4-MIB"),
         station: "dereth-client-net::lib::socket::tests::the_receive_buffer_search_asks_for_4_mib",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "net.world-lists.a-server-that-publishes-no-lists-sees-only-the-flag",
+        says: "A server that never says it publishes its portals and places (ACE as recorded, \
+               GDLE, an Empyrean that publishes none or from before it could) sees one more flag \
+               in the client's answer and nothing else: the client asks it nothing and keeps \
+               nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-world-lists",
+        evidence: Evidence::Private("AC-EVID-WORLD-LISTS-NEVER-OFFERED"),
+        station: "dereth-client-runtime::lib::app::tests::world_lists::a_server_that_never_offers_its_lists_sees_only_the_flag",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "net.world-lists.the-lists-a-server-publishes-are-read-once-and-kept",
+        says: "The portals and places a world publishes are asked for once the world has named \
+               itself and its data patch is over, a part at a time, and taken in for the routes \
+               and the maps; the next time, the client names the copies it kept and is sent \
+               neither again.",
+        since: THIS_CLIENT,
+        divergence: "CD-world-lists",
+        evidence: Evidence::Private("AC-EVID-WORLD-LISTS-READ-AND-KEPT"),
+        station: "dereth-client-runtime::lib::app::tests::world_lists::the_lists_a_server_publishes_are_read_into_the_travel_and_kept_until_they_change",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "objects.ordered-replies.every-recorded-reply-reaches-a-consumer",

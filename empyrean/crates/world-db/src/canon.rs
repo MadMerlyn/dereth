@@ -177,6 +177,8 @@ pub fn number(c: &mut WorldContent) {
         .sort_by_key(empyrean_content::loot_pools::LootCantrips::key);
     c.loot_mutations
         .sort_by_key(empyrean_content::loot_pools::LootMutation::name);
+    c.loot_heritages
+        .sort_by_key(empyrean_content::loot_pools::LootHeritage::key);
 }
 
 fn renumber<T>(rows: &mut [T], id: impl Fn(&mut T) -> &mut u32) {
@@ -264,10 +266,12 @@ pub fn from_pack(p: &Pack) -> Result<WorldContent, PackError> {
         versions: rows(p, TableId::VERSION)?,
         era: p.era(),
         rules: p.get(TableId::RULES, 1)?,
+        marks: p.get(TableId::SERVER_MARKS, 1)?.unwrap_or_default(),
         loot_pools: rows(p, TableId::LOOT_POOL)?,
         loot_mixes: rows(p, TableId::LOOT_MIX)?,
         loot_spells: rows(p, TableId::LOOT_SPELLS)?,
         loot_cantrips: rows(p, TableId::LOOT_CANTRIPS)?,
         loot_mutations: rows(p, TableId::LOOT_MUTATION)?,
+        loot_heritages: rows(p, TableId::LOOT_HERITAGE)?,
     })
 }

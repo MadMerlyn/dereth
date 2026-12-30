@@ -9,6 +9,10 @@
 //! - a [`LootMix`] replaces ACE's mix of the same group and number;
 //! - a [`LootPool`] replaces ACE's pool of the same kind and tier.
 //!
+//! A mix's kind may name the tier its items are drawn at (`tier`), and by whose column of its
+//! mutation scripts a weapon is made. Everything else about the item goes by the treasure type's
+//! tier. So a chest and a creature of one tier can drop different weapons.
+//!
 //! What a world leaves out stays ACE's, so a world with neither drops exactly as ACE does. An item
 //! drawn from a world's pool is made as ACE makes an item of its kind: a weapon by its weapon
 //! type's mutations, armor by its armor type's. A scroll is made from its spell, so scrolls have
@@ -60,8 +64,35 @@
 //! levels = [2000, 2001, 2002, 2003]
 //! ```
 //!
+//! A weapon's entry may name the mutation script its items are made with (`script`), one of
+//! [`ERA_SCRIPTS`]: the scripts of the weapons before the skills of 2012, by kind of weapon rather
+//! than by skill. Without one a weapon takes the end-of-retail script of its skill and type.
+//!
+//! ```toml
+//! [[loot_pool.entry]]
+//! class = 350
+//! weapon_type = "Sword"
+//! script = "sword"
+//! ```
+//!
 //! And the mutation scripts its loot is made with: a [`LootMutation`] replaces ACE's script of the
 //! same name.
+//!
+//! A world whose rules say so (`loot_heritage`) may hold how often its magic loot is for one
+//! heritage: a [`LootHeritage`] for each kind of item it happens to, with the chance in percent, the
+//! heritages it draws from. An item drawn from an entry or a table of one heritage's is for that one
+//! instead. A kind without a row is never for a heritage.
+//!
+//! ```toml
+//! [[loot_heritage]]
+//! kind = "Weapon"
+//! chance = 33
+//! [[loot_heritage.draw]]
+//! heritage = "Aluvian"
+//! [[loot_heritage.draw]]
+//! heritage = "Sho"
+//! weight = 2
+//! ```
 //!
 //! A weight left out is 1. An entry with a heritage is drawn only when the item's heritage, rolled
 //! from the treasure type's heritage chances as ACE rolls it for its own heritage tables, is that
@@ -119,6 +150,39 @@ pub const HERITAGES: &[TreasureHeritageGroup] = &[
     TreasureHeritageGroup::Sho,
     TreasureHeritageGroup::Viamontian,
 ];
+
+/// The scripts a weapon's entry may name, and the weapon types each is for: those of the weapons
+/// before the skills of 2012, each by the name its script files have.
+pub const ERA_SCRIPTS: &[(&str, &[TreasureWeaponType])] = &[
+    ("axe", &[TreasureWeaponType::Axe]),
+    ("dagger", &[TreasureWeaponType::Dagger]),
+    ("dagger_ms", &[TreasureWeaponType::DaggerMS]),
+    (
+        "mace",
+        &[TreasureWeaponType::Mace, TreasureWeaponType::MaceJitte],
+    ),
+    ("spear", &[TreasureWeaponType::Spear]),
+    ("staff", &[TreasureWeaponType::Staff]),
+    ("sword", &[TreasureWeaponType::Sword]),
+    ("sword_ms", &[TreasureWeaponType::SwordMS]),
+    ("unarmed", &[TreasureWeaponType::Unarmed]),
+    ("bow", &[TreasureWeaponType::Bow]),
+    ("bow_short", &[TreasureWeaponType::Bow]),
+    ("crossbow", &[TreasureWeaponType::Crossbow]),
+    ("crossbow_light", &[TreasureWeaponType::Crossbow]),
+    ("atlatl", &[TreasureWeaponType::Atlatl]),
+    ("atlatl_regular", &[TreasureWeaponType::Atlatl]),
+    ("caster", &[TreasureWeaponType::Caster]),
+];
+
+/// The script of [`ERA_SCRIPTS`] `name` names, case aside, with the weapon types it is for.
+#[must_use]
+pub fn era_script_of(name: &str) -> Option<(&'static str, &'static [TreasureWeaponType])> {
+    ERA_SCRIPTS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        .copied()
+}
 
 fn one() -> u32 {
     1
@@ -219,6 +283,10 @@ pub struct PoolEntry {
     /// The spell selection code its items take, in place of the one ACE works out from the item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell_code: Option<u32>,
+    /// The mutation script a weapon is made with, one of [`ERA_SCRIPTS`], in place of the
+    /// end-of-retail script of its skill and type. Only a weapon's or a caster's entry has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
 }
 
 /// The most spell selection code a world's spells are for: ACE's go to 20.
@@ -416,6 +484,101 @@ impl LootCantrips {
     }
 }
 
+/// The kinds of magic item a world can say are for one heritage ([`LootHeritage`]). A weapon that
+/// casts is a `Caster`, whichever pool it is drawn from; crowns are `Jewelry`, as ACE draws them.
+pub const HERITAGE_KINDS: &[TreasureItemType] = &[
+    TreasureItemType::Weapon,
+    TreasureItemType::Caster,
+    TreasureItemType::Armor,
+    TreasureItemType::Clothing,
+    TreasureItemType::Jewelry,
+    TreasureItemType::ArtObject,
+];
+
+/// How often a kind of a world's magic loot is for one heritage, and whose. The world's rules say
+/// what that does to an item (`loot_heritage`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LootHeritage {
+    /// The kind of item, one of [`HERITAGE_KINDS`].
+    pub kind: String,
+    /// How many of a hundred magic items of the kind are, 1 to 100.
+    pub chance: u32,
+    /// The heritages an item that is no one heritage's draws from.
+    #[serde(rename = "draw")]
+    pub draws: Vec<HeritageDraw>,
+}
+
+/// One heritage a kind of loot draws from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeritageDraw {
+    /// The heritage, one of [`HERITAGES`].
+    pub heritage: String,
+    /// How likely it is beside the others.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub weight: u32,
+}
+
+impl LootHeritage {
+    /// The kind; `None` when its name names none of [`HERITAGE_KINDS`].
+    #[must_use]
+    pub fn kind(&self) -> Option<TreasureItemType> {
+        kind_of(&self.kind).filter(|k| HERITAGE_KINDS.contains(k))
+    }
+
+    /// The item it sets, as a world's rows name it (`loot-heritage weapon`).
+    #[must_use]
+    pub fn item(&self) -> String {
+        format!("loot-heritage {}", self.kind.trim().to_lowercase())
+    }
+
+    /// Its key in a pack: its kind.
+    #[must_use]
+    pub fn key(&self) -> u64 {
+        self.kind().map_or(0, |k| u64::from(k.0.cast_unsigned()))
+    }
+
+    /// Whether the row is one a world may hold: a kind of [`HERITAGE_KINDS`], a chance from 1 to
+    /// 100, and at least one heritage to draw, each once.
+    ///
+    /// # Errors
+    /// The first thing wrong with it, as a sentence.
+    pub fn validate(&self) -> Result<(), String> {
+        let me = self.item();
+        if self.kind().is_none() {
+            let kinds: Vec<String> = HERITAGE_KINDS.iter().map(ToString::to_string).collect();
+            return Err(format!(
+                "{me}: {:?} is no kind of item that is for a heritage; one is {}",
+                self.kind,
+                kinds.join(", ")
+            ));
+        }
+        if !(1..=100).contains(&self.chance) {
+            return Err(format!("{me}: a chance is 1 to 100, not {}", self.chance));
+        }
+        let known = |at: &str, name: &str| {
+            heritage_of(name).ok_or_else(|| {
+                format!(
+                    "{at}: {name:?} is no heritage; one is Aluvian, Gharundim, Sho or Viamontian"
+                )
+            })
+        };
+        if self.draws.is_empty() {
+            return Err(format!("{me}: draws from no heritage"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, d) in self.draws.iter().enumerate() {
+            let at = format!("{me} draw[{i}]");
+            weight(&at, d.weight)?;
+            if !seen.insert(known(&at, &d.heritage)?) {
+                return Err(format!("{at}: {} is there twice", d.heritage));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A world's own mix: the kinds a group of a treasure type draws from, when the type names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -439,6 +602,10 @@ pub struct MixEntry {
     /// How likely it is beside the mix's other kinds.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub weight: u32,
+    /// The tier its items are drawn at, and a weapon's mutation scripts are for, in place of the
+    /// treasure type's: two treasure types of one tier can then drop different weapons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u32>,
 }
 
 fn weight(at: &str, w: u32) -> Result<(), String> {
@@ -534,6 +701,28 @@ impl LootPool {
                     "{at}: a spell selection code is 1 to {MAX_SPELL_CODE}"
                 ));
             }
+            if let Some(name) = &e.script {
+                let made_as = match kind {
+                    TreasureItemType::Caster => Some(TreasureWeaponType::Caster),
+                    TreasureItemType::Weapon => e.weapon_type.as_deref().and_then(weapon_type_of),
+                    _ => None,
+                };
+                let Some(made_as) = made_as else {
+                    return Err(format!("{at}: only a weapon or a caster names a script"));
+                };
+                let Some((_, types)) = era_script_of(name) else {
+                    let names: Vec<&str> = ERA_SCRIPTS.iter().map(|(n, _)| *n).collect();
+                    return Err(format!(
+                        "{at}: {name:?} is no weapon script; one is {}",
+                        names.join(", ")
+                    ));
+                };
+                if !types.contains(&made_as) {
+                    return Err(format!(
+                        "{at}: the script {name:?} is not one a weapon of its type is made with"
+                    ));
+                }
+            }
             let heritage = e.heritage.as_deref().and_then(heritage_of);
             if !seen.insert((e.class, heritage)) {
                 return Err(format!("{at}: class {} is in the pool twice", e.class));
@@ -596,6 +785,9 @@ impl LootMix {
             let kind =
                 kind_of(&e.kind).ok_or_else(|| format!("{at}: {:?} is no kind of item", e.kind))?;
             weight(&at, e.weight)?;
+            if e.tier.is_some_and(|t| !(1..=MAX_TIER).contains(&t)) {
+                return Err(format!("{at}: a tier is 1 to {MAX_TIER}"));
+            }
             if !seen.insert(kind) {
                 return Err(format!("{at}: {} is in the mix twice", e.kind));
             }
@@ -654,6 +846,7 @@ json_record!(LootMix, "empyrean_loot_mix");
 json_record!(LootSpells, "empyrean_loot_spells");
 json_record!(LootCantrips, "empyrean_loot_cantrips");
 json_record!(LootMutation, "empyrean_loot_mutation");
+json_record!(LootHeritage, "empyrean_loot_heritage");
 
 #[cfg(test)]
 mod tests {
@@ -663,6 +856,7 @@ mod tests {
     fn sword(class: u32) -> PoolEntry {
         PoolEntry {
             spell_code: None,
+            script: None,
             class,
             weight: 1,
             heritage: None,
@@ -705,11 +899,41 @@ mod tests {
             tier: 1,
             entries: vec![PoolEntry {
                 spell_code: None,
+                script: None,
                 armor_type: Some("Chainmail".into()),
                 ..none
             }],
         };
         assert_eq!(armor.validate(), Ok(()));
+    }
+
+    /// A weapon's entry may name a script of the weapons before the skills of 2012, one for its
+    /// weapon type; a caster's may name the casters'; no other kind's names one.
+    #[test]
+    fn an_entrys_script_is_one_for_its_weapon_type_and_only_weapons_and_casters_have_one() {
+        let with = |script: &str| {
+            let mut e = sword(7);
+            e.script = Some(script.into());
+            e
+        };
+        assert_eq!(weapons(vec![with("sword")]).validate(), Ok(()));
+        for wrong in ["mace", "sword_ms", "heavy_sword"] {
+            assert!(weapons(vec![with(wrong)]).validate().is_err(), "{wrong}");
+        }
+        let of = |kind: &str, script: &str| LootPool {
+            kind: kind.into(),
+            tier: 1,
+            entries: vec![PoolEntry {
+                weapon_type: None,
+                ..with(script)
+            }],
+        };
+        assert_eq!(of("Caster", "caster").validate(), Ok(()));
+        assert!(of("Caster", "bow").validate().is_err());
+        assert!(of("Gem", "caster").validate().is_err());
+        for (name, types) in ERA_SCRIPTS {
+            assert!(!types.is_empty(), "{name}");
+        }
     }
 
     /// A pool is for a kind but a scroll, at a tier from 1 to 8, of entries each weighing 1 or
@@ -729,6 +953,7 @@ mod tests {
         .is_err());
         assert!(weapons(vec![PoolEntry {
             spell_code: None,
+            script: None,
             weight: 0,
             ..sword(7)
         }])
@@ -736,6 +961,7 @@ mod tests {
         .is_err());
         assert!(weapons(vec![PoolEntry {
             spell_code: None,
+            script: None,
             heritage: Some("Lugian".into()),
             ..sword(7)
         }])
@@ -744,6 +970,7 @@ mod tests {
         assert!(weapons(vec![sword(7), sword(7)]).validate().is_err());
         let sho = PoolEntry {
             spell_code: None,
+            script: None,
             heritage: Some("Sho".into()),
             ..sword(7)
         };
@@ -757,6 +984,7 @@ mod tests {
         let kind = |k: &str| MixEntry {
             kind: k.into(),
             weight: 2,
+            tier: None,
         };
         let mix = LootMix {
             group: "MagicItem".into(),
@@ -766,6 +994,16 @@ mod tests {
         assert_eq!(mix.validate(), Ok(()));
         assert_eq!(mix.item(), "loot-mix 2601 magicitem");
         assert_eq!(mix.key(), (2 << 32) | 2601);
+        let at = |tier: u32| LootMix {
+            entries: vec![MixEntry {
+                tier: Some(tier),
+                ..kind("Weapon")
+            }],
+            ..mix.clone()
+        };
+        assert_eq!(at(MAX_TIER).validate(), Ok(()));
+        assert!(at(0).validate().is_err());
+        assert!(at(MAX_TIER + 1).validate().is_err());
         assert!(LootMix {
             group: "Valuables".into(),
             ..mix.clone()
@@ -834,6 +1072,34 @@ mod tests {
         let mut entry = sword(7);
         entry.spell_code = Some(0);
         assert!(weapons(vec![entry]).validate().is_err());
+    }
+
+    /// How often a kind of loot is for one heritage is a chance in percent, of a kind that can be,
+    /// with at least one heritage to draw, each once.
+    #[test]
+    fn a_kind_of_loot_is_for_a_heritage_at_a_chance_and_draws_from_some() {
+        let draw = |h: &str| HeritageDraw {
+            heritage: h.into(),
+            weight: 1,
+        };
+        let of = |kind: &str, chance, draws: Vec<_>| LootHeritage {
+            kind: kind.into(),
+            chance,
+            draws,
+        };
+        let good = of("Weapon", 33, vec![draw("Aluvian"), draw("Sho")]);
+        assert_eq!(good.validate(), Ok(()));
+        assert_eq!(good.item(), "loot-heritage weapon");
+        for wrong in [
+            of("Gem", 33, vec![draw("Sho")]),
+            of("Weapon", 0, vec![draw("Sho")]),
+            of("Weapon", 101, vec![draw("Sho")]),
+            of("Weapon", 33, vec![]),
+            of("Weapon", 33, vec![draw("Sho"), draw("sho")]),
+            of("Weapon", 33, vec![draw("Lugian")]),
+        ] {
+            assert!(wrong.validate().is_err(), "{wrong:?}");
+        }
     }
 
     /// A mutation script is named as loot asks for one, a `.txt` with no folder, by any case, and

@@ -1028,7 +1028,8 @@ pub static ROWS: &[Behaviour] = &[
                area's name over it. A dot chooses its area, the title and the pane name it, and \
                the page's Random draws among the world's own areas. A world that brings its own \
                map picture has that picture on the page in place of the map of the four towns, \
-               each area's dot where the map pages would mark its first position on it; a world \
+               each area's dot where the map pages would mark its first position on it, or at \
+               the town when it is named for one of the four and starts underground; a world \
                without one keeps the four towns' map.",
         since: THIS_CLIENT,
         divergence: "CD-world-starting-areas",
@@ -1368,6 +1369,18 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O196-SAVE"),
         station: "dereth-testkit::dat::shell::scenario_a_rebind_is_written_beside_the_preferences",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "keymap.storage.a-key-map-that-cannot-be-written-is-told-once-by-its-name",
+        says: "A key changed on Horizon's key page while its key map is read-only, or cannot be \
+               written for another reason, works until the client closes, and the chat says that \
+               the keys cannot be saved and names the key map: once, not for every key, and again \
+               only when it fails after a save that worked.",
+        since: THIS_CLIENT,
+        divergence: "CD-022",
+        evidence: Evidence::Private("AC-EVID-KEYMAP-UNSAVED-TOLD"),
+        station: "dereth-client-shell::lib::front_end::horizon_switch_tests::a_horizon_key_that_cannot_be_saved_is_told_once_by_the_name_of_its_key_map",
         tier: Tier::Dat,
     },
     behaviour! {
@@ -1775,6 +1788,29 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "options.client-page.the-classic-view-at-the-default-is-ninety-degrees-across",
+        says: "With Field of View at its default of 90, the classic interface's view of the world is \
+               90 degrees across in any window no wider than 16:9, whatever panels are open beside \
+               the view.",
+        since: THIS_CLIENT,
+        divergence: "CD-021",
+        evidence: Evidence::Private("AC-EVID-CLASSIC-VIEW-NINETY-ACROSS"),
+        station: "dereth-classic-ui::lib::runtime::field_of_view_tests::at_the_sliders_default_the_view_is_ninety_degrees_across_as_it_was_before_the_slider",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "options.client-page.the-classic-view-follows-the-field-of-view",
+        says: "Away from its default, Field of View makes the classic interface's view taller or \
+               lower in proportion, up to 150 degrees from bottom to top. The world shows it as the \
+               slider moves; Reset puts it back and Apply keeps it. The setting is the one every \
+               interface shares, and changing interface never changes it.",
+        since: THIS_CLIENT,
+        divergence: "CD-021",
+        evidence: Evidence::Private("AC-EVID-CLASSIC-FIELD-OF-VIEW"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::classic_view_tests::the_classic_view_follows_the_stored_setting_and_stays_put_frame_after_frame",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "options.client-page.the-drop-downs-list-their-registered-choices-and-open-on-the-stored-one",
         says: "Each drop-down on the client options page opens with the row for the stored setting \
                selected and that row's caption on the shut drop-down's face, so a landscape draw \
@@ -1991,7 +2027,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "Saving under a name that already exists asks before replacing it: no leaves the old \
                file untouched and yes writes the keys that are live now. A file that cannot be \
                written is never asked about at all -- it says so in a box with one button and the \
-               file is left alone.",
+               file is left alone. OK on the page says the same when the file in use cannot be \
+               written.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-P1-43-OVERWRITE"),
         station: "dereth-testkit::dat::shell::scenario_saving_over_a_set_asks_first_and_one_that_cannot_be_written_refuses",

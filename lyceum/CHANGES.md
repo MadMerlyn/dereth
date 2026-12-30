@@ -12,6 +12,11 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+## 0.3.10 (2026-12-30)
+
+- Published world maps are sharper, and show the buildings.
+- The World view draws and clicks every placement at its class's size and in its clothing.
+
 ## 0.3.9 (2026-12-24)
 
 - Roads are full width on lands with a 12 or 8 m grid; build your world again to get them.

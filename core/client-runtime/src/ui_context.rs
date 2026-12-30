@@ -29,7 +29,9 @@ use {
 pub enum InterfaceOverrides {
     /// Classic transforms vertical motion itself, so shared inversion stays off.
     ClassicInput,
-    /// The Classic viewport determines its live field of view.
+    /// The live field of view Classic works out from the player's own and its viewport's shape.
+    /// Until [`Self::Modern`], a field of view the player chooses reaches the scene only through
+    /// this.
     ClassicViewport(f32),
     /// A successful return to Modern restores the stored input and view choices.
     Modern,
@@ -437,6 +439,11 @@ impl<'a, S: Shell> UiContext<'a, S> {
             options::{names, store},
             PrefValue,
         };
+        self.app.interface_sets_view = match overrides {
+            InterfaceOverrides::ClassicViewport(_) => true,
+            InterfaceOverrides::Modern => false,
+            InterfaceOverrides::ClassicInput => self.app.interface_sets_view,
+        };
         if let InterfaceOverrides::ClassicViewport(fov) = overrides {
             let current = self.scene().map(|s| s.render_preferences().field_of_view);
             if current.is_some_and(|c| (c - fov).abs() > f32::EPSILON) {
@@ -699,6 +706,12 @@ impl<'a, S: Shell> UiContext<'a, S> {
     /// The saved screen layout was loaded, or will not be.
     pub fn screen_layout_done(&mut self) {
         self.app.pending_auto_layout = false;
+    }
+
+    /// The game screen's windows were built again: the player's saved layout goes on them as it
+    /// did when they entered the world.
+    pub fn load_screen_layout_again(&mut self) {
+        self.app.pending_auto_layout = true;
     }
 
     /// The character screen's asks: log on, delete, restore.

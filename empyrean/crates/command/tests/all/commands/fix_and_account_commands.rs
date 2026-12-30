@@ -953,6 +953,107 @@ fn verify_skill_credits_counts_heritage_level_and_quest_credits() {
     assert_eq!(b.get_property_int(PropertyInt::TotalSkillCredits), Some(51));
 }
 
+/// Divergence: V-second-heritage-skills
+/// The check prices a character's skills by the set of free skills it has.
+#[test]
+fn verify_skill_credits_takes_the_second_heritage_sets_skills_as_free() {
+    use empyrean_common::era::EraExt as _;
+    for (second, honest) in [(true, true), (false, false)] {
+        let mut ts = server(|w| {
+            w.content = std::sync::Arc::new(
+                empyrean_content::MemContent::new().table_rows(
+                    empyrean_content::world_tables::TableRows {
+                        layer: "2010-09-plans-within-plans".into(),
+                        file: "heritages.toml".into(),
+                        rows: "[[heritage-skill]]\nheritage = \"Aluvian\"\n\
+                               skill = \"Melee Defense\"\ntrained_cost = 0\n\
+                               specialized_cost = 0\nsecond = true\n"
+                            .into(),
+                    },
+                ),
+            );
+            w.era = empyrean_common::era::EraId::Infiltration.rules();
+            seed_player(
+                w,
+                "u64d",
+                AccessLevel::Player,
+                DELTA,
+                "Delta Tester",
+                |b| {
+                    b.set_property(PropertyInt::HeritageGroup, 1);
+                    b.set_property(PropertyInt::Level, 1);
+                    b.set_property(PropertyInt::AvailableSkillCredits, 50);
+                    b.set_property(PropertyInt::TotalSkillCredits, 50);
+                    b.set_property(PropertyInt::AlternateRacialSkills, i32::from(second));
+                    let s = b.properties_skill.get_or_insert_with(DotNetDict::new);
+                    s.insert(
+                        Skill::MeleeDefense,
+                        PropertiesSkill {
+                            sac: SkillAdvancementClass::Specialized,
+                            ..PropertiesSkill::default()
+                        },
+                    );
+                },
+                |_| {},
+            );
+        });
+        let said = console(&mut ts, dfc::handle_verify_skill_credits, &[]);
+        assert_eq!(
+            said == ["Verified skill credits for 1 players"],
+            honest,
+            "{said:?}"
+        );
+    }
+}
+
+/// Divergence: V-skill-credits-by-the-world
+/// Launch's levels give no credit at 32, so an honest level 50 character there has one less than at
+/// the end of retail, and the check finds nothing wrong with either.
+#[test]
+fn verify_skill_credits_counts_by_the_worlds_own_levels() {
+    let end_of_retail: Vec<usize> = (2..=10)
+        .chain([12, 14, 16, 18, 20, 23, 26, 29, 32, 35])
+        .chain((40..=130).step_by(5))
+        .collect();
+    let launch: Vec<usize> = end_of_retail.iter().copied().filter(|l| *l != 32).collect();
+    for (gives, earned) in [(end_of_retail, 22), (launch, 21)] {
+        let mut table = sample::xp_table();
+        table.level_credits = (0..=130).map(|l| u32::from(gives.contains(&l))).collect();
+        let dats = empyrean_testkit::dats::with_stat_tables(FakeDats::new())
+            .with_portal(file_id::XP_TABLE, table)
+            .with_portal(file_id::CHAR_GEN, sample::char_gen())
+            .with_skill_table(sample::skill_table())
+            .build()
+            .expect("fake dats");
+        for (total, honest) in [(50 + earned, true), (50 + earned - 1, false)] {
+            let mut ts = TestServer::with_setup(dats.clone(), |w| {
+                seed_player(
+                    w,
+                    "u64d",
+                    AccessLevel::Player,
+                    DELTA,
+                    "Delta Tester",
+                    |b| {
+                        b.set_property(PropertyInt::HeritageGroup, 1);
+                        b.set_property(PropertyInt::Level, 50);
+                        b.set_property(PropertyInt::AvailableSkillCredits, total);
+                        b.set_property(PropertyInt::TotalSkillCredits, total);
+                        let s = b.properties_skill.get_or_insert_with(DotNetDict::new);
+                        s.insert(Skill::MeleeDefense, PropertiesSkill::default());
+                    },
+                    |_| {},
+                );
+            });
+            let said = console(&mut ts, dfc::handle_verify_skill_credits, &[]);
+            assert_eq!(
+                said == ["Verified skill credits for 1 players"],
+                honest,
+                "{said:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn verify_heritage_and_max_augs() {
     let mut ts = server(|w| {

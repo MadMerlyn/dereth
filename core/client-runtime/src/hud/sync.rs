@@ -3,6 +3,23 @@
 use super::*;
 
 impl Hud {
+    /// Leave the monsters that stand still off the radar just rebuilt, as it was before March 2002
+    /// ("almost all creatures were only visible on radar when moving in some way"). Players and
+    /// people who can't be attacked stay on it. Only for a world that asks for it.
+    pub fn leave_out_still_monsters(
+        &mut self,
+        moves: impl Fn(dereth_primitives::ObjectId) -> bool,
+    ) {
+        for e in &mut self.radar {
+            let monster = e.is_attackable
+                && !e.is_player
+                && e.bitfield & dereth_client_contract::radar::bitfield::ATTACKABLE != 0;
+            if monster && !moves(e.id) {
+                e.radar_enum = radar_enum_value::UNDEF;
+            }
+        }
+    }
+
     /// Rebuild the derived per-frame values: the radar list, the coordinates and the heading.
     ///
     /// The radar's regeneration walks every live weenie and adds each one; this is that walk,
@@ -12,7 +29,11 @@ impl Hud {
         let world = &objects.world;
         let player = world.player;
         self.radar.clear();
+        self.radar_hidden.clear();
         let origin = viewer.map(|v| v.position);
+        // A player of another world the player chose not to see is left off the radar, and so is
+        // what one holds.
+        let hidden = world.hidden_by_choice();
         for (id, presence) in objects.presences() {
             let Some(w) = world.weenie(id) else { continue };
             let pwd = &w.pwd;
@@ -37,7 +58,12 @@ impl Hud {
                 }
                 _ => (0.0, 0.0, 0.0),
             };
-            self.radar.push(RadarEntry {
+            let list = if hidden.contains(id) {
+                &mut self.radar_hidden
+            } else {
+                &mut self.radar
+            };
+            list.push(RadarEntry {
                 id,
                 player_space,
                 blip_color: pwd.blip_color.unwrap_or(0),
@@ -359,7 +385,7 @@ impl Hud {
     /// differs, and it takes the `None` arm — audible — which is the safe direction.
     #[must_use]
     pub fn speaker_player_space(&self, id: ObjectId) -> Option<(f32, f32)> {
-        let e = self.radar.iter().find(|e| e.id == id && e.in_world)?;
+        let e = self.speaker_entry(id)?;
         Some((e.player_space.0, e.player_space.1))
     }
 
@@ -381,9 +407,18 @@ impl Hud {
     /// escape, and the caller must not confuse the two.
     #[must_use]
     pub fn speaker_distance(&self, id: ObjectId) -> Option<f32> {
-        let e = self.radar.iter().find(|e| e.id == id && e.in_world)?;
+        let e = self.speaker_entry(id)?;
         let (x, y, z) = e.player_space;
         Some((x * x + y * y + z * z).sqrt())
+    }
+
+    /// A speaker's entry with a place in the world: on the radar, or left off it by the player's
+    /// choice, which changes nothing about where a speaker is heard.
+    fn speaker_entry(&self, id: ObjectId) -> Option<&RadarEntry> {
+        self.radar
+            .iter()
+            .chain(&self.radar_hidden)
+            .find(|e| e.id == id && e.in_world)
     }
 
     /// The read-only seam the HUD panels see.

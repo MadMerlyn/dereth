@@ -53,6 +53,10 @@ function R.selected_character()
 	if sel.class ~= "Player" and sel.type ~= nil and bit32.band(sel.type, 0x10) == 0 then
 		return nil, tostring(sel.name) .. " is not a character"
 	end
+	-- A player of another world walks that world's ground, through what stands here.
+	if sel.class == "Player" and string.find(sel.name or "", "@", 1, true) then
+		return nil, tostring(sel.name) .. " is on another world"
+	end
 	return sel
 end
 
@@ -267,15 +271,15 @@ function R.describe(p)
 end
 
 local function route_of(E)
-	if E.route == nil then
-		E.route = R.new("circular")
-		E.route_name = nil
+	if E.route() == nil then
+		E.use_route(R.new("circular"))
 	end
-	return E.route
+	return E.route()
 end
 
 local function edited(E, r)
-	E.route_edited, r.modified = true, true
+	E.set_route_edited(true)
+	r.modified = true
 	r.rooms, r.covered, r.visited, r.total = nil, nil, nil, nil
 	r.rows = nil
 end
@@ -298,7 +302,7 @@ end
 
 -- Remove waypoint `i` of the macro's route. Answers what was done.
 function R.remove(E, i)
-	local r = E.route
+	local r = E.route()
 	if r == nil or r.points[i] == nil then
 		return "no such waypoint"
 	end
@@ -311,7 +315,7 @@ end
 -- Move waypoint `i` of the macro's route by `by` places (-1 up, 1 down). Answers its new index,
 -- or nil when it cannot move.
 function R.move(E, i, by)
-	local r = E.route
+	local r = E.route()
 	local j = i and i + by
 	if r == nil or r.points[i] == nil or r.points[j] == nil then
 		return nil
@@ -333,23 +337,24 @@ function R.edit(E, verb, words)
 				return why
 			end
 			E.set_route(R.new("follow", who), "made in the game")
-			E.route_name, E.route_edited = nil, true
+			E.set_route_name(nil)
+			E.set_route_edited(true)
 			return "a new route following " .. tostring(who.name)
 		end
 		local ok, r = pcall(R.new, kind)
 		if not ok then
 			return "a route is circular, linear, once or follow"
 		end
-		E.route, E.route_name, E.route_edited = r, nil, true
+		E.use_route(r, nil, true)
 		return "a new " .. kind .. " route"
-	elseif verb == "add" and E.route ~= nil and E.route.kind == "follow" then
+	elseif verb == "add" and E.route() ~= nil and E.route().kind == "follow" then
 		-- A follow route's Add sets whom it follows: the selected character (VTank's Route tab).
 		local who, why = R.selected_character()
 		if who == nil then
 			return why
 		end
-		E.route.target, E.route.target_id = who.name, who.id
-		E.route_edited = true
+		E.route().target, E.route().target_id = who.name, who.id
+		E.set_route_edited(true)
 		return "following " .. tostring(who.name)
 	elseif verb == "add" then
 		local at = R.coords(table.concat(words, " ", 3))
@@ -380,43 +385,44 @@ function R.edit(E, verb, words)
 	elseif verb == "checkpoint" then
 		return added(E, R.point("checkpoint"), "checkpoint")
 	elseif verb == "reverse" then
-		if E.route == nil or E.route.kind == "follow" then
+		if E.route() == nil or E.route().kind == "follow" then
 			return "no route of waypoints"
 		end
-		R.reverse(E.route)
-		return string.format("%s: %d waypoints", E.route.reversed and "run reversed" or "run as made", #E.route.points)
+		R.reverse(E.route())
+		return string.format("%s: %d waypoints", E.route().reversed and "run reversed" or "run as made", #E.route().points)
 	elseif verb == "save" and words[3] ~= nil then
-		if E.route == nil then
+		if E.route() == nil then
 			return "no route"
 		end
 		local name = table.concat(words, " ", 3)
 		if not string.find(string.lower(name), "%.nav$") then
 			name = name .. ".nav"
 		end
-		local ok, why = pcall(files.save_data, "routes/" .. name, R.write(E.route))
+		local ok, why = pcall(files.save_data, "routes/" .. name, R.write(E.route()))
 		if not ok then
-			return "could not save " .. name .. ": " .. tostring(why)
+			return "could not save " .. name .. ": " .. E.plain_error(why)
 		end
 		-- Keep the live room graph for detours during this run.
-		E.route_name, E.route_edited = name, false
-		E.route.modified = nil
-		if E.route.kind == "follow" then
-			return string.format("saved routes/%s (following %s)", name, tostring(E.route.target))
+		E.set_route_name(name)
+		E.set_route_edited(false)
+		E.route().modified = nil
+		if E.route().kind == "follow" then
+			return string.format("saved routes/%s (following %s)", name, tostring(E.route().target))
 		end
-		return string.format("saved routes/%s (%d waypoints)", name, #E.route.points)
+		return string.format("saved routes/%s (%d waypoints)", name, #E.route().points)
 	elseif verb == "points" then
-		if E.route == nil then
+		if E.route() == nil then
 			return "no route"
 		end
-		if E.route.kind == "follow" then
-			return E.route_words(E.route)
+		if E.route().kind == "follow" then
+			return E.route_words(E.route())
 		end
 		local kinds = {}
-		for i, p in ipairs(E.route.points) do
+		for i, p in ipairs(E.route().points) do
 			kinds[i] = p.kind
 		end
-		return string.format("%s%s, %d waypoints: %s", E.route.kind, E.route.reversed and " (run reversed)" or "",
-			#E.route.points, table.concat(kinds, ", "))
+		return string.format("%s%s, %d waypoints: %s", E.route().kind, E.route().reversed and " (run reversed)" or "",
+			#E.route().points, table.concat(kinds, ", "))
 	end
 	return nil
 end

@@ -1041,6 +1041,342 @@ fn a_delete_reaches_players_in_the_reach_who_never_knew_or_forgot_the_object() {
     );
 }
 
+/// The last state update (`0xF74B`) a client was sent: the state word and its stamp.
+fn last_state_sent(client: u16) -> Option<(i32, u16)> {
+    empyrean_world::network::game_messages::game_message::take_sent()
+        .iter()
+        .filter(|(s, _, b)| s.client_id == client && b.starts_with(&0xF74Bu32.to_le_bytes()))
+        .map(|(_, _, b)| {
+            (
+                i32::from_le_bytes([b[8], b[9], b[10], b[11]]),
+                u16::from_le_bytes([b[14], b[15]]),
+            )
+        })
+        .next_back()
+}
+
+/// V287 (the retail pcaps): two players stand together. One goes far away and is shown there after
+/// having been hidden; the other, who still knows them, follows. It is sent the state it missed as
+/// it arrives, with the stamp that state went out with, and no new create. Without it the first
+/// would stay hidden on the other's client.
+#[test]
+fn a_player_who_follows_another_is_sent_the_state_they_took_on_while_apart() {
+    use empyrean_entity::enums::PhysicsState;
+    use empyrean_world::world_objects::world_object::enqueue_broadcast_physics_state;
+
+    let mut w = world_with(&[HOME, 0xAAB4, 0xACB4]);
+    let first = spawn_player(&mut w, P, 1, at(HOME, 100.0, 100.0, 20.0));
+    let second = spawn_player(&mut w, P + 1, 2, at(HOME, 102.0, 100.0, 20.0));
+    for player in [first, second] {
+        // a player's create carries the character's looks
+        let o = w.objects.get_mut(player).expect("a player");
+        o.player.as_mut().expect("a player").player.character =
+            Some(empyrean_store::models::shard::Character::default());
+    }
+    let hf = enter_landblock(&mut w, first);
+    let hs = enter_landblock(&mut w, second);
+    phys_ext::set_physics_state(&mut w, first, PhysicsState::Hidden, Some(true));
+    enqueue_broadcast_physics_state(&mut w, first);
+    let (hidden, stamp) = last_state_sent(2).expect("the second saw the first hide");
+    assert_ne!(hidden & PhysicsState::Hidden.0, 0);
+
+    let far = phys_ext::to_physics_position(&at(0xACB4, 100.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, hf, &far));
+    world_object::sync_location(&mut w, first);
+    empyrean_world::managers::landblock_manager::relocate_object_for_physics(&mut w, first, true);
+    tick(&mut w, 7.0);
+    phys_ext::set_physics_state(&mut w, first, PhysicsState::Hidden, Some(false));
+    enqueue_broadcast_physics_state(&mut w, first);
+    assert_eq!(last_state_sent(2), None, "out of reach: not sent it then");
+
+    tick(&mut w, 1.0);
+    let beside = phys_ext::to_physics_position(&at(0xACB4, 102.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, hs, &beside));
+    let sent = empyrean_world::network::game_messages::game_message::take_sent();
+    let to_second: Vec<u32> = sent
+        .iter()
+        .filter(|(s, _, _)| s.client_id == 2)
+        .map(|(_, _, b)| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    assert!(!to_second.contains(&0xF745), "still known: no create");
+    let state = sent
+        .iter()
+        .find(|(s, _, b)| s.client_id == 2 && b.starts_with(&0xF74Bu32.to_le_bytes()))
+        .map(|(_, _, b)| b.clone())
+        .expect("sent the state it missed as it arrives");
+    let word = i32::from_le_bytes([state[8], state[9], state[10], state[11]]);
+    assert_eq!(word & PhysicsState::Hidden.0, 0, "the first is shown");
+    assert_eq!(
+        u16::from_le_bytes([state[14], state[15]]),
+        stamp + 1,
+        "the stamp it went out with"
+    );
+
+    // once told, it is not told again
+    assert!(phys_ext::set_position(&mut w, hs, &far));
+    assert!(phys_ext::set_position(&mut w, hs, &beside));
+    assert_eq!(last_state_sent(2), None);
+}
+
+/// V287: an object forgotten while away is created afresh on the return, in its present state, so
+/// what was missed is dropped with it.
+#[test]
+fn an_update_missed_of_an_object_since_forgotten_is_not_sent_beside_its_create() {
+    let mut w = world_with(&[HOME, 0xAAB4, 0xACB4]);
+    let x = spawn(
+        &mut w,
+        0x7000_0001,
+        KindData::WorldObject,
+        0,
+        at(HOME, 110.0, 100.0, 20.0),
+    );
+    enter_landblock(&mut w, x);
+    let p = spawn_player(&mut w, P, 1, at(HOME, 100.0, 100.0, 20.0));
+    let hp = enter_landblock(&mut w, p);
+    let home = phys_ext::to_physics_position(&at(HOME, 100.0, 100.0, 20.0));
+    let far = phys_ext::to_physics_position(&at(0xACB4, 100.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, hp, &far));
+    world_object::sync_location(&mut w, p);
+    empyrean_world::managers::landblock_manager::relocate_object_for_physics(&mut w, p, true);
+    empyrean_world::world_objects::world_object::enqueue_broadcast_physics_state(&mut w, x);
+    tick(&mut w, 22.0);
+    let _ = sent_opcodes();
+    assert!(phys_ext::set_position(&mut w, hp, &home));
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF745), 1, "created afresh");
+    assert_eq!(received(&sent, 1, 0xF74B), 0, "and nothing else to say");
+}
+
+/// The rooms of [`world_of_rooms`]: the first two see each other, the third sees neither.
+const HALL: u32 = 0xA9B4_0102;
+const NEXT_ROOM: u32 = 0xA9B4_0103;
+const FAR_ROOM: u32 = 0xA9B4_0104;
+
+/// A world whose one landblock has, over its land, three rooms that do not see outside.
+fn world_of_rooms() -> World {
+    use dereth_physics::geom::bsp::{BspNode, BspNodeKind, BspTree};
+    use dereth_physics::geom::{Plane, Sphere};
+    use dereth_physics::{EnvCellGeometry, StaticLandSource};
+    let mut w = world_with(&[HOME]);
+    let mut land = StaticLandSource::linear();
+    land.add_flat_block(dereth_primitives::LandblockId(HOME), 10);
+    for (id, sees) in [
+        (HALL, vec![NEXT_ROOM]),
+        (NEXT_ROOM, vec![HALL]),
+        (FAR_ROOM, vec![]),
+    ] {
+        // every point over 10 m up is inside; the cell a body is put in says which room it is in
+        let inside = BspTree {
+            nodes: vec![BspNode {
+                sphere: Sphere::new(Vec3::new(96.0, 96.0, 20.0), 400.0),
+                splitting_plane: Plane {
+                    normal: Vec3::new(0.0, 0.0, 1.0),
+                    d: -10.0,
+                },
+                pos_child: None,
+                neg_child: None,
+                kind: BspNodeKind::Node,
+                in_polys: Vec::new(),
+            }],
+            polygons: Vec::new().into(),
+        };
+        land.add_cell(EnvCellGeometry {
+            id: CellId(id),
+            cell_bsp: Some(std::sync::Arc::new(inside)),
+            holds_without_portals: true,
+            seen_outside: false,
+            stab_list: sees.into_iter().map(CellId).collect(),
+            ..EnvCellGeometry::default()
+        });
+    }
+    phys_ext::use_land_source(&mut w, std::sync::Arc::new(land));
+    phys_ext::register_setup(
+        &mut w,
+        SETUP,
+        SetupGeometry {
+            step_up_height: 0.3,
+            step_down_height: 0.3,
+            ..land::test_setup_geometry()
+        },
+    );
+    phys_ext::load_landblock(&mut w, HOME);
+    w
+}
+
+/// Moves a body into `room`, as its own motion would, and its object's location with it.
+fn walk_into(w: &mut World, g: ObjectGuid, room: u32, x: f32) {
+    let h = phys_ext::physics_obj(w, g).expect("a body");
+    assert!(phys_ext::set_position(
+        w,
+        h,
+        &cell_pos(HOME, room & 0xFFFF, x, 100.0)
+    ));
+    assert_eq!(phys_ext::cur_cell(w, h), Some(CellId(room)));
+    world_object::sync_location(w, g);
+}
+
+/// A door in the hall, a player in the next room, who sees it, and one in the far room, who does
+/// not. Nothing sent so far is left to read.
+fn door_scene() -> (World, ObjectGuid, [ObjectGuid; 2]) {
+    let mut w = world_of_rooms();
+    let door = spawn(
+        &mut w,
+        0x7000_0001,
+        KindData::WorldObject,
+        0,
+        at(HOME, 100.0, 100.0, 20.0),
+    );
+    enter_landblock(&mut w, door);
+    walk_into(&mut w, door, HALL, 100.0);
+    let near = spawn_player(&mut w, P, 1, at(HOME, 110.0, 100.0, 20.0));
+    enter_landblock(&mut w, near);
+    walk_into(&mut w, near, NEXT_ROOM, 110.0);
+    let far = spawn_player(&mut w, P + 1, 2, at(HOME, 120.0, 100.0, 20.0));
+    enter_landblock(&mut w, far);
+    walk_into(&mut w, far, FAR_ROOM, 120.0);
+    for player in [near, far] {
+        // a player's create carries the character's looks
+        let o = w.objects.get_mut(player).expect("a player");
+        o.player.as_mut().expect("a player").player.character =
+            Some(empyrean_store::models::shard::Character::default());
+    }
+    // the land over the rooms was where they came in: forget what they saw there
+    tick(&mut w, 22.0);
+    for player in [near, far] {
+        let h = phys_ext::physics_obj(&w, player).expect("a body");
+        om::destroy_objects(&mut w, h);
+    }
+    let _ = sent_opcodes();
+    (w, door, [near, far])
+}
+
+fn open_door(w: &mut World, door: ObjectGuid) {
+    let open = empyrean_world::network::motion::movement_data::Motion::new(
+        MotionStance::NonCombat,
+        MotionCommand::On,
+        1.0,
+    );
+    empyrean_world::world_objects::world_object_networking::enqueue_broadcast_motion(
+        w, door, &open, None, None,
+    );
+}
+
+/// V286 (the retail captures): in a dungeon a player is told of what is in the rooms it can see
+/// and of nothing else, though the whole dungeon is one landblock. Its client keeps only those
+/// rooms, so a door it was told of too early would stand open and never be one to walk through.
+#[test]
+fn a_door_opened_out_of_sight_in_a_dungeon_is_not_told_to_the_player() {
+    let (mut w, door, [near, far]) = door_scene();
+    assert_eq!(
+        empyrean_world::world_objects::world_object_networking::reach_players(&w, door),
+        vec![near]
+    );
+    open_door(&mut w, door);
+    empyrean_world::world_objects::world_object::enqueue_broadcast_physics_state(&mut w, door);
+    send_position(&mut w, door);
+    let sent = sent_opcodes();
+    for (update, opcode) in [("motion", 0xF74C), ("state", 0xF74B), ("position", 0xF748)] {
+        assert_eq!(received(&sent, 1, opcode), 1, "{update}: the next room");
+        assert_eq!(received(&sent, 2, opcode), 0, "{update}: the far room");
+    }
+    let _ = far;
+}
+
+fn send_position(w: &mut World, g: ObjectGuid) {
+    empyrean_world::world_objects::world_object_networking::send_update_position(w, g, false);
+}
+
+/// V286, V287: a player who walked out of a door's sight and comes back within the 21 s is told
+/// then, once, that it opened meanwhile, when its client has the room to open it in.
+#[test]
+fn a_door_opened_while_the_player_was_out_of_its_sight_is_told_as_they_come_back() {
+    let (mut w, door, [near, _]) = door_scene();
+    walk_into(&mut w, near, FAR_ROOM, 110.0);
+    tick(&mut w, 5.0);
+    open_door(&mut w, door);
+    assert_eq!(received(&sent_opcodes(), 1, 0xF74C), 0, "out of its sight");
+
+    walk_into(&mut w, near, NEXT_ROOM, 110.0);
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF745), 0, "still known: no create");
+    assert_eq!(received(&sent, 1, 0xF74C), 1, "back: told that it opened");
+
+    walk_into(&mut w, near, FAR_ROOM, 110.0);
+    walk_into(&mut w, near, NEXT_ROOM, 110.0);
+    assert_eq!(received(&sent_opcodes(), 1, 0xF74C), 0, "told once");
+}
+
+/// V286 (the retail captures): the position that takes an object out of a player's sight is still
+/// sent, so that the client does not keep it standing in the doorway; the next ones are not.
+#[test]
+fn an_object_that_walks_out_of_sight_in_a_dungeon_is_followed_one_position_further() {
+    let (mut w, walker, [near, _]) = door_scene();
+    walk_into(&mut w, walker, FAR_ROOM, 101.0);
+    send_position(&mut w, walker);
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF748), 1, "where it went");
+    assert_eq!(received(&sent, 2, 0xF748), 1, "the far room sees it now");
+
+    walk_into(&mut w, walker, FAR_ROOM, 102.0);
+    send_position(&mut w, walker);
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF748), 0, "out of sight");
+    assert_eq!(received(&sent, 2, 0xF748), 1);
+
+    // it walks back in: the player, who still knows it, is told where it is
+    walk_into(&mut w, walker, HALL, 101.0);
+    send_position(&mut w, walker);
+    assert!(received(&sent_opcodes(), 1, 0xF748) >= 1);
+    let _ = near;
+}
+
+/// V286: a player who still knows an object is told that it is gone wherever they are, since their
+/// client still holds it; one who does not know it and cannot see its room is not.
+#[test]
+fn a_delete_in_a_dungeon_reaches_a_player_who_still_knows_the_object() {
+    let (mut w, thing, [near, _]) = door_scene();
+    walk_into(&mut w, near, FAR_ROOM, 110.0);
+    let _ = sent_opcodes();
+    let delete = empyrean_world::network::game_messages::messages::game_message_delete_object::game_message_delete_object(
+        w.objects.get_mut(thing).expect("the thing"),
+    );
+    empyrean_world::world_objects::world_object_networking::enqueue_broadcast(
+        &mut w,
+        thing,
+        false,
+        &[delete],
+    );
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF747), 1, "still knows it");
+    assert_eq!(received(&sent, 2, 0xF747), 0, "never knew it");
+}
+
+/// V286 (the retail captures): what happens in a cellar is not told to a player outdoors above it,
+/// nor what happens outdoors to one in the cellar.
+#[test]
+fn a_cellar_and_the_land_above_it_are_not_told_of_each_other() {
+    let (mut w, door, [near, _]) = door_scene();
+    let above = spawn_player(&mut w, P + 2, 3, at(HOME, 101.0, 100.0, 20.0));
+    enter_landblock(&mut w, above);
+    let _ = sent_opcodes();
+    open_door(&mut w, door);
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF74C), 1, "the next room");
+    assert_eq!(received(&sent, 3, 0xF74C), 0, "outdoors, 1 m away");
+
+    let h = phys_ext::physics_obj(&w, door).expect("a body");
+    let outdoors = phys_ext::to_physics_position(&at(HOME, 100.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, h, &outdoors));
+    world_object::sync_location(&mut w, door);
+    send_position(&mut w, door);
+    let _ = sent_opcodes();
+    open_door(&mut w, door);
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF74C), 0, "from under the land");
+    assert_eq!(received(&sent, 3, 0xF74C), 1, "outdoors");
+    let _ = near;
+}
+
 /// The chat message every ranged broadcast below sends, as speech, emotes and local chat do.
 fn chat_message() -> empyrean_world::network::game_messages::game_message::GameMessage {
     empyrean_world::network::game_messages::game_message::GameMessage::new(

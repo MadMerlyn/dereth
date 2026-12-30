@@ -44,6 +44,44 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "map.drawn.lies-inside-the-game-s-frame-with-its-places-marked",
+        says: "With Use Original Map off, the map page shows the world drawn from its land inside \
+               the game's own picture's frame, once it is drawn and the game's until then. Every \
+               place, the player and a press on the map fall on the same spots as on the game's \
+               picture, and the places are marked and named as they are on it.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-PAGE"),
+        station: "dereth-client-shell::lib::front_end::drawn_map::tests::the_drawn_land_lies_where_each_page_marks_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "map.drawn.shows-when-use-original-map-is-unchecked",
+        says: "The Client Options pages of the modern, fixed and classic interfaces have a Use \
+               Original Map box under Display, checked at first and after Defaults, which the \
+               profile keeps. Unchecked, the map page shows the drawn map. Horizon, whose map is \
+               always the drawn one, has no box.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-OPTION"),
+        station: "dereth-client-contract::lib::options::drawn_map::tests::the_box_is_on_the_pages_of_the_interfaces_with_the_game_s_map_and_checked_at_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "map.drawn.zooms-with-the-wheel-and-moves-with-a-drag",
+        says: "With Use Original Map off, the wheel over the map page's land zooms it about the \
+               pointer, up to 64 times, and dragging it with the left button moves it. The \
+               places' marks, the player's, the coordinates and the plugins' marks follow, and \
+               the places stand where the world's land has them. A press the pointer does not \
+               move from is a click as before. The page opens on the whole world, and the game's \
+               own picture neither zooms nor moves.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-ZOOM"),
+        station: "dereth-client-shell::lib::front_end::drawn_map::tests::a_press_is_a_click_until_the_pointer_moves_and_then_it_moves_the_map",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "map.page.a-freshly-opened-map-highlights-no-town-at-all",
         says: "A map page the player has just opened shows every town resting: no frame is drawn \
                round any of them, each is inside the map picture, and the frame each one carries \
@@ -133,7 +171,7 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "map.regions.follow-world-profile",
-        says: "Both interfaces show the connected world profile's map regions and Yanshi position, independently of interface artwork.",
+        says: "Both interfaces name the places the connected world's map shows, and Yanshi where that map has it, independently of interface artwork.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-MAP-WORLD-PROFILE"),
         station: "dereth-client-contract::lib::panels::map::tests::profiles_select_regions_and_yanshi_position",
@@ -472,6 +510,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "movement.correction.a-position-sent-again-brings-back-a-body-that-has-moved-since",
+        says: "A body that has moved off the place the server gave it, as one whose motion carries \
+               it while its character gets nowhere, glides back when the server sends that same \
+               place again.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SAME-POSITION-AGAIN"),
+        station: "dereth-testkit::dat::world::scenario_a_position_sent_again_brings_back_a_body_that_has_moved_since",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "movement.correction.a-teleport-out-of-the-world-drops-a-glide-that-was-already-in-flight",
         says: "A teleport into land the client has not loaded takes the body out of the world and \
                drops any glide that was already in flight, so nothing afterwards drags the body \
@@ -709,6 +757,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "movement.remote-body.an-ethereal-body-thrown-up-under-gravity-lands-back-on-the-ground",
+        says: "A body sent ethereal and ignoring collisions still stands on the ground. Thrown up \
+               by a vector update, it rises and, when it falls under gravity, comes back down \
+               onto the ground and never through it; landing on a hillside it slides a little \
+               way down the slope and stops. Without gravity it flies on.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-ETHEREAL-GRAVITY-LANDING"),
+        station: "dereth-client::dat::objects::ethereal_jump::an_ethereal_body_thrown_up_under_gravity_lands_on_the_ground_and_one_without_flies_on",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "movement.run.a-body-whose-animation-table-is-replaced-still-runs-when-the-player-said-run",
         says: "Anything the shard sends that replaces a body's animations puts it back to walking pace, and \
                the player never touched anything. The next time he presses a movement key the body works out \
@@ -772,8 +831,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "movement.server-control.a-press-during-the-servers-hold-is-sent-and-a-release-is-not",
         says: "While the server holds the character's movement, letting a movement key go only \
-               takes it off the held keys and tells the server nothing, and pressing one takes \
-               control back and is sent at once, in the stance the server left him in.",
+               takes it off the held keys and tells the server nothing: a walk to something used \
+               goes on to its end. Pressing one takes control back and is sent at once, in the \
+               stance the server left him in.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-SERVER-HOLD-PRESS-SENT"),
         station: "dereth-headless::dat::presentation::held_key_through_stance_stops::a_press_during_the_servers_hold_is_sent_and_a_release_is_not",
@@ -1090,6 +1150,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.collision.every-sphere-of-a-round-object-stops-a-body",
+        says: "An object whose solid shape is a set of round lumps, such as a long boulder, is \
+               solid in every one of them, however many it has.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SPHERE-LANDING-EVERY-SPHERE"),
+        station: "dereth-physics::cpu::collision::sphere_landing::a_rock_of_three_spheres_is_solid_in_all_three",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.constraint.a-body-held-by-the-servers-position-stops-after-fifty-meters",
         says: "Each position of the player's own the server sends holds the body near it: from \
                there the body moves freely for 10 m of travel (5 m indoors), more and more slowly \
@@ -1180,6 +1249,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.landing.a-body-landing-on-the-side-of-a-round-object-slides-off-it",
+        says: "A body that comes down on a round object, such as a boulder or a bush, lands where \
+               it touches it: on the very top it stands, and on the side it slides off to the \
+               ground. Two round objects close together do not hold it by their sides, and it \
+               slides off a creature the same way.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SPHERE-LANDING"),
+        station: "dereth-physics::cpu::collision::sphere_landing::a_body_landing_on_the_side_of_a_round_rock_slides_off_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.motion.a-body-walking-on-level-ground-moves-as-the-clients",
         says: "A body walking on level ground ends every step exactly where the original client's \
                does, to the last digit, even right beside the corner where four landblocks meet.",
@@ -1230,6 +1310,17 @@ pub static ROWS: &[Behaviour] = &[
         since: TOOLING,
         evidence: Evidence::Private("AC-EVID-PART-POSE-HOST-KEPT"),
         station: "dereth-physics::cpu::motion::part_pose::a_pose_its_host_wrote_is_kept_and_a_body_without_a_mesh_is_never_posed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.parts.an-object-scaled-after-placing-keeps-its-parts-where-they-stood",
+        says: "An object given its size once its parts stand, as generated scenery is, is met \
+               where the parts stood, each at the new size: a floor set 20 metres out and then \
+               halved stops a body 20 metres out and not one 10 metres out. One placed at the \
+               size it has, or posed by an animation, is met 10 metres out.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCALED-SCENERY-COLLISION"),
+        station: "dereth-physics::cpu::transition::rules::an_object_scaled_after_placing_is_met_where_its_parts_stood",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1315,6 +1406,24 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O940-TRANSITION"),
         station: "dereth-physics::cpu::transition::failed_transition::a_failed_transition_keeps_the_bodys_origin_and_takes_only_the_rotation",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.transition.a-body-without-spheres-is-a-small-ball-at-any-size",
+        says: "A body whose model has no spheres to collide with moves and is placed as a ball of \
+               0.1 m radius, the same however large the body is drawn.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYS-DUMMY-SPHERE-UNSCALED"),
+        station: "dereth-physics::cpu::transition::placement_samples::a_body_without_spheres_is_placed_as_the_same_small_ball_at_any_scale",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.transition.a-placement-point-in-no-room-is-not-free",
+        says: "Placing a body where it does not fit passes over the points around it that are in no \
+               room, though nothing is in the way there, and goes on to the next.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYS-PLACEMENT-NO-ROOM"),
+        station: "dereth-physics::cpu::transition::placement_samples::a_placement_passes_over_the_points_outside_every_room",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -1583,6 +1692,18 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-1494-RADAR-IN-WORLD"),
         station: "dereth-client-runtime::lib::hud::tests::a_thing_the_client_could_not_put_in_the_world_is_not_on_the_radar",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "radar.filter.an-early-world-leaves-out-monsters-that-stand-still",
+        says: "On a world announced as from before March 2002 a monster is on the radar and the \
+               minimap only while it moves: walking, turning, swinging or casting. Players, people \
+               and things stay on it. Every other world, and one that says nothing, shows monsters \
+               standing still.",
+        since: THIS_CLIENT,
+        divergence: "CD-era-action-availability",
+        evidence: Evidence::Private("AC-EVID-1964-EARLY-RADAR"),
+        station: "dereth-client-runtime::lib::hud::tests::an_early_worlds_radar_leaves_out_the_monsters_that_stand_still",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "radar.filter.is-the-difference-between-a-crowded-radar-and-a-readable-one",
@@ -2013,6 +2134,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "world.landblock-detail.what-reaches-into-a-room-taken-in-later-is-solid-there",
+        says: "An object of a dungeon that reaches into the next room is solid there even when \
+               that room comes in after the object: when rooms come in, the client registers \
+               again every object that reaches a room it did not hold before, those the server \
+               sent included. A player who walks into the room does not fall through a rock or \
+               pass through a door that stands partly in it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-2061-LATER-ROOMS"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_held::a_player_walks_onto_a_rock_that_reaches_into_a_room_taken_in_later",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.landblock-release.a-returning-parent-rescues-its-held-child",
         says: "An outdoor object that left with its landblock and comes back when the block \
                returns cancels the pending destruction for itself and for everything it holds, so \
@@ -2098,6 +2231,16 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-P121-PLACEMENT"),
         station: "dereth-client::gpu::world::placement_surface_clamp::a_downward_placement_is_clamped_to_the_surface_and_an_upward_one_is_honoured",
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "world.placement.a-newer-position-is-applied-at-the-same-place",
+        says: "A position from the server with a newer stamp is applied even when it names the \
+               place the last one did, so a creature that has left that place by itself goes back \
+               to it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SAME-PLACE-POSITION"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_lost::a_creature_away_from_its_place_goes_back_when_the_server_names_it_again",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "world.placement.an-unplaceable-outdoor-object-is-destroyed-after-twenty-five-seconds",
@@ -2280,6 +2423,16 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-ENCOUNTER-SLOT-RULE"),
         station: "dereth-terrain::lib::scenery::tests::a_server_slot_is_a_scene_object_the_client_never_grows",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "world.scenery.a-server-slot-is-turned-as-its-scene-turns-an-object",
+        says: "A server's slot is turned as the objects of its scene are, as far as the slot \
+               allows. An outdoor encounter stands turned that way: what it makes faces so, and \
+               a camp's places turn with it while its creatures keep their own facing.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-ENCOUNTER-SLOT-FACING"),
+        station: "dereth-terrain::lib::scenery::tests::a_server_slot_is_turned_as_a_tree_in_its_place_would_be",
         tier: Tier::Cpu,
     },
     behaviour! {

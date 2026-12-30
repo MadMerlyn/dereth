@@ -106,10 +106,11 @@ status_address = ""
 status_public_url = ""
 
 # default: false (Empyrean only)
-# Also serve GET /portals on the status endpoint: every portal placed in the world,
-# with its destination and level limits, as a tab-separated table that clients use to
-# route through portals; and GET /places: its lifestones, portals, vendors and people,
-# for clients' maps. Off by default; it needs status_address.
+# Send Dereth clients every portal placed in the world, with its destination and level
+# limits, to route through portals, and its lifestones, portals, vendors and people,
+# for their maps. With status_address set, the status endpoint also serves both, as
+# GET /portals and GET /places. Off by default, because it shows the hidden portals
+# too; `empyrean-import world host` turns it on for the months it hosts.
 publish_portals = false
 
 # default: true (Empyrean only)
@@ -427,8 +428,9 @@ bulk_streams = 16
 [status]
 # The status ping: a launcher that knows only the world's host and port asks, in two small
 # datagrams on the game port and with no login, whether the world is open, how many are on,
-# its era and systems, the server software and the world's name. The first step answers
-# with a short-lived token only, never more bytes than it was sent; the second must carry it.
+# its era, month and systems, the server software and the world's name. The first step
+# answers with a short-lived token only, never more bytes than it was sent; the second must
+# carry it.
 
 # default: true (Empyrean only)
 # Answer the status ping. Off, it is dropped as a server without it drops it.
@@ -482,6 +484,34 @@ store_path = "network.json"
 # Seconds a character must have played before it sends to the network: tells, room lines, channels.
 min_character_age_seconds = 0
 
+# default: false (Empyrean only)
+# Players of other phasing worlds who stand where this world's players stand are seen here,
+# where nobody can touch them, and heard as they speak aloud; this world's players are seen
+# and heard there. @dn phase off takes one character out, dn admin phase off the world.
+phasing = false
+
+# default: 0.0 (Empyrean only)
+# How see-through a player of another world is: 0.0, solid, to 1.0, unseen.
+phasing_translucency = 0.0
+
+# default: 7 (Empyrean only)
+# The radar color of a player of another world, 1 to 10. The game shows lifestones 1 blue,
+# creatures 2 gold, players 3 white, portals 4 purple, player killers 5 red, PK-lite
+# players 6 pink, NPCs and vendors 8 yellow, staff 9 cyan and fellows 10 bright green,
+# and 7 green for nothing else.
+phasing_radar_color = 7
+
+# default: 30 (Empyrean only)
+# The most players of other worlds one player is shown at once, the nearest first: 1 to 2000.
+# Of a crowd the hub sends this world at most 50 standing in one block, 2000 in all.
+phasing_most = 30
+
+# default: [] (Empyrean only)
+# Blocks of the map kept out of phasing, as ["0xA9B4"]: a character standing in one
+# neither sees players of other worlds nor is seen by them. @loc shows a block as the
+# first four digits of where you stand.
+phasing_off_blocks = []
+
 # ----------------------------------------------------------------------------------------------
 [portal_storms]
 # Portal storms move players out of a crowded landblock: past the threshold a storm brews,
@@ -515,9 +545,8 @@ imminent_seconds = 60
 profile = "eor"
 
 # default: the profile's (Empyrean only)
-# The characters an account may hold, up to 20. Left out, the era's own: 5 on a Launch
-# world, 11 otherwise. Characters already over the limit keep playing; only creating a
-# new one is refused.
+# The characters an account may hold, up to 20. Left out, 11, whatever the era. Characters
+# already over the limit keep playing; only creating a new one is refused.
 # max_characters_per_account = 11
 
 # default: the profile's (Empyrean only)
@@ -860,6 +889,46 @@ profile = "eor"
 # default: the profile's (Empyrean only)
 # The Summoning skill.
 # summoning = true
+
+# default: the profile's (Empyrean only)
+# @house mansion_recall, to the monarch's villa or mansion. Also needs housing.
+# mansion_recall = true
+
+# default: the profile's (Empyrean only)
+# @house available, the list of houses for sale. Also needs housing.
+# house_available = true
+
+# default: the profile's (Empyrean only)
+# Opening a house's storage to an allegiance. Also needs housing.
+# allegiance_storage = true
+
+# default: the profile's (Empyrean only)
+# A creature that stands still shows on the radar.
+# still_creatures_on_radar = true
+
+# default: the profile's (Empyrean only)
+# Fellows who share evenly each take more than an even part of the experience.
+# fellowship_bonus = true
+
+# default: the profile's (Empyrean only)
+# Seven tabs on the spellcasting panel instead of five (the client only; the server
+# announces it). Also needs spell_tabs.
+# seven_spell_tabs = true
+
+# default: the profile's (Empyrean only)
+# The spellcasting panel's eighth tab (the client only; the server announces it). Also
+# needs seven_spell_tabs.
+# eighth_spell_tab = true
+
+# default: the profile's (Empyrean only)
+# The spellbook's filter for spells of the eighth level (the client only; the server
+# announces it).
+# level_eight_filter = true
+
+# default: the profile's (Empyrean only)
+# The Enlightenment line on an appraised character (the client only; the server
+# announces it).
+# enlightenment = true
 
 # default: false (Empyrean only)
 # Start even when the data files are not the ones the era expects (a Launch world on

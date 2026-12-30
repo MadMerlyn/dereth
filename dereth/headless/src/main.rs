@@ -33,8 +33,9 @@ dereth-headless -- the dere client with no window and no graphics device
                        be beside them
   --classic-dat-dir <dir>  where portal.dat and cell.dat are when they are not beside the
                        retail dats
-  --era <name>         the era the world plays (eor, infiltration); by default it chooses
-                       which set draws the world
+  --era <name>         the era the world plays (launch, infiltration, eor, newdereth)
+  --era-features <settings>  the world's systems over its era, as name=true,name=false
+                       or the launcher's version:hex bitfield
   --world-base <set>   the set that draws the world, over the era's: modern or classic
   --captures <dir>     the recorded sessions `login` resolves a name in
   --size <w>x<h>       the null presentation's extent (default: 800x600)
@@ -63,6 +64,8 @@ dereth-headless -- the dere client with no window and no graphics device
                        connection lost or its program ended)
   --peers <dir>        the plugins' bus between clients reaches the other headless clients
                        naming the same folder (loopback only)
+  --nav-hints <dir>    the portals and places of the world's era (a folder `dereth-places`
+                       makes), for the client's journeys until the server gives its own
   --nav-published <file>  the server's published portal table or places, for the client's
                        journeys and its record of the world's places
   --world-status <url>  the world's status document (http://), and the portal table and
@@ -95,14 +98,19 @@ Script: one command per line, `#` starts a comment.
   formula <spell>                 a spell's components for this account, as request research takes them
   dump events | dump steps        the last frame's event log, or only its steps
   snapshot                        a summary of the game view
+  era                             the era and systems in the game view
   shop                            the open shop's stock: id, name, price and amount
-  near [<n>]                      the n objects nearest the player (20 by default), nearest
+  near [<n> [offsets]]            the n objects nearest the player (20 by default), nearest
                                   first: id, distance, kind (player, vendor, portal, lifestone,
-                                  creature or object) and name
+                                  creature or object) and name, and with offsets how far
+                                  right, ahead and up of the player it stands
   world <landblock>               load a world offline with a body (needs --world)
   position                        where the body stands
   settle <cap>                    frames until the body is out of portal space, shown and still
                                   (or cap seconds), then where it stands
+  track <secs> [<period>]         run secs at the wall clock's pace, writing every period
+                                  (default 0.1) the time and where the body and each
+                                  player of another world stand
   quit                            stop and shut the client down
   plugin load <dir or zip> | unload <id> | reload <id> | list | console <id>
   plugin wait <id> [<secs>]       wait for a plugin to connect of its own accord (with
@@ -178,6 +186,7 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         .ok_or_else(|| format!("unknown --era {v:?}"))?,
                 );
             }
+            "--era-features" => opts.era_features = Some(value("--era-features")?),
             "--captures" => opts.captures_dir = PathBuf::from(value("--captures")?),
             "--account" => opts.account = value("--account")?,
             "--world" => opts.world = true,
@@ -215,6 +224,7 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
             "--exit-with-plugin" => opts.exit_with_plugin = Some(value("--exit-with-plugin")?),
             "--log" => log = Some(value("--log")?),
+            "--nav-hints" => opts.nav_hints = Some(PathBuf::from(value("--nav-hints")?)),
             "--nav-published" => {
                 opts.nav_published = Some(PathBuf::from(value("--nav-published")?));
             }

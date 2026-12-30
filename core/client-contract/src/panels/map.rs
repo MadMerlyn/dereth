@@ -133,11 +133,71 @@ impl MapFrame {
         (self.south..=self.south + self.side).contains(&ns)
             && (self.west..=self.west + self.side).contains(&ew)
     }
+
+    /// This frame, a part of `whole`, shown `times` as large: the place `across` and `down` it,
+    /// each from 0 to 1, stays where it is as far as `whole`'s edges let it, and it grows no
+    /// larger than `whole` and no smaller than a [`MOST_ZOOM`]th of it.
+    #[must_use]
+    pub fn zoomed(self, whole: Self, (across, down): (f64, f64), times: f64) -> Self {
+        let side = (self.side / times).clamp(whole.side / MOST_ZOOM, whole.side);
+        let grown = side - self.side;
+        Self {
+            west: self.west - grown * across,
+            south: self.south - grown * (1.0 - down),
+            side,
+        }
+        .within(whole)
+    }
+
+    /// This frame, a part of `whole`, with what it shows moved `across` and `down` by a share of
+    /// its side, as far as `whole`'s edges let it.
+    #[must_use]
+    pub fn dragged(self, whole: Self, (across, down): (f64, f64)) -> Self {
+        Self {
+            west: self.west - self.side * across,
+            south: self.south + self.side * down,
+            ..self
+        }
+        .within(whole)
+    }
+
+    fn within(self, whole: Self) -> Self {
+        let room = whole.side - self.side;
+        if room <= 0.0 {
+            return whole;
+        }
+        Self {
+            west: self.west.clamp(whole.west, whole.west + room),
+            south: self.south.clamp(whole.south, whole.south + room),
+            ..self
+        }
+    }
 }
 
-/// The square a world's map frames on `view`'s world, where it shows only part of the world.
+/// How many times its whole size a map page's drawn map is shown at most: a town's streets and
+/// houses can be told apart there.
+pub const MOST_ZOOM: f64 = 64.0;
+
+/// The part of the drawn map a map page shows while it is zoomed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapZoom {
+    /// The square of the world the page shows.
+    pub shown: MapFrame,
+    /// The towns and landmarks where the world's land has them. The game's notes are as coarse as
+    /// its small picture, up to three units from the places they name, which only shows zoomed in.
+    pub places: WorldPlaces,
+}
+
+/// The square of the world the map page shows on `view`'s world, where it shows only part of it:
+/// the part a drawn map is zoomed in on, or the part the world's map frames ([`land_frame`]).
 #[must_use]
 pub fn map_frame(view: &dyn crate::GameView) -> Option<MapFrame> {
+    view.era().and_then(crate::EraView::map_page_frame)
+}
+
+/// The square a world's map frames on `view`'s world, where its land lies in part of the world.
+#[must_use]
+pub fn land_frame(view: &dyn crate::GameView) -> Option<MapFrame> {
     view.era().and_then(|era| era.map_frame)
 }
 
@@ -157,34 +217,171 @@ impl MapNote {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
+impl MapNote {
+    /// The mark the game's picture has under the note, as [`mark_runs`] draws it, from the note's
+    /// top-left corner: a town's or a lesser place's, by the note's size. None for an island, which
+    /// is its own mark. The drawn map has none of its own, so the page draws these over it.
+    #[must_use]
+    pub fn mark_runs(self) -> Vec<(i32, i32, i32, u32)> {
+        let kind = match (self.w, self.h) {
+            (5, 5) => MapPlaceKind::Landmark,
+            (7, 6) | (9, 8) => MapPlaceKind::Town,
+            _ => return Vec::new(),
+        };
+        // A smaller town's note is a larger one's without its clear edge.
+        let edge = i32::from((self.w, self.h) == (7, 6));
+        mark_runs(kind)
+            .into_iter()
+            .map(|(x, y, w, color)| (x - edge, y - edge, w, color))
+            .collect()
+    }
+}
+
+/// `map`'s notes as the page on `view`'s world shows them: where the game's picture has them, or,
+/// on a drawn map zoomed in, each about its place where the page now shows it, and none that it
+/// does not. `place` is where the picture's pixel lies in the world, and `at` the picture's pixel
+/// the page shows map coordinates `(ns, ew)` on.
+pub fn page_notes(
+    view: &dyn crate::GameView,
+    map: GameMap,
+    place: impl Fn(i32, i32) -> Option<(f64, f64)>,
+    at: impl Fn(f64, f64) -> Option<(i32, i32)>,
+) -> Vec<MapNote> {
+    /// How far from its note a place of its name is still the one it means, in map units.
+    const NEAR: f64 = 6.0;
+    let Some(zoom) = view.era().and_then(|era| era.map_zoom.as_ref()) else {
+        return notes(map).collect();
+    };
+    notes(map)
+        .filter_map(|note| {
+            let (w, h) = (note.w / 2, note.h / 2);
+            let (ns, ew) = place(note.x + w, note.y + h)?;
+            let off = |p: &MapPlace| dereth_primitives::num::math::hypot(p.ns - ns, p.ew - ew);
+            let (ns, ew) = zoom
+                .places
+                .0
+                .iter()
+                .filter(|p| p.name == note.name && off(p) < NEAR)
+                .min_by(|a, b| off(a).total_cmp(&off(b)))
+                .map_or((ns, ew), |p| (p.ns, p.ew));
+            let (x, y) = at(ns, ew)?;
+            Some(MapNote {
+                x: x - w,
+                y: y - h,
+                ..note
+            })
+        })
+        .collect()
+}
+
+/// Whether the map page on `view`'s world shows the drawn map ([`crate::EraView::drawn_map`]).
+#[must_use]
+pub fn drawn_map(view: &dyn crate::GameView) -> bool {
+    view.era().is_some_and(|era| era.drawn_map)
+}
 struct Region {
     note: MapNote,
-    earlier_x: Option<i32>,
+    /// Its left edge on the pictures from before Throne of Destiny.
+    earlier_x: i32,
+    /// The first picture that shows the place.
+    since: GameMap,
+}
+impl Region {
+    const fn since(mut self, since: GameMap) -> Self {
+        self.since = since;
+        self
+    }
 }
 const fn n(x: i32, y: i32, w: i32, h: i32, name: &'static str) -> Region {
-    Region {
-        note: MapNote { x, y, w, h, name },
-        earlier_x: Some(x),
-    }
-}
-const fn later(x: i32, y: i32, w: i32, h: i32, name: &'static str) -> Region {
-    Region {
-        note: MapNote { x, y, w, h, name },
-        earlier_x: None,
-    }
+    shifted(x, x, y, w, h, name)
 }
 const fn shifted(x: i32, earlier_x: i32, y: i32, w: i32, h: i32, name: &'static str) -> Region {
     Region {
         note: MapNote { x, y, w, h, name },
-        earlier_x: Some(earlier_x),
+        earlier_x,
+        since: GameMap::FIRST,
     }
 }
 
-/// The connected world chooses content; a view without a world uses the default profile.
+/// One of the game's own map pictures. The game redrew its map as the world grew, fifteen times
+/// that are known, from the painted map of 1999 to the parchment of the end of retail; each
+/// shows the places of its time. Ordered by time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GameMap(u8);
+
+/// The pictures' fingerprints ([`GameMap::of_pixels`]), in order.
+const PICTURES: [u64; 15] = [
+    0x0163_03B2_3230_D92A,
+    0x7000_9163_628A_D474,
+    0xF411_65AC_9F3A_2E9C,
+    0x5469_BE0A_47B9_6B69,
+    0x45AC_B237_D14A_69B2,
+    0x8E3F_0F6C_715D_C4F8,
+    0xADDB_E96A_7162_A430,
+    0x2A0C_6975_FE18_033D,
+    0xF527_A4EA_AE99_8E4F,
+    0x534E_83C4_E842_BC11,
+    0xEFEA_8F2F_FC75_E490,
+    0xFE71_C9E7_429B_BDBD,
+    0xCED3_E137_4B08_BF5F,
+    0xDA94_F034_AB87_9501,
+    0x398E_B6F7_ECAE_097D,
+];
+
+impl GameMap {
+    /// The map the game launched with.
+    pub const FIRST: Self = Self(0);
+    pub const JUL_2000: Self = Self(1);
+    pub const DEC_2000: Self = Self(2);
+    pub const SEP_2001: Self = Self(3);
+    pub const JUN_2002: Self = Self(5);
+    pub const AUG_2002: Self = Self(6);
+    pub const NOV_2002: Self = Self(7);
+    pub const SEP_2003: Self = Self(8);
+    pub const NOV_2003: Self = Self(9);
+    /// The last one before Throne of Destiny.
+    pub const FEB_2005: Self = Self(10);
+    /// The first parchment.
+    pub const JUN_2005: Self = Self(11);
+    /// The end of retail's.
+    pub const LAST: Self = Self(14);
+
+    /// The game's picture whose pixels these are, as its files hold them; `None` for any other
+    /// picture.
+    #[must_use]
+    pub fn of_pixels(pixels: &[u8]) -> Option<Self> {
+        // FNV-1a.
+        let print = pixels.iter().fold(0xCBF2_9CE4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3)
+        });
+        let i = PICTURES.iter().position(|p| *p == print)?;
+        u8::try_from(i).ok().map(Self)
+    }
+
+    /// The last picture of `era`.
+    #[must_use]
+    pub const fn of_era(era: dereth_primitives::EraId) -> Self {
+        if matches!(era, dereth_primitives::EraId::Infiltration) {
+            Self::FEB_2005
+        } else {
+            Self::LAST
+        }
+    }
+
+    /// Whether it is one of the painted maps, from before Throne of Destiny.
+    #[must_use]
+    pub fn before_throne_of_destiny(self) -> bool {
+        self < Self::JUN_2005
+    }
+}
+
+/// The game's map the connected world shows: the one its files hold, or its era's where they hold
+/// none that is known. A view without a world shows the last.
 #[must_use]
-pub fn profile(view: &dyn crate::GameView) -> dereth_primitives::EraId {
-    view.era()
-        .map_or(dereth_primitives::EraId::Eor, |era| era.era)
+pub fn game_map(view: &dyn crate::GameView) -> GameMap {
+    view.era().map_or(GameMap::LAST, |era| {
+        era.game_map.unwrap_or_else(|| GameMap::of_era(era.era))
+    })
 }
 
 /// The towns and landmarks a world names itself, which its map names in place of the game's map's
@@ -200,17 +397,17 @@ impl PartialEq for WorldPlaces {
 
 impl Eq for WorldPlaces {}
 
-/// What the map page names on a world: the game's map's notes of an era, or the world's own
+/// What the map page names on a world: the notes of one of the game's maps, or the world's own
 /// places.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageNames {
-    Notes(dereth_primitives::EraId),
+    Notes(GameMap),
     Own(WorldPlaces),
 }
 
 /// What the map page names on `view`'s world: its own places where it names them, none on a world
 /// that brings its own map picture and names none (the notes name the game's places, which are
-/// not on that picture), else the notes of its [`profile`].
+/// not on that picture), else the notes of its [`game_map`].
 #[must_use]
 pub fn page_names(view: &dyn crate::GameView) -> PageNames {
     match view.era() {
@@ -219,7 +416,7 @@ pub fn page_names(view: &dyn crate::GameView) -> PageNames {
             ..
         }) => PageNames::Own(own.clone()),
         Some(era) if era.own_map_picture => PageNames::Own(WorldPlaces(Vec::new().into())),
-        _ => PageNames::Notes(profile(view)),
+        _ => PageNames::Notes(game_map(view)),
     }
 }
 
@@ -326,68 +523,71 @@ pub fn own_notes(places: &[MapPlace], at: impl Fn(f64, f64) -> Option<(i32, i32)
         .collect()
 }
 
-/// Locations in name order, independent of interface artwork.
-pub fn notes(profile: dereth_primitives::EraId) -> impl DoubleEndedIterator<Item = MapNote> {
-    REGIONS.iter().filter_map(move |region| {
-        let mut note = region.note;
-        if profile == dereth_primitives::EraId::Infiltration {
-            note.x = region.earlier_x?;
-        }
-        Some(note)
-    })
+/// The places `map` shows, in name order, independent of interface artwork.
+pub fn notes(map: GameMap) -> impl DoubleEndedIterator<Item = MapNote> {
+    REGIONS
+        .iter()
+        .filter(move |region| region.since <= map)
+        .map(move |region| {
+            let mut note = region.note;
+            if map.before_throne_of_destiny() {
+                note.x = region.earlier_x;
+            }
+            note
+        })
 }
 
 const REGIONS: [Region; 53] = [
-    n(178, 20, 11, 12, "Aerlinthe Island"),
-    n(18, 74, 5, 5, "Ahurenga"),
+    n(178, 20, 11, 12, "Aerlinthe Island").since(GameMap::DEC_2000),
+    n(18, 74, 5, 5, "Ahurenga").since(GameMap::JUN_2002),
     n(141, 166, 7, 6, "Al-Arqas"),
     n(129, 121, 7, 6, "Al-Jalima"),
     n(190, 88, 9, 8, "Arwic"),
-    n(19, 201, 7, 6, "Ayan Baqur"),
+    n(19, 201, 7, 6, "Ayan Baqur").since(GameMap::JUL_2000),
     n(200, 190, 7, 6, "Baishi"),
-    n(184, 53, 5, 5, "Bandit Castle"),
-    n(34, 84, 5, 5, "Bluespire"),
-    n(44, 235, 5, 5, "Candeth Keep"),
+    n(184, 53, 5, 5, "Bandit Castle").since(GameMap::NOV_2003),
+    n(34, 84, 5, 5, "Bluespire").since(GameMap::JUN_2002),
+    n(44, 235, 5, 5, "Candeth Keep").since(GameMap::SEP_2003),
     n(180, 97, 9, 8, "Cragstone"),
-    n(91, 102, 5, 5, "Danby's Outpost"),
+    n(91, 102, 5, 5, "Danby's Outpost").since(GameMap::AUG_2002),
     n(211, 138, 9, 8, "Dryreach"),
     n(199, 106, 9, 8, "Eastham"),
-    later(56, 13, 5, 5, "Fiun Outpost"),
-    n(37, 127, 9, 8, "Fort Tethana"),
+    n(56, 13, 5, 5, "Fiun Outpost").since(GameMap::JUN_2005),
+    n(37, 127, 9, 8, "Fort Tethana").since(GameMap::JUN_2002),
     n(156, 94, 9, 8, "Glenden Wood"),
-    n(43, 79, 5, 5, "Greenspire"),
+    n(43, 79, 5, 5, "Greenspire").since(GameMap::JUN_2002),
     n(224, 177, 7, 6, "Hebian-to"),
     n(164, 77, 9, 8, "Holtburg"),
-    n(182, 230, 7, 6, "Kara"),
+    n(182, 230, 7, 6, "Kara").since(GameMap::JUN_2002),
     n(155, 185, 7, 6, "Khayyaban"),
-    n(224, 218, 7, 6, "Kryst"),
+    n(224, 218, 7, 6, "Kryst").since(GameMap::DEC_2000),
     n(212, 195, 7, 6, "Lin"),
-    n(159, 224, 5, 5, "Linvak Tukal"),
+    n(159, 224, 5, 5, "Linvak Tukal").since(GameMap::SEP_2003),
     n(185, 126, 9, 8, "Lytelthorpe"),
-    n(235, 220, 7, 6, "MacNiall's Freehold"),
+    n(235, 220, 7, 6, "MacNiall's Freehold").since(GameMap::DEC_2000),
     n(223, 203, 7, 6, "Mayoi"),
-    n(141, 53, 5, 5, "Mt Esper-Crater Village"),
+    n(141, 53, 5, 5, "Mt Esper-Crater Village").since(GameMap::JUN_2002),
     n(224, 191, 7, 6, "Nanto"),
-    n(142, 46, 5, 5, "Neydisa"),
-    n(240, 128, 5, 5, "Oolutanga's Refuge"),
-    n(74, 79, 5, 5, "Plateau Village"),
+    n(142, 46, 5, 5, "Neydisa").since(GameMap::NOV_2003),
+    n(240, 128, 5, 5, "Oolutanga's Refuge").since(GameMap::NOV_2002),
+    n(74, 79, 5, 5, "Plateau Village").since(GameMap::JUN_2002),
     n(148, 218, 7, 6, "Qalaba'r"),
-    n(26, 83, 5, 5, "Redspire"),
+    n(26, 83, 5, 5, "Redspire").since(GameMap::JUN_2002),
     n(193, 114, 9, 8, "Rithwic"),
     n(146, 133, 7, 6, "Samsur"),
-    later(50, 42, 5, 5, "Sanamar"),
+    n(50, 42, 5, 5, "Sanamar").since(GameMap::JUN_2005),
     n(195, 163, 7, 6, "Sawato"),
     n(213, 171, 7, 6, "Shoushi"),
-    later(41, 25, 5, 5, "Silyun"),
-    n(6, 239, 15, 16, "Singularity Caul Island"),
-    n(100, 48, 5, 5, "Stonehold"),
-    n(32, 76, 5, 5, "Timaru"),
+    n(41, 25, 5, 5, "Silyun").since(GameMap::JUN_2005),
+    n(6, 239, 15, 16, "Singularity Caul Island").since(GameMap::SEP_2001),
+    n(100, 48, 5, 5, "Stonehold").since(GameMap::JUN_2002),
+    n(32, 76, 5, 5, "Timaru").since(GameMap::JUN_2002),
     n(239, 163, 7, 6, "Tou-Tou"),
     n(131, 148, 7, 6, "Tufa"),
-    n(112, 244, 5, 5, "Ulgrim's Island"),
+    n(112, 244, 5, 5, "Ulgrim's Island").since(GameMap::SEP_2003),
     n(159, 160, 7, 6, "Uziz"),
-    n(63, 203, 7, 6, "Wai Jhou"),
-    n(144, 181, 7, 6, "Xarabydun"),
+    n(63, 203, 7, 6, "Wai Jhou").since(GameMap::JUN_2002),
+    n(144, 181, 7, 6, "Xarabydun").since(GameMap::DEC_2000),
     shifted(175, 179, 145, 7, 6, "Yanshi"),
     n(121, 156, 7, 6, "Yaraq"),
     n(123, 112, 7, 6, "Zaikhal"),
@@ -399,11 +599,97 @@ mod tests {
     use dereth_primitives::num::to_i32_f64;
     use dereth_primitives::EraId;
 
+    /// Zoomed, the place under the pointer stays where it is, the frame never shows past the
+    /// world's edge, and it is never larger than the world or smaller than the closest zoom.
+    ///
+    /// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+    #[test]
+    fn zooming_keeps_the_place_under_the_pointer_and_stays_in_the_world() {
+        let whole = MapFrame {
+            west: -102.4,
+            south: -102.5,
+            side: 204.8,
+        };
+        let under = |f: MapFrame, (across, down): (f64, f64)| {
+            (f.south + f.side * (1.0 - down), f.west + f.side * across)
+        };
+        let near =
+            |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+        let at = (0.7, 0.2);
+        let part = whole.zoomed(whole, at, 8.0);
+        assert!((part.side - 25.6).abs() < 1e-9);
+        assert!(near(under(part, at), under(whole, at)));
+        let closest = whole.zoomed(whole, at, 1.0e9);
+        assert!((closest.side - whole.side / MOST_ZOOM).abs() < 1e-9);
+        // Out about another place: the world's edge stops it.
+        let out = part.zoomed(whole, (1.0, 0.0), 0.25);
+        assert!((out.side - 102.4).abs() < 1e-9);
+        assert!((out.west - whole.west).abs() < 1e-9 || out.west > whole.west);
+        assert!(out.south + out.side <= whole.south + whole.side + 1e-9);
+        assert_eq!(part.zoomed(whole, at, 1.0e-9), whole);
+        // Dragged right and down, the map shows what lies west and north.
+        let moved = part.dragged(whole, (0.5, 0.25));
+        assert!((moved.west - (part.west - 12.8)).abs() < 1e-9);
+        assert!((moved.south - (part.south + 6.4)).abs() < 1e-9);
+        assert_eq!(whole.dragged(whole, (0.5, 0.25)), whole);
+    }
+
+    /// Zoomed in, a note stands about its place in the world's land, which the picture's own spot
+    /// is only near; one the land names nowhere near keeps the picture's spot, and one off the part
+    /// shown is left out. On the whole map every note is where the picture has it.
+    ///
+    /// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+    #[test]
+    fn zoomed_in_the_notes_stand_about_their_places_in_the_land() {
+        // A picture a unit a pixel, north up, seen as it is and four times as large about (170, 80).
+        let spot = |x: i32, y: i32| Some((f64::from(-y), f64::from(x)));
+        let at = |ns: f64, ew: f64| {
+            let (x, y) = ((ew - 150.0) * 4.0, (-ns - 60.0) * 4.0);
+            let on = (0.0..160.0).contains(&x) && (0.0..160.0).contains(&y);
+            on.then(|| (to_i32_f64(x), to_i32_f64(y)))
+        };
+        let town = |name: &str, x: f64, y: f64| place(MapPlaceKind::Town, name, -y, x);
+        let mut view = World(crate::EraView::default());
+        let shown = |view: &World| page_notes(view, GameMap::LAST, spot, at);
+        assert_eq!(shown(&view), notes(GameMap::LAST).collect::<Vec<_>>());
+        view.0.map_zoom = Some(MapZoom {
+            shown: MapFrame {
+                west: 150.0,
+                south: -100.0,
+                side: 40.0,
+            },
+            places: WorldPlaces(
+                vec![
+                    town("Holtburg", 169.0, 82.0),
+                    town("Cragstone", 160.0, 200.0),
+                ]
+                .into(),
+            ),
+        });
+        let close = shown(&view);
+        assert!(close.len() < 20 && !close.iter().any(|n| n.name == "Kara"));
+        let note = |name: &str| *close.iter().find(|n| n.name == name).expect(name);
+        // Its middle, four pixels each way from its corner, on the place.
+        let holtburg = note("Holtburg");
+        assert_eq!((holtburg.x + 4, holtburg.y + 4), (76, 88));
+        assert_eq!((holtburg.w, holtburg.h), (9, 8));
+        let on_picture = notes(GameMap::LAST)
+            .find(|n| n.name == "Cragstone")
+            .expect("the note");
+        let kept = close
+            .iter()
+            .find(|n| n.name == "Cragstone")
+            .map(|n| n.x + 4);
+        let expected =
+            at(f64::from(-(on_picture.y + 4)), f64::from(on_picture.x + 4)).map(|(x, _)| x);
+        assert_eq!(kept, expected);
+    }
+
     /// Behaviour: map.regions.follow-world-profile
     #[test]
     fn profiles_select_regions_and_yanshi_position() {
-        let early: Vec<_> = notes(EraId::Infiltration).collect();
-        let later: Vec<_> = notes(EraId::Eor).collect();
+        let early: Vec<_> = notes(GameMap::of_era(EraId::Infiltration)).collect();
+        let later: Vec<_> = notes(GameMap::of_era(EraId::Eor)).collect();
         assert_eq!((early.len(), later.len()), (50, 53));
         for (name, x, y) in [
             ("Fiun Outpost", 56, 13),
@@ -419,7 +705,62 @@ mod tests {
         }
         assert_eq!(early.iter().find(|n| n.name == "Yanshi").unwrap().x, 179);
         assert_eq!(later.iter().find(|n| n.name == "Yanshi").unwrap().x, 175);
-        assert_eq!(profile(&crate::EmptyGameView), EraId::Eor);
+        assert_eq!(game_map(&crate::EmptyGameView), GameMap::LAST);
+    }
+
+    /// Every note has its mark inside it, a town's at either size and a lesser place's cross, but
+    /// for the two islands.
+    ///
+    /// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+    #[test]
+    fn every_note_but_an_islands_has_a_mark_inside_it() {
+        for n in notes(GameMap::LAST) {
+            let runs = n.mark_runs();
+            let island = ["Aerlinthe Island", "Singularity Caul Island"].contains(&n.name);
+            assert_eq!(runs.is_empty(), island, "{}", n.name);
+            for (x, y, w, _) in runs {
+                assert!(
+                    x >= 0 && y >= 0 && x + w <= n.w && y < n.h,
+                    "{}: {x} {y} {w}",
+                    n.name
+                );
+            }
+        }
+    }
+
+    /// Behaviour: map.regions.follow-world-profile
+    #[test]
+    fn each_of_the_games_maps_names_the_places_it_shows() {
+        let named = |map: GameMap| -> Vec<&str> { notes(map).map(|n| n.name).collect() };
+        let counts: Vec<usize> = (0..15).map(|i| named(GameMap(i)).len()).collect();
+        assert_eq!(
+            counts,
+            [26, 27, 31, 32, 32, 43, 44, 45, 48, 50, 50, 53, 53, 53, 53]
+        );
+        for (name, since) in [
+            ("Holtburg", GameMap::FIRST),
+            ("Ayan Baqur", GameMap::JUL_2000),
+            ("Xarabydun", GameMap::DEC_2000),
+            ("Singularity Caul Island", GameMap::SEP_2001),
+            ("Timaru", GameMap::JUN_2002),
+            ("Danby's Outpost", GameMap::AUG_2002),
+            ("Oolutanga's Refuge", GameMap::NOV_2002),
+            ("Candeth Keep", GameMap::SEP_2003),
+            ("Neydisa", GameMap::NOV_2003),
+            ("Sanamar", GameMap::JUN_2005),
+        ] {
+            for map in (0..15).map(GameMap) {
+                assert_eq!(named(map).contains(&name), map >= since, "{name} {map:?}");
+            }
+        }
+        // A world whose files hold one of them shows it, whatever era it plays.
+        let world = World(crate::EraView {
+            era: EraId::Infiltration,
+            game_map: Some(GameMap::DEC_2000),
+            ..Default::default()
+        });
+        assert_eq!(page_names(&world), PageNames::Notes(GameMap::DEC_2000));
+        assert_eq!(GameMap::of_pixels(&[0; 9]), None);
     }
 
     #[derive(Debug)]
@@ -460,10 +801,10 @@ mod tests {
             era_announced: true,
             ..Default::default()
         });
-        assert_eq!(page_names(&retail), PageNames::Notes(EraId::Infiltration));
+        assert_eq!(page_names(&retail), PageNames::Notes(GameMap::FEB_2005));
         assert_eq!(
             page_names(&crate::EmptyGameView),
-            PageNames::Notes(EraId::Eor)
+            PageNames::Notes(GameMap::LAST)
         );
         // Equal by their places, whichever list holds them.
         let copy = WorldPlaces(own.0.to_vec().into());
@@ -494,7 +835,7 @@ mod tests {
         // A retail world draws the game's picture and names its notes.
         let retail = World(crate::EraView::default());
         assert!(!retail.0.draws_own_map());
-        assert_eq!(page_names(&retail), PageNames::Notes(EraId::Eor));
+        assert_eq!(page_names(&retail), PageNames::Notes(GameMap::LAST));
     }
 
     /// Behaviour: none (this client's own map pages, for a world that names its own places)

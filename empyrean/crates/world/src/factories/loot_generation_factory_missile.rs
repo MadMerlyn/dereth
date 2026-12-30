@@ -2,6 +2,7 @@
 //! Port of `Source/ACE.Server/Factories/LootGenerationFactory_Missile.cs`.
 
 use empyrean_common::dotnet::CsCast;
+use empyrean_common::era::LootRules;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_entity::enums::DamageType;
@@ -69,28 +70,24 @@ pub(crate) fn mutate_missile_weapon(
     // `GetMissileScript` at its Infiltration ruleset.
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Missile.cs
     let script_name = match roll.era_script {
-        Some(script) => format!(
-            "MissileWeapons.Infiltration.{script}_{}.txt",
-            if is_elemental {
-                "elemental"
-            } else {
-                "non_elemental"
-            }
-        ),
+        Some(script) => era_missile_script(script, is_elemental),
         None => get_missile_script(roll.weapon_type, is_elemental),
     };
+
+    // DIVERGE: V588 a world's own mix may say which tier's column of the scripts makes it.
+    let script_tier = roll.tier_of_scripts(profile.tier);
 
     // mutate DamageMod / ElementalDamageBonus / WieldRequirements
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
 
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // mutate WeaponDefense
     let mutation_filter = mutation_cache::get_mutation(w, "MissileWeapons.weapon_defense.txt")
         .expect("NullReferenceException: no mutation script");
 
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // weapon speed
     if let Some(weapon_time) = wo.weapon_time() {
@@ -121,13 +118,20 @@ pub(crate) fn mutate_missile_weapon(
     wo.set_item_workmanship(Some(workmanship_chance::roll(profile.tier)));
 
     // burden
-    mutate_burden(wo, profile, true);
+    mutate_burden(wo, profile);
 
     // missile / magic defense
-    // DIVERGE: an earlier era's weapon rolls neither (ClassicACE at its Infiltration ruleset).
-    if roll.era_script.is_none() {
-        wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
-        wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
+    // DIVERGE: under an earlier era's loot rules its weapon rolls as its melee weapons' scripts
+    // do, at most 2.5% (Turbine's treasure notes of March 2004: every type of weapon), and a world
+    // may have neither (`EraRules.weapon_defense_bonuses`).
+    if w.era.weapon_defense_bonuses {
+        let tier = if w.era.loot_rules == LootRules::Infiltration && roll.era_script.is_some() {
+            script_tier.min(6)
+        } else {
+            script_tier
+        };
+        wo.set_weapon_missile_defense(missile_magic_defense::roll(tier).map(f64::from));
+        wo.set_weapon_magic_defense(missile_magic_defense::roll(tier).map(f64::from));
     }
 
     // spells
@@ -161,5 +165,17 @@ fn get_missile_script(weapon_type: TreasureWeaponType, is_elemental: bool) -> St
     format!(
         "MissileWeapons.{}_{elemental_str}.txt",
         weapon_type.get_script_name().unwrap_or_default()
+    )
+}
+
+/// Not ACE: the mutation script of an earlier era's missile weapon whose kind is `script`.
+pub(crate) fn era_missile_script(script: &str, is_elemental: bool) -> String {
+    format!(
+        "MissileWeapons.Infiltration.{script}_{}.txt",
+        if is_elemental {
+            "elemental"
+        } else {
+            "non_elemental"
+        }
     )
 }

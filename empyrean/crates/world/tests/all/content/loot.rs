@@ -1,4 +1,5 @@
 //! Vectors: fixtures/vectors/loot/
+//! Divergence: V-one-time-drops
 //! LootGenerationFactory, table rolls, entity factories and mutation scripts replay ACE
 //! loot/lootgen vectors.
 //! Fixture: ACE vectors and explicit expected values, synthetic dats, isolated world state, retail dats or world.pack in the real-content tier.
@@ -868,6 +869,70 @@ fn a_rolled_weenie_the_world_lacks_is_rolled_again_only_under_the_pack_only_rule
     }
 }
 
+/// A gem can roll a spell from a later era even when the gem itself is already present.
+/// Divergence: V387
+#[test]
+fn pack_only_gems_stay_plain_when_the_world_has_no_spells() {
+    use empyrean_common::era::EraId;
+    use empyrean_entity::enums::{UiEffects, Usable};
+    let (gems, _) = tier_1_gems(1);
+    let mut w = gem_world(&gems, EraId::Infiltration.rules());
+    w.dats = FakeDats::new()
+        .with_spell_table(crate::support::treasure_world::spell_table())
+        .build()
+        .expect("one unrelated spell");
+    seed(1);
+    let gem = lgf::create_random_loot_objects_of_category(
+        &mut w,
+        &profile(1, 0.0, 0),
+        TreasureItemCategory::MagicItem,
+        TreasureItemType::Gem,
+    )
+    .expect("the world has the gem");
+    assert!(gem.spell_did().is_none());
+    assert!(gem.item_max_mana().is_none());
+    assert_ne!(gem.ui_effects(), Some(UiEffects::Magical));
+    assert_eq!(gem.item_useable(), Some(Usable::No));
+}
+
+/// Divergence: V387
+#[test]
+fn pack_only_loot_needs_both_spell_records_and_never_raises_the_level() {
+    use empyrean_common::era::EraId;
+    use empyrean_content::models::world::Spell;
+    use empyrean_entity::enums::SpellId;
+    use empyrean_world::factories::loot_generation_factory_spells::loot_spell_at_level;
+
+    let levels = [SpellId(1), SpellId(2), SpellId(3), SpellId(4)];
+    let mut table = crate::support::treasure_world::spell_table();
+    table.spells.insert(2, table.spells[&1].clone());
+    let mut w = world();
+    w.dats = FakeDats::new()
+        .with_spell_table(table)
+        .build()
+        .expect("two spells");
+    w.content = Arc::new(
+        MemContent::new()
+            .spell(Spell {
+                id: 1,
+                ..Spell::default()
+            })
+            .spell(Spell {
+                id: 3,
+                ..Spell::default()
+            }),
+    );
+    w.era = EraId::Infiltration.rules();
+    assert_eq!(loot_spell_at_level(&w, &levels, 4), Some(SpellId(1)));
+    assert_eq!(loot_spell_at_level(&w, &levels, 1), Some(SpellId(1)));
+    assert_eq!(loot_spell_at_level(&w, &levels[1..], 2), None);
+    assert_eq!(loot_spell_at_level(&w, &[SpellId(3), SpellId(1)], 1), None);
+    assert_eq!(loot_spell_at_level(&w, &levels, 0), None);
+    assert_eq!(loot_spell_at_level(&w, &levels, 5), None);
+    w.era = EraId::Eor.rules();
+    assert_eq!(loot_spell_at_level(&w, &levels, 4), Some(SpellId(4)));
+}
+
 /// Under the pack-only rule, a world with none of a type's weenies drops nothing for it, and
 /// neither fails nor panics (ACE's aetheria creation panics on a missing weenie).
 /// Divergence: V387
@@ -928,15 +993,15 @@ fn a_certain_item_group_rolls_its_count_then_each_item() {
 /// each higher tier is one further roll; `GetRareTier` finds the tier of a rare wcid.
 #[test]
 fn rares_roll_their_tier_then_an_even_pick() {
-    assert_eq!(rare::get_rare_tier(30183), 1);
-    assert_eq!(rare::get_rare_tier(30107), 2);
-    assert_eq!(rare::get_rare_tier(52034), 3);
-    assert_eq!(rare::get_rare_tier(30352), 4);
-    assert_eq!(rare::get_rare_tier(70003), 5);
-    assert_eq!(rare::get_rare_tier(45470), 6);
-    assert_eq!(rare::get_rare_tier(273), 0);
-
     let mut w = world();
+    assert_eq!(rare::get_rare_tier(&w, 30183), 1);
+    assert_eq!(rare::get_rare_tier(&w, 30107), 2);
+    assert_eq!(rare::get_rare_tier(&w, 52034), 3);
+    assert_eq!(rare::get_rare_tier(&w, 30352), 4);
+    assert_eq!(rare::get_rare_tier(&w, 70003), 5);
+    assert_eq!(rare::get_rare_tier(&w, 45470), 6);
+    assert_eq!(rare::get_rare_tier(&w, 273), 0);
+
     empyrean_world::managers::guid_manager::initialize(&mut w, &mut EmptyShard);
     for s in 0..50 {
         seed(s);
@@ -962,6 +1027,60 @@ fn rares_roll_their_tier_then_an_even_pick() {
     // with no luck, one draw and (almost always) nothing
     seed(1);
     assert!(rare::try_create_rare(&mut w, 0).is_none());
+}
+
+/// Divergence: V-world-rares
+/// A world's own list for a tier is what that tier is picked from, and one with no classes drops
+/// nothing. The other tiers, and a world whose rules name none, roll ACE's lists draw for draw.
+#[test]
+fn a_world_can_say_which_rares_a_tier_drops() {
+    use empyrean_common::world_rules::WorldRules;
+    const PYREAL: u32 = 273;
+    let with = |rares: &[(u8, &[u32])]| {
+        let mut w = coin_world();
+        w.era = WorldRules {
+            max_level: Some(275),
+            rares: rares.iter().map(|(t, v)| (*t, v.to_vec())).collect(),
+            ..WorldRules::default()
+        }
+        .apply(w.era)
+        .unwrap();
+        w
+    };
+    // The tier of a seed's roll, with a luck that makes the first roll certain.
+    let tier = |s: i32| {
+        let mut r = empyrean_common::random::DotNetRandom::new(s);
+        r.next_range(1, 2);
+        let mut tier = 1;
+        for (n, t) in [(10, 2), (100, 3), (1250, 4), (3017, 5), (3500, 6)] {
+            if r.next_range(1, n + 1) == 1 {
+                tier = t;
+            }
+        }
+        tier
+    };
+    let mut plain = coin_world();
+    let mut silent = with(&[]);
+    let mut own = with(&[(1, &[PYREAL]), (2, &[])]);
+    let mut seen = [0; 3];
+    for s in 0..200 {
+        let roll = |w: &mut World| {
+            seed(s);
+            let wcid = rare::try_create_rare(w, 2600).map(|o| o.biota.weenie_class_id);
+            (wcid, ThreadSafeRandom::next(0, 999_999))
+        };
+        assert_eq!(roll(&mut silent), roll(&mut plain), "seed {s}");
+        let (got, _) = roll(&mut own);
+        let t = tier(i32::try_from(s).unwrap());
+        assert_eq!(got, (t == 1).then_some(PYREAL), "seed {s}: tier {t}");
+        seen[usize::try_from(t.min(3) - 1).unwrap()] += 1;
+    }
+    assert!(seen[0] > 100 && seen[1] > 5, "{seen:?}");
+
+    assert_eq!(rare::get_rare_tier(&own, PYREAL), 1);
+    assert_eq!(rare::get_rare_tier(&own, 30183), 0, "tier 1 is the world's");
+    assert_eq!(rare::get_rare_tier(&own, 30250), 3);
+    assert_eq!(rare::get_rare_tier(&silent, 30183), 1);
 }
 
 /// The mutation effect operators, hand-derived from `EffectArgumentOp.cs`: the left operand's
@@ -2089,37 +2208,47 @@ mod real_content {
         }
     }
 
-    /// A known gap outside this unit: ACE's `Scroll.SetEphemeralValues` sets a scroll's LongDesc
-    /// ("Inscribed spell: ...") from its spell; `scroll.rs` still stubs it (`not_ported!("ACE:
-    /// Spell.Spell")`). Where the port's scroll lacks that one value, it is taken out of ACE's
-    /// item before comparing; once `scroll.rs` sets it, the comparison is exact again.
-    fn exclude_scroll_long_desc(expected: &Value, got: &Value) -> (Value, usize) {
-        let mut expected = expected.clone();
-        let mut n = 0;
-        if let (Some(e_items), Some(g_items)) = (
-            expected.get_mut("items").and_then(Value::as_array_mut),
-            got.get("items").and_then(Value::as_array),
-        ) {
-            for (e, g) in e_items.iter_mut().zip(g_items) {
-                let is_long_desc = |x: &Value| {
-                    x[0] == "string"
-                        && x[1] == 16
-                        && x[2]
-                            .as_str()
-                            .is_some_and(|s| s.starts_with("Inscribed spell: "))
-                };
-                let got_has = g["set"]
-                    .as_array()
-                    .is_some_and(|s| s.iter().any(|x| x[0] == "string" && x[1] == 16));
-                if let Some(set) = e.get_mut("set").and_then(Value::as_array_mut) {
-                    if !got_has && set.iter().any(is_long_desc) {
-                        set.retain(|x| !is_long_desc(x));
-                        n += 1;
-                    }
+    /// Takes the weight out of every item that has a workmanship: what loot loses of it is retail's
+    /// (V-loot-weight), and all else on the item is ACE's.
+    fn without_rolled_weights(mut run: Value) -> Value {
+        for item in run
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(set) = item.get_mut("set").and_then(Value::as_array_mut) {
+                let is = |x: &Value, p: PropertyInt| x[0] == "int" && x[1] == p.0;
+                if set.iter().any(|x| is(x, PropertyInt::ItemWorkmanship)) {
+                    set.retain(|x| !is(x, PropertyInt::EncumbranceVal));
                 }
             }
         }
-        (expected, n)
+        run
+    }
+
+    /// The classes whose mutate filter is the shields'.
+    const SHIELDS: [u32; 6] = [44, 91, 92, 93, 94, 95];
+
+    /// A shield draws for its weight and ACE's doesn't (V-loot-weight), so from the first one on
+    /// both roll something else: only what comes before it is compared.
+    fn up_to_the_first_shield(mut expected: Value, mut got: Value) -> (Value, Value) {
+        let first = expected["items"].as_array().and_then(|items| {
+            items.iter().position(|i| {
+                i["wcid"]
+                    .as_u64()
+                    .is_some_and(|c| SHIELDS.iter().any(|&s| u64::from(s) == c))
+            })
+        });
+        if let Some(first) = first {
+            for run in [&mut expected, &mut got] {
+                run["post"] = Value::Null;
+                if let Some(items) = run["items"].as_array_mut() {
+                    items.truncate(first);
+                }
+            }
+        }
+        (expected, got)
     }
 
     fn check(name: &str, mut each: impl FnMut(&mut World, &Value) -> Value) {
@@ -2127,11 +2256,10 @@ mod real_content {
         let file = vectors::load_named("lootgen", name);
         assert!(!file.cases.is_empty(), "lootgen/{name}: no cases");
         let mut failures = Vec::new();
-        let mut excluded = 0;
         for c in &file.cases {
-            let got = each(&mut w, &c.input);
-            let (expected, n) = exclude_scroll_long_desc(&normalise_throws(&c.output), &got);
-            excluded += n;
+            let got = without_rolled_weights(each(&mut w, &c.input));
+            let expected = normalise_throws(&c.output);
+            let (expected, got) = up_to_the_first_shield(without_rolled_weights(expected), got);
             if got != expected {
                 failures.push(format!(
                     "in {}\n    expected {}\n    got      {got}",
@@ -2160,11 +2288,6 @@ mod real_content {
   "
                 )
         );
-        if excluded > 0 {
-            eprintln!(
-                "lootgen/{name}: {excluded} scroll LongDesc value(s) excluded (scroll descriptions omitted)"
-            );
-        }
     }
 
     /// Every tier 1-6 death-treasure profile of the pack, rolled under the rules of the era the
@@ -2322,6 +2445,7 @@ mod real_content {
                     run(|| rare::try_create_rare(w, luck).into_iter().collect())
                 }
                 _ => json!(rare::get_rare_tier(
+                    w,
                     u32::try_from(int(input, "wcid")).expect("u32")
                 )),
             }
@@ -2400,6 +2524,64 @@ mod real_content {
 
 mod world_treasure {
     use crate::support::treasure_world::*;
+
+    /// An event trophy drops once across creatures. Their other loot still drops on every kill.
+    #[test]
+    fn only_the_first_corpse_on_a_shard_receives_a_one_time_drop() {
+        use empyrean_common::world_rules::WorldRules;
+        use empyrean_entity::enums::DestinationType;
+        use empyrean_entity::models::PropertiesCreateList;
+
+        let mut h = H::new();
+        h.load_landblock();
+        let rules = WorldRules {
+            one_time_drops: vec![STACK_WCID],
+            ..WorldRules::default()
+        };
+        let ordinary = h.w.era;
+        let event = rules.apply(ordinary).unwrap();
+        // Loading a world without the limit neither checks nor erases an existing claim.
+        for (kill, (era, expected)) in [
+            (event, true),
+            (event, false),
+            (ordinary, true),
+            (event, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            h.w.era = era;
+            let monster = ObjectGuid::new(MONSTER.full() + u32::try_from(kill).unwrap());
+            h.creature(Class::Creature, monster, "Drudge");
+            h.o_mut(monster).biota.properties_create_list = Some(Arc::new(
+                [COINSTACK_WCID, STACK_WCID]
+                    .into_iter()
+                    .map(|weenie_class_id| PropertiesCreateList {
+                        destination_type: DestinationType::Treasure,
+                        shade: 1.0,
+                        weenie_class_id,
+                        stack_size: 1,
+                        ..Default::default()
+                    })
+                    .collect(),
+            ));
+            assert!(lm::add_object(&mut h.w, monster, false));
+            creature_death::create_corpse(&mut h.w, monster, None, false);
+            let corpses: Vec<_> = (0x8000_0000..0x8000_0020u32)
+                .map(ObjectGuid::new)
+                .filter(|g| h.w.objects.get(*g).is_some_and(WorldObject::is_corpse))
+                .collect();
+            assert_eq!(corpses.len(), kill + 1);
+            let items = creature_death::container_inventory(&h.w, *corpses.last().unwrap());
+            let classes: Vec<_> = items
+                .iter()
+                .map(|&i| h.o(i).biota.weenie_class_id)
+                .collect();
+            assert!(classes.contains(&COINSTACK_WCID));
+            assert_eq!(classes.contains(&STACK_WCID), expected);
+            assert_eq!(classes.len(), 1 + usize::from(expected));
+        }
+    }
 
     /// `GeneratorProfile.Spawn` of a `Treasure` profile whose "wcid" is a death-treasure
     /// DID: `TreasureGenerator` calls `LootGenerationFactory.CreateRandomLootObjects`, the items join

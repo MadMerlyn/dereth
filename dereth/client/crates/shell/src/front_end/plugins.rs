@@ -143,7 +143,7 @@ pub(super) fn modern_map_press<H: Host>(
         return;
     };
     let (x, y) = shell.plugins.layer.input.mouse;
-    let frame = cx.hud().era.map_frame;
+    let frame = cx.hud().era.map_page_frame();
     let Some((ns, ew)) = modern_map_at(&ui.ui, frame, x, y) else {
         return;
     };
@@ -164,7 +164,7 @@ pub(super) fn modern_map_press<H: Host>(
 /// middle by the projection its marks are placed with: `None` unless the page shows and the point
 /// is on its picture of the world, with nothing that takes the pointer over the picture there (a
 /// place's note on the map and the page itself are the map's own).
-fn modern_map_at(
+pub(super) fn modern_map_at(
     ui: &dereth_ui::UiSystem,
     frame: Option<dereth_client_contract::panels::map::MapFrame>,
     x: f32,
@@ -559,7 +559,8 @@ impl<H: Host> ClientShell<H> {
         if self.horizon.active {
             self.seat_plugins_in_horizon(cx);
         }
-        let modern = self.modern.ui.is_some() && self.shown_interface() == Interface::Modern;
+        let modern =
+            self.modern.ui.is_some() && self.shown_interface().windows_of() == Interface::Modern;
         let horizon = self.horizon.active;
         let windows = modern || horizon || self.classic.active;
         let layer_reply = self.plugins.layer.layer.take_reply();
@@ -621,7 +622,7 @@ impl<H: Host> ClientShell<H> {
                 dereth_plugin_ui::BarPlace::default(),
             ),
         };
-        let glyphs = modern_mark_glyphs(&shell.ui, &marks);
+        let glyphs = modern_mark_glyphs(&shell.ui, cx.hud().era.map_page_frame(), &marks);
         let raised = layer.frame(
             cx,
             dereth_plugin_ui::Scene {
@@ -715,7 +716,8 @@ impl<H: Host> ClientShell<H> {
                     0.0,
                 ));
             }
-            let place = |ns: f64, ew: f64| ui.map_point(ns, ew);
+            let frame = cx.hud().era.map_page_frame();
+            let place = |ns: f64, ew: f64| ui.map_point(frame, ns, ew);
             glyphs.extend(dereth_plugin_ui::marks::map_glyphs(&marks.map, &place));
             if let Some(arrow) = &marks.arrow {
                 let size = cx.present().size();
@@ -1203,6 +1205,7 @@ pub(super) fn plugin_marks<H: Host>(
 /// of the screen.
 fn modern_mark_glyphs(
     ui: &dereth_ui::UiSystem,
+    frame: Option<dereth_client_contract::panels::map::MapFrame>,
     marks: &dereth_plugin_ui::Marks,
 ) -> Vec<dereth_plugin_ui::Glyph> {
     let root = ui.root();
@@ -1212,7 +1215,8 @@ fn modern_mark_glyphs(
             .map(|h| ui.screen_box(h))
     };
     let mut glyphs = Vec::new();
-    if let Some(b) = shown(dereth_ui_screens::screens::gameplay::window::RADAR) {
+    let radar = dereth_ui_screens::hud::fixed_panels::shown_radar(ui, root);
+    if let Some(b) = radar.map(|h| ui.screen_box(h)) {
         #[allow(clippy::cast_precision_loss)]
         let r = ((b.x1 - b.x0).min(b.y1 - b.y0) / 2 - 6) as f32;
         #[allow(clippy::cast_precision_loss)]
@@ -1227,14 +1231,9 @@ fn modern_mark_glyphs(
     }
     if let Some(b) = shown(dereth_ui_screens::mapradar::map::child::MAP_IMAGE) {
         let area = dereth_ui_screens::mapradar::map::SHIPPED_NOTE_BINDING.2;
-        #[allow(clippy::cast_possible_truncation)]
         let place = |ns: f64, ew: f64| {
-            let (x, y) = dereth_ui_screens::mapradar::map::place_marker_on_map(
-                area,
-                ew as f32,
-                ns as f32,
-                (0, 0),
-            );
+            let (x, y) =
+                dereth_ui_screens::mapradar::map::framed_marker(area, frame, ew, ns, (0, 0))?;
             Some((b.x0 + x, b.y0 + y))
         };
         glyphs.extend(dereth_plugin_ui::marks::map_glyphs(&marks.map, &place));

@@ -55,6 +55,7 @@ pub fn reopen(w: &mut crate::World, overlay: Option<&Path>) -> Result<(), String
     };
     crate::physics::phys_ext::use_dats(w, &dats);
     w.dats = Arc::clone(&dats);
+    w.second_heritage_skills = std::sync::OnceLock::new();
     // The patches list the new files' revisions, when the overlay is patched into clients: by the
     // setting, or for a world on a built land, to the clients that hold the land.
     let patching = empyrean_common::config_manager::ConfigManager::try_config()
@@ -265,6 +266,46 @@ pub struct ClientBases<'a> {
     /// It checks a base the manifest names by its records itself, so a file of its laid out
     /// otherwise may still be the base.
     pub checks_records: bool,
+}
+
+/// The world's name alone, as a manifest of no files: small, so it reaches the client ahead of what
+/// follows it, where a whole manifest is many fragments and would be overtaken. The client reads
+/// through the folder it keeps for that world from then on.
+#[must_use]
+pub fn game_message_world_name(dats: &DatManager) -> GameMessage {
+    game_message_overlay_manifest(&proto::DddOverlayManifest {
+        world_key: dats.portal_dat().overlay_world_key().unwrap_or_default(),
+        total_bytes: 0,
+        files: Vec::new(),
+        part: None,
+    })
+}
+
+/// A [`ClientBases`] kept past the client's answer, for a manifest built later.
+#[derive(Debug, Clone, Default)]
+pub struct KeptBases {
+    bases: Vec<proto::OverlayBase>,
+    checks_records: bool,
+}
+
+impl KeptBases {
+    /// What the client said, as [`manifest`] takes it.
+    #[must_use]
+    pub fn get(&self) -> ClientBases<'_> {
+        ClientBases {
+            bases: &self.bases,
+            checks_records: self.checks_records,
+        }
+    }
+}
+
+impl From<&ClientBases<'_>> for KeptBases {
+    fn from(b: &ClientBases<'_>) -> Self {
+        Self {
+            bases: b.bases.to_vec(),
+            checks_records: b.checks_records,
+        }
+    }
 }
 
 impl<'a> ClientBases<'a> {

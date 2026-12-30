@@ -19,7 +19,7 @@
 //! to set it (no environment variable is read), so a build is reproducible.
 //!
 //! ```text
-//! empyrean-import fetch [--era <era> | --world <world>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]
+//! empyrean-import fetch [--era <era> | --world <world>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]] [--progress]
 //! empyrean-import --sql <dump.sql> [--patches <dir|file>]... [--json <dir|file>]...
 //!             [--now <YYYY-MM-DD HH:MM:SS>] [--era <era>] [--allow-skipped] [--allow-unknown-tables]
 //!             [--allow-unknown-columns] --out <world.pack> [--report <report.json>]
@@ -40,11 +40,13 @@
 //!             --against <folder> [--world <world.toml> [--layer <id>]] [--out <differences.tsv>]
 //! empyrean-import world check --world <world.toml> [--dumps <folder>]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>]
+//! empyrean-import world build --world <world.toml> [--layer <id>] --each <new folder> [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>]
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! empyrean-import world cutover --pack <world.pack> --shard <shard database>
+//! empyrean-import world host <month> --out <folder> [--world <world.toml>] | --list
 //! empyrean-import gdle --sql <dump.sql> --patches <dir|file>... [--now <YYYY-MM-DD HH:MM:SS>] --out <dir>
 //! empyrean-import --sql <dump.sql> [--patches …] [--json …] [--era <era>] --overlay <overlay.sqlite>
 //!             [--overlay-journal <dir>] --out <world.pack> [--report <report.json>]
@@ -126,6 +128,7 @@ mod restore;
 mod restore_check;
 mod schema;
 mod spawns;
+mod steps;
 mod world;
 mod world_sql;
 
@@ -146,7 +149,7 @@ use empyrean_content::PackContent;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: empyrean-import fetch [--era launch|infiltration|eor|newdereth | --world dereth-launch|dereth-infiltration|dereth-eor|newdereth-emergence|patches|16py] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]]\n\
+        "usage: empyrean-import fetch [--era launch|infiltration|eor|newdereth | --world dereth-launch|dereth-infiltration|dereth-eor|newdereth-emergence|patches|16py] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>] [--report <report.json>]] [--progress]\n\
          \x20                  (Dereth's own end-of-retail world by default; ACE-World {pin} with --world patches; into {cache})\n\
          \x20      empyrean-import --sql <dump.sql> [--patches <dir|file>]... [--json <dir|file>]...\n\
          \x20                  [--now <YYYY-MM-DD HH:MM:SS>] [--era eor|infiltration|launch] [--allow-skipped] [--allow-unknown-tables]\n\
@@ -412,9 +415,11 @@ fn main() -> ExitCode {
 
 /// `empyrean-import fetch …`: fetches the release, then builds the pack when `--pack` asks.
 fn run_fetch(args: &[String]) -> ExitCode {
+    let (steps, args) = steps::Steps::asked(args);
+    let args = args.as_slice();
     // A world kept in a repository of its own: one layer's pack from its release.
     if fetch_repo::names_a_repo(args) {
-        return match fetch_repo::run(args) {
+        return match fetch_repo::run(args, &steps) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("empyrean-import fetch: {e}");
@@ -429,7 +434,8 @@ fn run_fetch(args: &[String]) -> ExitCode {
             return usage();
         }
     };
-    let sql = match fetch::fetch(&opts) {
+    let download = steps.download("ACE's world database");
+    let sql = match fetch::fetch_telling(&opts, &mut |done, total| download.at(done, total)) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("empyrean-import fetch: {e}");

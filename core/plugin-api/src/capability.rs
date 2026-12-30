@@ -46,6 +46,8 @@ pub enum HostCapability {
     NavPath,
     /// The character list, and logging in and out.
     SessionPregame,
+    /// A notice on the character screen, with a log-out.
+    SessionNotice,
     /// The bus between the clients on one machine.
     PeersLocal,
     /// The plugin's own HTTPS fetches.
@@ -79,7 +81,7 @@ pub enum HostCapability {
 }
 
 impl HostCapability {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Core,
         Self::UiWindow,
         Self::UiHud,
@@ -99,6 +101,7 @@ impl HostCapability {
         Self::NavJourney,
         Self::NavPath,
         Self::SessionPregame,
+        Self::SessionNotice,
         Self::PeersLocal,
         Self::NetHttp,
         Self::Messages,
@@ -137,6 +140,7 @@ impl HostCapability {
             Self::NavJourney => "nav.journey",
             Self::NavPath => "nav.path",
             Self::SessionPregame => "session.pregame",
+            Self::SessionNotice => "session.notice",
             Self::PeersLocal => "peers.local",
             Self::NetHttp => "net.http",
             Self::Messages => "messages",
@@ -168,6 +172,7 @@ impl HostCapability {
             Self::AudioPlay => ApiVersion::new(0, 11),
             Self::Status => ApiVersion::new(0, 16),
             Self::NavSit | Self::UiModel => ApiVersion::new(0, 17),
+            Self::SessionNotice => ApiVersion::new(0, 18),
             Self::WorldPicks
             | Self::UiCamera
             | Self::WorldLight
@@ -293,6 +298,10 @@ impl HostCapability {
                  and rooms: answered without moving."
             }
             Self::SessionPregame => "The character list, and logging in and out.",
+            Self::SessionNotice => {
+                "A short notice with a log-out (`session.logout{ notice = … }`), shown on the \
+                 character screen after the plugin's name."
+            }
             Self::PeersLocal => "The bus between the clients on one machine.",
             Self::NetHttp => "The plugin's own HTTPS fetches.",
             Self::Messages => "The read-only decoded message stream.",

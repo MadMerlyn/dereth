@@ -10,7 +10,7 @@ use crate::error::ImportError;
 use crate::import::mysqldump::{DumpSink, Row, TableDef};
 use crate::import::WorldContent;
 use crate::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use crate::loot_pools::{LootCantrips, LootMix, LootMutation, LootPool, LootSpells};
+use crate::loot_pools::{LootCantrips, LootHeritage, LootMix, LootMutation, LootPool, LootSpells};
 use crate::models::world::*;
 use crate::records::FromRow;
 
@@ -83,11 +83,13 @@ world_rows! {
     grouped_treasure: GroupedTreasureDeath,
     loot_policy: SourceLootPolicy,
     rules: empyrean_common::world_rules::WorldRules,
+    marks: crate::server_marks::ServerMarks,
     loot_pool: LootPool,
     loot_mix: LootMix,
     loot_spells: LootSpells,
     loot_cantrips: LootCantrips,
     loot_mutation: LootMutation,
+    loot_heritage: LootHeritage,
     treasure_gem_count: TreasureGemCount,
     treasure_material_base: TreasureMaterialBase,
     treasure_material_color: TreasureMaterialColor,
@@ -349,11 +351,13 @@ impl WorldRows {
             grouped_treasure: self.grouped_treasure,
             loot_policies: self.loot_policy,
             rules: self.rules.into_iter().next(),
+            marks: self.marks.into_iter().next().unwrap_or_default(),
             loot_pools: self.loot_pool,
             loot_mixes: self.loot_mix,
             loot_spells: self.loot_spells,
             loot_cantrips: self.loot_cantrips,
             loot_mutations: self.loot_mutation,
+            loot_heritages: self.loot_heritage,
             treasure_gem_count: self.treasure_gem_count,
             treasure_material_base: self.treasure_material_base,
             treasure_material_color: self.treasure_material_color,

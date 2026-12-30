@@ -1,24 +1,17 @@
 -- The pack, kept as VTank keeps it: what the loot profile's Salvage rules took salvaged with the
--- salvaging tool (VTank's auto-salvager), salvage bags combined by workmanship tiers
--- (CombineSalvage, SalvageTiers), partial stacks merged (AutoStack) and the main pack emptied into the side
+-- salvaging tool (VTank's auto-salvager), salvage bags combined by the profile's ranges
+-- (CombineSalvage), partial stacks merged (AutoStack) and the main pack emptied into the side
 -- packs (AutoCram). Each step does one thing.
 
 local S = require("settings")
 
 local P = {}
 
--- The items waiting to be salvaged, by id: each with the times it has been tried.
+-- The items taken from corpses to salvage, by id.
 P.pending = {}
-
--- Whether what the pack already holds marked to salvage has been taken up.
-local seeded = false
-
--- A salvage that left an item where it was is tried this many times in all.
-local TRIES = 3
 
 function P.forget()
 	P.pending = {}
-	seeded = false
 end
 
 -- An item's properties that keep it from the salvager, as VTank keeps them [log 0.3.0.13,
@@ -39,21 +32,12 @@ end
 
 -- Take `item` (in the pack now) for salvaging.
 function P.take(item)
-	P.pending[item.id] = P.pending[item.id] or 0
+	P.pending[item.id] = true
 end
 
 -- The items waiting to be salvaged that are still in the pack.
 function P.waiting()
 	local out, held = {}, {}
-	-- What was marked in an earlier run is still to be salvaged.
-	if not seeded then
-		seeded = true
-		for _, it in ipairs(game.inventory.items()) do
-			if it.mark == "salvage" then
-				P.take(it)
-			end
-		end
-	end
 	if next(P.pending) == nil then
 		return out
 	end
@@ -62,7 +46,7 @@ function P.waiting()
 	end
 	for id in pairs(P.pending) do
 		local it = held[id]
-		if it ~= nil and it.mark ~= "keep" and P.salvageable(it) then
+		if it ~= nil and P.salvageable(it) then
 			table.insert(out, it)
 		else
 			P.pending[id] = nil
@@ -102,27 +86,12 @@ function P.salvage_step()
 	said_no_ust = false
 	local ids, names = {}, {}
 	for _, it in ipairs(waiting) do
-		-- Its appraisal says whether it was tinkered or inscribed since it was taken.
-		if not it.appraised then
-			pawait(act.appraise(it.id))
-		end
-		if P.salvageable(it) then
-			table.insert(ids, it.id)
-			table.insert(names, it.name)
-		else
-			P.pending[it.id] = nil
-		end
-	end
-	if #ids == 0 then
-		return nil
+		table.insert(ids, it.id)
+		table.insert(names, it.name)
 	end
 	local ok, why = pawait(items.salvage(ids))
 	for _, id in ipairs(ids) do
-		if ok or (P.pending[id] or 0) + 1 >= TRIES then
-			P.pending[id] = nil
-		else
-			P.pending[id] = (P.pending[id] or 0) + 1
-		end
+		P.pending[id] = nil
 	end
 	return ok and string.format("salvaged %s", table.concat(names, ", "))
 		or string.format("salvage of %s: %s", table.concat(names, ", "), tostring(why))
@@ -146,26 +115,6 @@ local function ranges_for(combine, material)
 	return nil
 end
 
--- The tiers where neither the setting nor the profile gives any.
-local TIERS = "1-6,7,8,9,10"
-
--- The workmanship ranges `text` writes, as a loot profile does ("1-6,7,8,9,10"); a part that is
--- not one is left out.
-local function ranges_of(text)
-	local out = {}
-	for part in string.gmatch(tostring(text or ""), "[^,]+") do
-		local a, b = part:match("^%s*(%d+)%s*%-%s*(%d+)%s*$")
-		if a == nil then
-			a = part:match("^%s*(%d+)%s*$")
-			b = a
-		end
-		if a ~= nil then
-			table.insert(out, { math.min(tonumber(a), tonumber(b)), math.max(tonumber(a), tonumber(b)) })
-		end
-	end
-	return out
-end
-
 -- The range (its index) a bag's workmanship falls in, the workmanship taken as its whole number;
 -- nil when none.
 local function range_of(ranges, workmanship)
@@ -178,23 +127,21 @@ local function range_of(ranges, workmanship)
 	return nil
 end
 
--- The pairs that would not combine, which are not tried again.
-local refused = {}
-
-local function pair_key(a, b)
-	return math.min(a.id, b.id) .. ":" .. math.max(a.id, b.id)
-end
-
--- Two bags of one material and one tier whose units together fill no more than a bag, or nil. The
--- tiers are SalvageTiers where it is set, else the profile's ranges, else TIERS.
+-- Two bags of one material and one range of the profile's whose units together fill no more than
+-- a bag, or nil.
 function P.bags_to_combine(profile)
-	local combine = profile and profile:salvage_combine() or nil
-	local set = ranges_of(S.get("SalvageTiers"))
+	if profile == nil then
+		return nil
+	end
+	local combine = profile:salvage_combine()
+	if combine == nil then
+		return nil
+	end
 	local groups = {}
 	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "Salvage" and it.mark ~= "keep" and it.material ~= nil and (it.uses or 0) < FULL then
-			local ranges = #set > 0 and set or (combine and ranges_for(combine, it.material)) or ranges_of(TIERS)
-			local r = range_of(ranges, it.workmanship)
+		if it.class == "Salvage" and it.material ~= nil and (it.uses or 0) < FULL then
+			local ranges = ranges_for(combine, it.material)
+			local r = ranges and range_of(ranges, it.workmanship)
 			if r ~= nil then
 				local key = it.material .. ":" .. r
 				groups[key] = groups[key] or {}
@@ -214,7 +161,7 @@ function P.bags_to_combine(profile)
 		end)
 		for i = 1, #g do
 			for j = i + 1, #g do
-				if (g[i].uses or 0) + (g[j].uses or 0) <= FULL and not refused[pair_key(g[i], g[j])] then
+				if (g[i].uses or 0) + (g[j].uses or 0) <= FULL then
 					return g[i], g[j]
 				end
 			end
@@ -234,9 +181,6 @@ function P.combine_step(profile)
 		return nil
 	end
 	local ok, why = pawait(items.salvage({ a.id, b.id }))
-	if not ok then
-		refused[pair_key(a, b)] = true
-	end
 	return ok and string.format("combined %s (%d) and %s (%d)", a.name, a.uses or 0, b.name, b.uses or 0)
 		or string.format("combining %s and %s: %s", a.name, b.name, tostring(why))
 end

@@ -257,6 +257,9 @@ pub struct ScriptedPlaces {
     pub closed_doors: std::collections::BTreeMap<u32, Position>,
     /// Those of them that are locked, by id: a journey that would go through one stops at it.
     pub locked_doors: std::collections::BTreeSet<u32>,
+    /// The creatures that let nobody by, by id, with their names: a journey stops at one that
+    /// stands on its only way.
+    pub blockers: std::collections::BTreeMap<u32, String>,
     /// The doors that were closed and have opened, by id. As on the desktop, a door's opening
     /// makes the body the client simulates for it ethereal and leaves the state the server
     /// described as it was: the server tells it by the door's motion alone.
@@ -984,6 +987,8 @@ pub struct ScriptedObject {
     pub worn: bool,
     /// A door: closed until it is used, then open, unless it is locked.
     pub door: Option<ScriptedDoor>,
+    /// A creature that lets nobody by.
+    pub blocks: bool,
     /// The most one stack of it holds, for an item that stacks.
     pub max_stack: Option<u16>,
     /// Its material (what it salvages into; a salvage bag's material).
@@ -1932,6 +1937,8 @@ pub struct PluginRun {
     /// The codes the scripted server fails the next casts with, one cast each (a fizzle is
     /// `0x0402`).
     cast_failures: VecDeque<u32>,
+    /// The words the scripted server refuses the next casts with, one cast each.
+    cast_refusals: VecDeque<String>,
     /// Whether a cast that ends well takes effect: a self buff's enchantment shows on the
     /// character, an item buff's on the item's appraisal.
     casts_land: bool,
@@ -2311,6 +2318,7 @@ pub fn conformance_config() -> HostConfig {
             HostCapability::NavJourney,
             HostCapability::NavPath,
             HostCapability::SessionPregame,
+            HostCapability::SessionNotice,
             HostCapability::PeersLocal,
             HostCapability::NetHttp,
             HostCapability::Messages,
@@ -2445,6 +2453,7 @@ impl PluginRun {
             repeat_attacks: false,
             swing_seconds: SCRIPTED_SWING,
             cast_failures: VecDeque::new(),
+            cast_refusals: VecDeque::new(),
             casts_land: false,
             item_spells: Vec::new(),
             creature_spells: Vec::new(),
@@ -2893,6 +2902,12 @@ impl PluginRun {
     /// The scripted server fails the next casts with `codes`, one each, from now on.
     pub fn fail_casts(&mut self, codes: impl IntoIterator<Item = u32>) {
         self.cast_failures.extend(codes);
+    }
+
+    /// The scripted server refuses the next casts in `words`, one each, from now on: a transient
+    /// line, then the cast acknowledged with no error, as a server that refuses in words does.
+    pub fn refuse_casts(&mut self, words: impl IntoIterator<Item = String>) {
+        self.cast_refusals.extend(words);
     }
 
     /// Whether casts that end well take effect from now on: a self buff's enchantment shows on
@@ -4001,6 +4016,11 @@ impl PluginRun {
             .filter(|o| o.door.is_some_and(|d| d.locked))
             .map(|o| o.id)
             .collect();
+        self.places.blockers = objects
+            .iter()
+            .filter(|o| o.blocks)
+            .map(|o| (o.id, o.name.clone()))
+            .collect();
         self.scripted = Some(Scripted { player, objects });
         self.session.phase = SessionPhase::InWorld;
         self.entered_at = self.now;
@@ -4518,6 +4538,10 @@ impl PluginRun {
             self.played.push(format!("{what} {}", sound.volume));
         }
         self.carry_out(&out.nav, &out.session);
+        if let Some(notice) = &out.logout_notice {
+            self.moves
+                .push(format!("notice {}: {}", notice.plugin, notice.text));
+        }
         for &(key, down) in &out.camera {
             self.moves.push(format!(
                 "{} camera {}",
@@ -4751,6 +4775,15 @@ impl PluginRun {
                                     }),
                                 ));
                                 failed = true;
+                            } else if let Some(text) = self.cast_refusals.pop_front() {
+                                answers.push((
+                                    SCRIPTED_LATENCY,
+                                    ui_event(
+                                        &dereth_protocol::comms::CommunicationTransientString {
+                                            text,
+                                        },
+                                    ),
+                                ));
                             } else if self.casts_land
                                 && target == s.player
                                 && self

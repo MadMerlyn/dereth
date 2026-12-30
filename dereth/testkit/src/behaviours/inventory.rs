@@ -125,7 +125,10 @@ pub static ROWS: &[Behaviour] = &[
         says: "Opening a second container lying in the world closes the first one's panel and \
                tells the shard the player has stopped viewing it, naming the container being \
                left and not the one being opened. When the shard is the one that ends the view \
-               the panel closes just the same and nothing at all is sent back to it.",
+               the panel closes just the same and nothing at all is sent back to it. The view \
+               also ends, and the shard is told, when the open container is itself moved, taken \
+               away or sent again, as a house's hook is whenever what hangs on it changes; what \
+               was in it is still known to be.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O130-CLOSE"),
         station: "dereth-testkit::cpu::inventory::scenario_a_second_ground_container_closes_the_first",
@@ -1442,7 +1445,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "inventory.lock.an-inventory-request-wedges-until-answered",
         says: "An inventory request holds the inventory lock with no time limit: a second request \
                for the same item is still refused a second, a minute or a whole day later, and \
-               nothing more is sent.",
+               nothing more is sent. An item that is already gone is asked for nothing and takes \
+               no lock, so a request the server would never answer holds up no other.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-INTERACTION-LOCK"),
         station: "dereth-client::gpu::inventory::inventory_request_lock::the_inventory_lock_wedges_and_no_amount_of_time_clears_it",
@@ -2900,6 +2904,29 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "shortcut.bar.a-refused-drop-moves-the-shortcut-that-was-there-to-the-next-free-slot",
+        says: "Dropping something the client will not make a shortcut to (the shopkeeper's own \
+               goods, a thing the pack has no room for) on an occupied tile moves the occupant to \
+               the first empty slot to the right of that tile, as a drop that works does, and tells \
+               the shard where it went. With every other slot taken it goes back where it was.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SHORTCUT-REFUSED-DROP"),
+        station: "dereth-client-runtime::lib::interaction::tests::a_refused_drop_on_a_used_slot_keeps_the_shortcut_that_was_there",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "shortcut.bar.a-thing-fixed-in-place-and-a-creature-get-no-shortcut",
+        says: "Asking for a shortcut to a thing fixed in place, a creature or the shopkeeper's own \
+               goods, by the key or by a drop on a tile, says that one cannot be made and asks \
+               the shard for nothing. A player passes that check: the main pack, which is the \
+               player, goes on the bar, and another player is refused as something that cannot be \
+               picked up.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SHORTCUT-ELIGIBLE"),
+        station: "dereth-client-runtime::lib::interaction::tests::a_thing_fixed_in_place_and_a_creature_get_no_shortcut",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "shortcut.bar.a-tile-is-redrawn-when-anything-it-draws-about-its-item-changes",
         says: "A tile on the shortcut bar is redrawn whenever anything it draws about the thing \
                in it changes -- how many there are, the mark over its picture, its name -- each \
@@ -4012,7 +4039,11 @@ pub static ROWS: &[Behaviour] = &[
         says: "The shop shows four lines of money and each is written from its own number: what \
                the buying basket comes to, what the selling basket comes to, and the player's \
                purse twice over. Moving one of the three moves exactly the lines that read it and \
-               leaves the others exactly as they were.",
+               leaves the others exactly as they were. The picked item's cost is for as many of it \
+               as the player has chosen, priced together. At a vendor with a currency of its own the \
+               lines about buying -- the basket, the picked item's cost and the purse beside \
+               them -- are in that currency, by its name, with what the player has left of it; the \
+               lines about selling stay in pyreals and say the player's coin.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O604-WRITERS"),
         station: "dereth-testkit::dat::inventory::scenario_each_money_line_follows_its_own_source",

@@ -2,6 +2,7 @@
 //! into a copy of a player's data files, and packs pictures into Dereth's client layer.
 //!
 //! **Depends on** `dereth-pack` (the pack format it shares with the other world builders),
+//! `lyceum-annals` (a world repository's rows, and the writer of them),
 //! `dereth-ac2-convert` (AC2's dungeon kits, made from a player's Asheron's Call 2 install),
 //! `dereth-dat` (the containers, the overlay and its writer), `dereth-builder` (the trees a new
 //! model or room needs), `dereth-assets` (every
@@ -9,7 +10,8 @@
 //! placed on it), `dereth-scenery` (the world's scenery layer, its records
 //! and its growth, which the scenery brush paints), `dereth-landscape` (the world's grid of vertices the brushes, the map and the
 //! terrain edits work in), `dereth-gltf` (a model's glTF scene, read), `dereth-primitives` (ids and frames), `dereth-physics` (the collision a model's
-//! fit is checked against), `dereth-world-data` (a setup's bounds), `dereth-scene` (the map picture
+//! fit is checked against), `dereth-world-data` (a setup's bounds), `dereth-rules` (the look a server
+//! gives a weenie), `dereth-animation` (a setup's parts dressed in it), `dereth-scene` (the map picture
 //! drawn again from the world's land on publish), `png`, `toml_edit` (a source
 //! edited in place), and `serde_json` (the server's names for the content forms). **Used by**
 //! Lyceum: its command line, `lyceum` (`lyceum-cli`), and its editor (`lyceum-editor`), whose
@@ -88,14 +90,16 @@ pub mod kit;
 pub mod land;
 pub mod layer;
 pub mod layer_from;
-pub mod layer_rows;
+pub use lyceum_annals::rows as layer_rows;
 pub mod lock;
 pub mod lock_merge;
+pub mod looks;
 pub mod loot;
 pub mod map;
 pub mod mirror;
 pub mod model_import;
 pub mod models;
+pub mod months;
 pub mod moves;
 pub mod names;
 pub mod pick;

@@ -162,7 +162,7 @@ impl WindowId {
             Self::Options => ((760.0, 554.0), (580.0, 180.0)),
             Self::Layout => ((420.0, 254.0), (760.0, 300.0)),
             Self::Examine => ((440.0, 514.0), (1180.0, 160.0)),
-            Self::Loot => ((440.0, 374.0), (560.0, 260.0)),
+            Self::Loot => ((452.0, 374.0), (560.0, 260.0)),
             Self::Vendor => ((820.0, 574.0), (240.0, 140.0)),
             Self::Trade => ((640.0, 434.0), (480.0, 200.0)),
             Self::Journal => ((720.0, 474.0), (500.0, 160.0)),
@@ -217,13 +217,13 @@ const TOP_SLOTS: [(&str, u32); 3] = {
 const LEFT_SLOTS: [(&str, u32); 8] = {
     use dereth_rules::slots::loc;
     [
-        ("Chest Armour", loc::CHEST_ARMOR),
-        ("Upper Arm Armour", loc::UPPER_ARM_ARMOR),
-        ("Lower Arm Armour", loc::LOWER_ARM_ARMOR),
+        ("Chest Armor", loc::CHEST_ARMOR),
+        ("Upper Arm Armor", loc::UPPER_ARM_ARMOR),
+        ("Lower Arm Armor", loc::LOWER_ARM_ARMOR),
         ("Hands", loc::HAND_WEAR),
-        ("Abdomen Armour", loc::ABDOMEN_ARMOR),
-        ("Upper Leg Armour", loc::UPPER_LEG_ARMOR),
-        ("Lower Leg Armour", loc::LOWER_LEG_ARMOR),
+        ("Abdomen Armor", loc::ABDOMEN_ARMOR),
+        ("Upper Leg Armor", loc::UPPER_LEG_ARMOR),
+        ("Lower Leg Armor", loc::LOWER_LEG_ARMOR),
         ("Feet", loc::FOOT_WEAR),
     ]
 };
@@ -521,6 +521,11 @@ pub struct Windows {
     loot_open: Option<dereth_primitives::ObjectId>,
     /// The loot window's height this frame, in layout units, as tall as what it shows.
     loot_height: Option<f32>,
+    /// Which of the chest's packs the loot window shows the items of; `None`, the chest's own.
+    loot_pack: Option<dereth_primitives::ObjectId>,
+    /// How far the loot window's grid is scrolled, and the chest or pack it is scrolled in:
+    /// showing another starts at its top.
+    loot_scroll: (Option<dereth_primitives::ObjectId>, f32),
     /// What the inventory and the loot window held last frame, while each was open: a
     /// selection among them is let go when its window closes.
     shown_items: [Option<Vec<dereth_primitives::ObjectId>>; 2],
@@ -815,11 +820,7 @@ impl Windows {
     ) {
         let shown = (self.is_open(WindowId::Inventory)
             && (!self.one_inventory || self.one_tab == 0))
-            || (self.is_open(WindowId::Loot)
-                && state
-                    .loot
-                    .as_ref()
-                    .is_some_and(|(_, _, items)| self.splitting_one_of(items)));
+            || (self.is_open(WindowId::Loot) && self.splitting_one_of(self.loot_shown(state)));
         let r = if self.console {
             crate::ui::hud::console::Boxes::new(p.screen, p.scale).split()
         } else {
@@ -877,13 +878,7 @@ impl Windows {
                     .map(|i| i.id)
                     .collect()
             }),
-            open[1].then(|| {
-                state
-                    .loot
-                    .iter()
-                    .flat_map(|(_, _, items)| items.iter().map(|i| i.id))
-                    .collect()
-            }),
+            open[1].then(|| state.loot_items().map(|i| i.id).collect()),
         ];
     }
 
@@ -1005,7 +1000,7 @@ impl Windows {
         let width = WindowId::Loot.geometry().0 .0;
         let inside = width - dereth_ui_kit::widgets::window_size_for(p, (0.0, 0.0)).0;
         self.loot_height = self
-            .loot_body_height(state, inside)
+            .loot_body_height(state, inside - kit::scrollbar_width(p).unwrap_or(4.0))
             .map(|body| dereth_ui_kit::widgets::window_size_for(p, (inside, body)).1);
         self.raise_pressed(ctx.input, p.scale);
         if let Some(r) = ctx.input.pad.raise.take() {
@@ -2233,7 +2228,7 @@ mod slot_tests {
         doll.sort_unstable();
         assert_eq!(ours, doll);
         assert_eq!(slots_of(loc::CHEST_WEAR | loc::UPPER_ARM_WEAR), ["Shirt"]);
-        assert_eq!(slots_of(loc::CHEST_ARMOR), ["Chest Armour"]);
+        assert_eq!(slots_of(loc::CHEST_ARMOR), ["Chest Armor"]);
     }
 
     #[test]

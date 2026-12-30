@@ -141,15 +141,34 @@ pub struct SpellBase {
     pub mana_mod: i32,
 }
 
-/// How a spell record ends. The record grew twice before Throne of Destiny: the oldest ends after
-/// the recovery fields, the next adds the display order, and the later one (kept from then on) adds
-/// the non-component target type and the per-target mana as well. A field a record does not carry
-/// reads as zero.
+/// Spell records gained display order, non-component target type and per-target
+/// mana in separate updates. Each field reads as zero until it appears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpellTail {
     Recovery,
     DisplayOrder,
+    TargetType,
     Full,
+}
+
+impl SpellTail {
+    /// Every layout, the later first, the order a table is tried in.
+    const ALL: [Self; 4] = [
+        Self::Full,
+        Self::TargetType,
+        Self::DisplayOrder,
+        Self::Recovery,
+    ];
+
+    /// The bytes a spell has beyond the earliest layout: each update added one field at the end.
+    fn added(self) -> usize {
+        match self {
+            Self::Recovery => 0,
+            Self::DisplayOrder => 4,
+            Self::TargetType => 8,
+            Self::Full => 12,
+        }
+    }
 }
 
 fn read_spell_base(c: &mut Cursor<'_>, tail: SpellTail) -> Result<SpellBase, AssetError> {
@@ -224,7 +243,10 @@ fn read_spell_base(c: &mut Cursor<'_>, tail: SpellTail) -> Result<SpellBase, Ass
         } else {
             c.i32()?
         },
-        non_component_target_type: if tail == SpellTail::Full { c.u32()? } else { 0 },
+        non_component_target_type: match tail {
+            SpellTail::Recovery | SpellTail::DisplayOrder => 0,
+            SpellTail::TargetType | SpellTail::Full => c.u32()?,
+        },
         mana_mod: if tail == SpellTail::Full { c.i32()? } else { 0 },
     })
 }
@@ -271,18 +293,14 @@ impl Decode for SpellTable {
         Some(self.id)
     }
     /// Before Throne of Destiny the table is the spells alone: there are no spell sets. Its spell
-    /// records end in one of three ways ([`SpellTail`]) and nothing in the table says which, so the
+    /// records end in one of four ways ([`SpellTail`]) and nothing in the table says which, so the
     /// table is read with each in turn, the later first, and the one whose reading ends exactly on
     /// the record's end is taken. Exactly one does for each table shipped.
     fn decode_classic(c: &mut Cursor<'_>) -> Result<Self, AssetError> {
         let id = c.data_id()?;
         let start = c.position();
         let mut first_error = None;
-        for tail in [
-            SpellTail::Full,
-            SpellTail::DisplayOrder,
-            SpellTail::Recovery,
-        ] {
+        for tail in SpellTail::ALL {
             c.seek(start)?;
             let outcome = read_spells(c, tail).and_then(|spells| {
                 c.expect_end()?;
@@ -375,6 +393,111 @@ fn read_spells(
         spells.insert(k, read_spell_base(c, tail)?);
     }
     Ok((buckets, spells))
+}
+
+/// The spells of a table from before Throne of Destiny as the record stores them, for a table made
+/// of two: each spell's own bytes, and what the two must agree on.
+struct ClassicSpells<'a> {
+    buckets: u32,
+    tail: SpellTail,
+    names_versions: bool,
+    /// Each spell's bytes, and where in them its formula version is.
+    spells: BTreeMap<u32, (&'a [u8], usize)>,
+}
+
+impl<'a> ClassicSpells<'a> {
+    fn read(record: &'a [u8]) -> Result<Self, AssetError> {
+        let mut first_error = None;
+        for tail in SpellTail::ALL {
+            match Self::read_as(record, tail) {
+                Ok(read) => return Ok(read),
+                Err(e) => first_error.get_or_insert(e),
+            };
+        }
+        Err(first_error.unwrap_or(AssetError::Unsupported {
+            what: "spell table layout",
+            value: 0,
+        }))
+    }
+
+    fn read_as(record: &'a [u8], tail: SpellTail) -> Result<Self, AssetError> {
+        let mut c = Cursor::new(record);
+        c.data_id()?;
+        let (n, buckets) = count_then_buckets(&mut c)?;
+        let mut spells = BTreeMap::new();
+        let mut names_versions = false;
+        for _ in 0..n {
+            let id = c.u32()?;
+            let start = c.position();
+            names_versions |= read_spell_base(&mut c, tail)?.formula_version != 0;
+            let end = c.position();
+            // The version follows the name, the description and nine numbers.
+            c.seek(start)?;
+            obfuscated_string_bytes(&mut c)?;
+            obfuscated_string_bytes(&mut c)?;
+            let version = c.position() - start + 9 * 4;
+            c.seek(end)?;
+            spells.insert(id, (&record[start..end], version));
+        }
+        c.expect_end()?;
+        Ok(Self {
+            buckets,
+            tail,
+            names_versions,
+            spells,
+        })
+    }
+}
+
+impl SpellTable {
+    /// The record `table` with each spell of `ids` as the record `source` has it, whether or not
+    /// `table` has one by that id. Both are from before Throne of Destiny. Every other spell keeps
+    /// its bytes, but for one change: where only one of the two names formula versions, the spells of
+    /// the other are given the first, which is what a table that names none means by it. A spell from
+    /// a later layout loses the fields `table`'s has no place for.
+    ///
+    /// # Errors
+    /// A record that doesn't read, a `source` whose spells lack fields `table`'s have, or a spell
+    /// `source` lacks.
+    pub fn with_classic_spells(
+        table: &[u8],
+        source: &[u8],
+        ids: &[u32],
+    ) -> Result<Vec<u8>, AssetError> {
+        let mut into = ClassicSpells::read(table)?;
+        let from = ClassicSpells::read(source)?;
+        let extra = from.tail.added().checked_sub(into.tail.added());
+        let Some(extra) = extra else {
+            return Err(AssetError::Unsupported {
+                what: "spell from an earlier layout than the table's",
+                value: 0,
+            });
+        };
+        for &id in ids {
+            let spell = from.spells.get(&id).ok_or(AssetError::Unsupported {
+                what: "spell the source table lacks",
+                value: id,
+            })?;
+            into.spells
+                .insert(id, (&spell.0[..spell.0.len() - extra], spell.1));
+        }
+        let mixed = into.names_versions != from.names_versions;
+        let count = u16::try_from(into.spells.len()).map_err(|_| AssetError::Unsupported {
+            what: "spell count",
+            value: u32::from(u16::MAX),
+        })?;
+        let mut out = table[..4].to_vec();
+        out.extend((u32::from(count) | (into.buckets << 16)).to_le_bytes());
+        for (id, (spell, version)) in &into.spells {
+            out.extend(id.to_le_bytes());
+            let at = out.len() + version;
+            out.extend(*spell);
+            if mixed && out[at..at + 4] == [0; 4] {
+                out[at] = 1;
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// One spell component.
@@ -1109,6 +1232,20 @@ struct ClassicSexExtras {
     skills: Vec<(u32, i32, i32)>,
     templates: Vec<CharGenTemplate>,
     presentation: Vec<TemplatePresentation>,
+    /// Where the record has the templates, their count first.
+    templates_at: std::ops::Range<usize>,
+}
+
+/// A heritage of the older table, with its sexes.
+struct ClassicHeritage {
+    name: String,
+    icon: u32,
+    setup: DataId,
+    description: DataId,
+    environment_setup: DataId,
+    primary_start_areas: Vec<u32>,
+    secondary_start_areas: Vec<u32>,
+    sexes: Vec<(SexCg, ClassicSexExtras)>,
 }
 
 fn classic_template(
@@ -1187,7 +1324,9 @@ fn classic_sex(c: &mut Cursor<'_>) -> Result<(SexCg, ClassicSexExtras), AssetErr
     let skill_credits = c.u32()?;
     classic_list(c, classic_named_pair)?;
     let skills = classic_list(c, |c| Ok((c.u32()?, c.i32()?, c.i32()?)))?;
+    let start = c.position();
     let (templates, presentation) = classic_list(c, classic_template)?.into_iter().unzip();
+    let templates_at = start..c.position();
     classic_list(c, |c| Ok(c.skip(17 * 4)?))?;
     let base_palette = c.data_id()?;
     let skin_palset = c.data_id()?;
@@ -1257,6 +1396,7 @@ fn classic_sex(c: &mut Cursor<'_>) -> Result<(SexCg, ClassicSexExtras), AssetErr
             skills,
             templates,
             presentation,
+            templates_at,
         },
     ))
 }
@@ -1284,7 +1424,10 @@ fn same_skills(a: &[u32], b: &[u32]) -> bool {
     a == b
 }
 
-fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
+/// The older table: its id, its help strings, its starter areas and its heritages.
+type ClassicCharGen = (DataId, Vec<DataId>, Vec<StarterArea>, Vec<ClassicHeritage>);
+
+fn read_classic_chargen(c: &mut Cursor<'_>) -> Result<ClassicCharGen, AssetError> {
     let id = c.data_id()?;
     let help_strings = read_n(c, 8, Cursor::data_id)?;
     let starter_areas = classic_list(c, |c| {
@@ -1293,35 +1436,68 @@ fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
         Ok(StarterArea { name, locations })
     })?;
     let heritages = classic_list(c, |c| {
-        let name = classic_string(c)?;
-        let icon = c.u32()?;
-        let setup = c.data_id()?;
-        let description = c.data_id()?;
-        let environment_setup = c.data_id()?;
-        let primary_start_areas = classic_list(c, |c| Ok(c.u32()?))?;
-        let secondary_start_areas = classic_list(c, |c| Ok(c.u32()?))?;
-        let sexes = classic_list(c, classic_sex)?;
-        Ok((
-            name,
-            icon,
-            setup,
-            environment_setup,
-            description,
-            primary_start_areas,
-            secondary_start_areas,
-            sexes,
-        ))
+        Ok(ClassicHeritage {
+            name: classic_string(c)?,
+            icon: c.u32()?,
+            setup: c.data_id()?,
+            description: c.data_id()?,
+            environment_setup: c.data_id()?,
+            primary_start_areas: classic_list(c, |c| Ok(c.u32()?))?,
+            secondary_start_areas: classic_list(c, |c| Ok(c.u32()?))?,
+            sexes: classic_list(c, classic_sex)?,
+        })
     })?;
+    Ok((id, help_strings, starter_areas, heritages))
+}
+
+impl CharGen {
+    /// The record `table` with every heritage's templates as the record `source` has them: their
+    /// names, order, icons, descriptions, attributes and skills. Both are from before Throne of
+    /// Destiny. The rest of `table`, such as its starter areas and what a skill costs, keeps its
+    /// bytes.
+    ///
+    /// # Errors
+    /// A record that doesn't read, or two whose heritages or their sexes differ.
+    pub fn with_classic_templates(table: &[u8], source: &[u8]) -> Result<Vec<u8>, AssetError> {
+        let lists = |bytes: &[u8]| {
+            let (.., heritages) = read_classic_chargen(&mut Cursor::new(bytes))?;
+            let mut lists = Vec::new();
+            for h in heritages {
+                for (sex, extras) in h.sexes {
+                    lists.push(((h.name.clone(), sex.name), extras.templates_at));
+                }
+            }
+            Ok::<_, AssetError>(lists)
+        };
+        let (into, from) = (lists(table)?, lists(source)?);
+        if !into.iter().map(|l| &l.0).eq(from.iter().map(|l| &l.0)) {
+            return Err(AssetError::Unsupported {
+                what: "templates of other heritages than the table's",
+                value: u32::try_from(from.len()).unwrap_or(u32::MAX),
+            });
+        }
+        let mut out = Vec::with_capacity(table.len());
+        let mut kept = 0;
+        for ((_, old), (_, new)) in into.into_iter().zip(from) {
+            out.extend(&table[kept..old.start]);
+            out.extend(&source[new]);
+            kept = old.end;
+        }
+        out.extend(&table[kept..]);
+        Ok(out)
+    }
+}
+
+fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
+    let (id, help_strings, starter_areas, heritages) = read_classic_chargen(c)?;
     let mut heritage_groups = BTreeMap::new();
     let mut heritage_order = Vec::new();
-    for (i, (name, icon, setup, environment_setup, description, primary, secondary, sexes)) in
-        heritages.into_iter().enumerate()
-    {
+    for (i, h) in heritages.into_iter().enumerate() {
         let mut extras: Option<ClassicSexExtras> = None;
         let mut by_key = BTreeMap::new();
         let mut sex_order = Vec::new();
         let mut template_presentations = BTreeMap::new();
-        for (j, (sex, sex_extras)) in sexes.into_iter().enumerate() {
+        for (j, (sex, sex_extras)) in h.sexes.into_iter().enumerate() {
             let key = match sex.name.as_str() {
                 "Male" => 1,
                 "Female" => 2,
@@ -1346,21 +1522,22 @@ fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
             skills: Vec::new(),
             templates: Vec::new(),
             presentation: Vec::new(),
+            templates_at: 0..0,
         });
         let heritage_key = u32::try_from(i + 1).unwrap_or(u32::MAX);
         heritage_order.push(heritage_key);
         heritage_groups.insert(
             heritage_key,
             HeritageGroup {
-                description: (description.0 != 0).then_some(description),
-                name,
-                icon,
-                setup,
-                environment_setup,
+                description: (h.description.0 != 0).then_some(h.description),
+                name: h.name,
+                icon: h.icon,
+                setup: h.setup,
+                environment_setup: h.environment_setup,
                 attribute_credits: extras.attribute_credits,
                 skill_credits: extras.skill_credits,
-                primary_start_areas: primary,
-                secondary_start_areas: secondary,
+                primary_start_areas: h.primary_start_areas,
+                secondary_start_areas: h.secondary_start_areas,
                 skills: extras.skills,
                 templates: extras.templates,
                 sex_table_marker: 0,

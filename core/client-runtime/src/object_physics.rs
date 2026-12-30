@@ -237,8 +237,9 @@ pub struct ObjectPhysics {
     /// server has since re-posed is destroyed and re-made rather than left at the old hull, which
     /// matches a placement-frame change's effect on the live part array.
     posed: BTreeMap<ObjectId, u32>,
-    /// What was last handed to `set_position`, so an unchanged position costs no `calc_cross_cells`.
-    placed: BTreeMap<ObjectId, Position>,
+    /// The last server position handed to physics and the position stamp it came with, so each one
+    /// is applied once. A newer stamp is applied even at the same place: the body may have left it.
+    placed: BTreeMap<ObjectId, (Position, u16)>,
     /// The `PhysicsState` word last written onto each body.
     ///
     /// The diff is kept here rather than read back off the body because `PhysicsObj::new` sets
@@ -453,6 +454,19 @@ impl ObjectPhysics {
         self.lost.remove(&id);
     }
 
+    /// The physics world was let go, and every body with it. A handle names a body in the world it
+    /// was made in, and in the next one it would name whatever took that place: so none is kept,
+    /// nor one still to be destroyed. An object that is still here gets a new body at the next
+    /// sync, and one waiting to be let go for want of a place is kept waiting until it has one.
+    pub(crate) fn forget_world(&mut self) {
+        self.handles.clear();
+        self.retired.clear();
+        self.placed.clear();
+        self.posed.clear();
+        self.stated.clear();
+        self.restricted.clear();
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -619,8 +633,8 @@ impl ObjectPhysics {
             // **This is the one reader of the wire's position, and it reads it as a
             // target.** Position-event handling keeps the received position on its stack and
             // hands it to move-or-teleport, then reads back only the body's position. So the
-            // destination below, the `placed` memo that suppresses a redundant second
-            // interpolation, and nothing else in this client may come from here —
+            // destination below, the `placed` memo that hands each position to the body once,
+            // and nothing else in this client may come from here —
             // `Presence::position` is the body's achieved pose and is what every *reader* sees.
             let Some(pos) = p.server_position else {
                 continue;
@@ -699,7 +713,8 @@ impl ObjectPhysics {
                 self.restricted.insert(id, w);
                 self.stats.weenies_pushed += 1;
             }
-            if self.placed.get(&id) == Some(&pos) {
+            let named = (pos, p.position_ts);
+            if self.placed.get(&id) == Some(&named) {
                 continue;
             }
             // **The create and an ordinary position update are different calls.**
@@ -743,9 +758,9 @@ impl ObjectPhysics {
                 // The `Interpolated` arm does not move the body *here* either:
                 // Interpolation queues a position target on the object, and subsequent physics
                 // sub-steps walk the body onto it. The memo is still written, because it records the
-                // last position the server named and handed to physics — which is exactly what
-                // suppresses a redundant second interpolation to the same position — and not
-                // where the body is standing this frame.
+                // last position the server named and handed to physics, which is what keeps one
+                // position from being handed over again every frame, and not where the body is
+                // standing this frame.
                 if !arm.moved() {
                     continue;
                 }
@@ -766,7 +781,7 @@ impl ObjectPhysics {
                 Self::place(world, h, pos)
             };
             if outcome {
-                self.placed.insert(id, pos);
+                self.placed.insert(id, named);
                 self.stats.moved += 1;
                 // Cancel the scheduled destruction — the object has a cell again, so it
                 // comes back off the queue. Only for an id **this** latch doomed: retail's

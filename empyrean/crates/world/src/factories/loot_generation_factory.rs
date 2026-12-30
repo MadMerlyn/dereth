@@ -108,25 +108,26 @@ pub fn death_loot_profile(
     if w.era.loot_rules == LootRules::Ac1999 {
         return match w.content.get_death_loot_profile(id) {
             Some(p @ DeathLootProfile::Ac1999(..)) => Some(p),
-            Some(DeathLootProfile::Ace(_)) => {
+            Some(DeathLootProfile::Ace(..)) => {
                 log::error!("ac1999 loot {id} requires a six-group profile");
                 None
             }
             None => None,
         };
     }
-    match source {
-        Some(source) => era_death_treasure(w, id, source).map(DeathLootProfile::Ace),
-        None => w
-            .content
-            .get_cached_death_treasure(id)
-            .map(DeathLootProfile::Ace),
-    }
+    let own = w.content.get_cached_death_treasure(id);
+    let rolled = match source {
+        Some(source) => era_death_treasure(w, id, source)?,
+        None => own.clone()?,
+    };
+    // A world needn't have a profile that its era rolls as another.
+    let own = own.unwrap_or_else(|| rolled.clone());
+    Some(DeathLootProfile::Ace(rolled, own))
 }
 /// Generate uninserted objects using the descriptor's explicit algorithm.
 pub fn create_death_loot(w: &mut World, profile: &DeathLootProfile) -> Vec<WorldObject> {
     match profile {
-        DeathLootProfile::Ace(p) => create_random_loot_objects(w, p),
+        DeathLootProfile::Ace(rolled, own) => roll_groups(w, rolled, own),
         DeathLootProfile::Ac1999(row, p) if w.era.loot_rules == LootRules::Ac1999 => {
             crate::source_loot::generate(w, row, p)
         }
@@ -152,6 +153,11 @@ pub fn create_container_loot(w: &mut World, profile: &DeathLootProfile) -> Vec<W
 /// then a count), plus the mundane add-on (coalesced mana or aetheria).
 // ACE: LootGenerationFactory.CreateRandomLootObjects
 pub fn create_random_loot_objects(w: &mut World, profile: &TreasureDeath) -> Vec<WorldObject> {
+    roll_groups(w, profile, profile)
+}
+
+/// [`create_random_loot_objects`] of `profile`, which the era may have made of the world's `own`.
+fn roll_groups(w: &mut World, profile: &TreasureDeath, own: &TreasureDeath) -> Vec<WorldObject> {
     // DIVERGE: an ac1999 world base rolls its death treasure from its own profiles
     // (`LootRules::Ac1999`, V466); ACE's tables make nothing.
     if w.era.loot_rules == LootRules::Ac1999 {
@@ -159,9 +165,9 @@ pub fn create_random_loot_objects(w: &mut World, profile: &TreasureDeath) -> Vec
     }
     //stopwatch.Value.Restart();
 
-    // DIVERGE: the Infiltration era rolls each group's items its own way (`LootRules`).
-    if w.era.loot_rules == LootRules::Infiltration {
-        return create_random_loot_objects_infiltration(w, profile);
+    // DIVERGE: the Infiltration era rolls each group's items its own way (`drop_amounts`).
+    if w.era.drop_amounts() == LootRules::Infiltration {
+        return create_random_loot_objects_infiltration(w, profile, own);
     }
 
     let mut loot = Vec::new();
@@ -242,11 +248,13 @@ pub fn create_random_loot_objects(w: &mut World, profile: &TreasureDeath) -> Vec
 /// mundane items), a chance of 100 drops the count ACE's does; any other chance is one roll of
 /// `NextInterval(LootQualityMod)` under it, which drops the group's minimum and then rolls again
 /// for each item up to its maximum (ClassicACE's `CreateRandomLootObjects` outside its
-/// end-of-retail ruleset). The era has no mundane add-on.
+/// end-of-retail ruleset). Loot rules with a mundane add-on roll it as often as ACE does, on the
+/// chance of mundane items in the world's `own` profile, whatever the era made of that.
 // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory.cs
 fn create_random_loot_objects_infiltration(
     w: &mut World,
     profile: &TreasureDeath,
+    own: &TreasureDeath,
 ) -> Vec<WorldObject> {
     let mut loot = Vec::new();
     let groups = [
@@ -300,6 +308,11 @@ fn create_random_loot_objects_infiltration(
             }
         }
     }
+    if w.era.loot_rules != LootRules::Infiltration
+        && ThreadSafeRandom::next(1, 100) <= own.mundane_item_chance
+    {
+        loot.extend(try_roll_mundane_addon(w, own));
+    }
     loot
 }
 
@@ -320,7 +333,7 @@ pub fn era_death_treasure(
     dropped_by: empyrean_entity::ObjectGuid,
 ) -> Option<std::sync::Arc<TreasureDeath>> {
     use crate::dispatch::{class_of, Class};
-    if w.era.loot_rules != LootRules::Infiltration || death_treasure_id == 338 {
+    if w.era.drop_amounts() != LootRules::Infiltration || death_treasure_id == 338 {
         return w.content.get_cached_death_treasure(death_treasure_id);
     }
     let class = class_of(w, dropped_by);
@@ -347,7 +360,7 @@ pub fn era_death_treasure(
     }
 
     // mismatched high-tier chests and generators in low-level places
-    let death_treasure_id = w.era.loot_rules.moved_profile(death_treasure_id);
+    let death_treasure_id = w.era.drop_amounts().moved_profile(death_treasure_id);
     let profile = w.content.get_cached_death_treasure(death_treasure_id)?;
     if profile.treasure_type >= 1000 {
         return Some(profile);
@@ -479,24 +492,45 @@ pub fn roll_wcid_in(
 
 /// [`roll_wcid_in`] with a world's own loot pools and kind mixes, `pools`, where it has them.
 /// Not ACE: the kind is drawn from the world's mix of the group when it holds the one the
-/// treasure type names, and the item from the world's pool of the kind at the type's tier when
-/// it holds one; the rest is ACE's.
+/// treasure type names, and the item from the world's pool of the kind at the type's tier, or at
+/// the tier the mix gives the kind, when it holds one; the rest is ACE's.
 #[must_use]
 pub fn roll_wcid_with(
     rules: LootRules,
     pools: Option<&crate::loot_pools::WorldPools>,
     treasure_death: &TreasureDeath,
     category: TreasureItemCategory,
-    mut treasure_item_type: TreasureItemType,
+    treasure_item_type: TreasureItemType,
 ) -> Option<TreasureRoll> {
     // DIVERGE: `LootRules::Ac1999` (V466).
     if rules == LootRules::Ac1999 {
         return None;
     }
-    if treasure_item_type == TreasureItemType::Undef {
-        treasure_item_type = roll_item_type(pools, treasure_death, category);
+    if treasure_item_type != TreasureItemType::Undef {
+        return roll_wcid_of(rules, pools, treasure_death, category, treasure_item_type);
     }
+    let (kind, tier) = roll_item_type(pools, treasure_death, category);
+    // DIVERGE: V588 a kind the world's own mix gives a tier is drawn, and made, at that tier.
+    let Some(tier) = tier else {
+        return roll_wcid_of(rules, pools, treasure_death, category, kind);
+    };
+    let at = TreasureDeath {
+        tier,
+        ..treasure_death.clone()
+    };
+    let mut roll = roll_wcid_of(rules, pools, &at, category, kind)?;
+    roll.script_tier = Some(tier);
+    Some(roll)
+}
 
+/// The rest of [`roll_wcid_with`]: the item, its kind drawn.
+fn roll_wcid_of(
+    rules: LootRules,
+    pools: Option<&crate::loot_pools::WorldPools>,
+    treasure_death: &TreasureDeath,
+    category: TreasureItemCategory,
+    treasure_item_type: TreasureItemType,
+) -> Option<TreasureRoll> {
     if treasure_item_type == TreasureItemType::Undef {
         log::error!(
             "LootGenerationFactory.RollWcid({}, {}): treasureItemType == Undef",
@@ -556,11 +590,19 @@ pub fn roll_wcid_with(
             treasure_roll.weapon_type = weapon.map_or(weapon_type, |w| w.weapon_type);
             treasure_roll.wcid = weapon.map_or(WeenieClassName::undef, |w| w.wcid);
             treasure_roll.era_script = weapon.map(|w| w.script);
+            treasure_roll.heritage = weapon.and_then(|w| w.heritage);
         }
 
         TreasureItemType::Weapon => {
             treasure_roll.weapon_type = weapon_type_chance::roll(treasure_death.tier);
-            treasure_roll.wcid = weapon_wcids::roll(treasure_death, &mut treasure_roll.weapon_type);
+            if treasure_roll.weapon_type == TreasureWeaponType::Bow {
+                let (wcid, heritage) = weapon_wcids::roll_bow_with_heritage(treasure_death);
+                treasure_roll.wcid = wcid;
+                treasure_roll.heritage = Some(heritage);
+            } else {
+                treasure_roll.wcid =
+                    weapon_wcids::roll(treasure_death, &mut treasure_roll.weapon_type);
+            }
         }
 
         TreasureItemType::Armor if rules == LootRules::Infiltration => {
@@ -576,11 +618,15 @@ pub fn roll_wcid_with(
         }
 
         TreasureItemType::Clothing if rules == LootRules::Infiltration => {
-            treasure_roll.wcid = era_loot::roll_clothing(treasure_death.unknown_chances);
+            let (wcid, heritage) = era_loot::roll_clothing(treasure_death.unknown_chances);
+            treasure_roll.wcid = wcid;
+            treasure_roll.heritage = Some(heritage);
         }
 
         TreasureItemType::Clothing => {
-            treasure_roll.wcid = clothing_wcids::roll(treasure_death);
+            let (wcid, heritage) = clothing_wcids::roll_with_heritage(treasure_death);
+            treasure_roll.wcid = wcid;
+            treasure_roll.heritage = Some(heritage);
         }
 
         TreasureItemType::Scroll => {
@@ -663,12 +709,13 @@ pub fn roll_wcid_with(
 }
 
 /// Rolls for an overall item type, based on the `*_Chances` columns in the treasure_death profile.
+/// Not ACE: with the tier a world's own mix gives it.
 // ACE: LootGenerationFactory.RollItemType
 fn roll_item_type(
     pools: Option<&crate::loot_pools::WorldPools>,
     treasure_death: &TreasureDeath,
     category: TreasureItemCategory,
-) -> TreasureItemType {
+) -> (TreasureItemType, Option<i32>) {
     // DIVERGE: V588 a world's own mix of the group, under the number the profile names for it.
     let selection = match category {
         TreasureItemCategory::Item => Some(treasure_death.item_treasure_type_selection_chances),
@@ -686,7 +733,7 @@ fn roll_item_type(
     {
         return kind;
     }
-    match category {
+    let kind = match category {
         TreasureItemCategory::Item => {
             treasure_profile_item::roll(treasure_death.item_treasure_type_selection_chances)
         }
@@ -700,7 +747,8 @@ fn roll_item_type(
         }
 
         _ => TreasureItemType::Undef,
-    }
+    };
+    (kind, None)
 }
 
 /// Creates the rolled wcid (a scroll is rolled and created by `CreateRandomScroll` instead) and
@@ -734,7 +782,7 @@ fn create_and_mutate_wcid(
 
     match treasure_roll.item_type {
         TreasureItemType::Pyreal => {
-            mutate_coins(expect_wo(&mut wo), treasure_death, w.era.loot_rules);
+            mutate_coins(expect_wo(&mut wo), treasure_death, w.era.drop_amounts());
         }
         TreasureItemType::Gem => mutate_gem(
             w,
@@ -1166,47 +1214,60 @@ pub(crate) fn roll_gem_type(tier: i32) -> MaterialType {
     gem_result.material_type
 }
 
-const WEAPON_BULK: f32 = 0.50;
-const ARMOR_BULK: f32 = 0.25;
+/// How likely an item that loses weight is to lose at most 15%, 25%, 35%, 45% and 55% of it, by
+/// tier.
+const WEIGHT_LOSS_CHANCES: [[f32; 5]; 8] = [
+    [1.0, 1.0, 1.0, 1.0, 1.0],
+    [1.0, 1.0, 1.0, 1.0, 1.0],
+    [0.5, 1.0, 1.0, 1.0, 1.0],
+    [0.25, 0.75, 1.0, 1.0, 1.0],
+    [0.0, 0.25, 0.75, 1.0, 1.0],
+    [0.0, 0.25, 0.6, 0.9, 1.0],
+    [0.0, 0.25, 0.6, 0.9, 1.0],
+    [0.0, 0.25, 0.6, 0.9, 1.0],
+];
 
-/// Lowers the burden by the quality interval, down to the item's bulk floor.
+/// The part of its weight an item loses, or `None` when it keeps all of it.
+fn roll_weight_loss(treasure_death: &TreasureDeath) -> Option<f64> {
+    // whether it loses any is ACE's chance for the tier
+    if !tables_logic::tables::quality_chance::roll_tier_chance(treasure_death) {
+        return None;
+    }
+
+    // DIVERGE: V-loot-weight, retail's loot loses its weight in steps of a tenth, the first from 5%
+    // to 15%, alike for armor and weapons, and tiers 7 and 8 lose no more than tier 6. ACE spreads
+    // the quality roll over half a weapon's weight and three quarters of armor's.
+    let chances = tables_logic::at(&WEIGHT_LOSS_CHANCES, treasure_death.tier - 1);
+    let rng = ThreadSafeRandom::next_float(0.0, 1.0);
+
+    let mut below = 0.0;
+    let mut lightest = 0.05;
+    for up_to in chances.map(f64::from) {
+        if rng < up_to {
+            // anywhere within the step
+            return Some(lightest + 0.1 * (rng - below) / (up_to - below));
+        }
+        below = up_to;
+        lightest += 0.1;
+    }
+    Some(0.55)
+}
+
+/// Lowers the burden by what the item's tier rolls.
 // ACE: LootGenerationFactory.MutateBurden
-pub(crate) fn mutate_burden(
-    wo: &mut WorldObject,
-    treasure_death: &TreasureDeath,
-    is_weapon: bool,
-) -> bool {
+pub(crate) fn mutate_burden(wo: &mut WorldObject, treasure_death: &TreasureDeath) -> bool {
     // ensure item has burden
     let Some(prev_burden) = wo.encumbrance_val() else {
         return false;
     };
 
-    let quality_interval = tables_logic::tables::quality_chance::roll_interval(treasure_death);
-
-    // only continue if the initial roll to modify the quality succeeded
-    if quality_interval == 0.0 {
+    // only continue if the initial roll succeeded
+    let Some(loss) = roll_weight_loss(treasure_death) else {
         return false;
-    }
+    };
 
-    // only continue if initial roll succeeded?
-    let mut bulk = if is_weapon { WEAPON_BULK } else { ARMOR_BULK };
-    let bulk_mod: f32 = wo.bulk_mod().unwrap_or(1.0).cs_cast();
-    bulk *= bulk_mod;
-
-    let max_burden_mod = 1.0 - bulk;
-
-    let burden_mod = 1.0 - (quality_interval * max_burden_mod);
-
-    // modify burden
-    #[allow(clippy::cast_precision_loss)]
-    let burden = prev_burden as f32 * burden_mod;
-    wo.set_encumbrance_val(Some(round(f64::from(burden)).cs_cast()));
-
-    if wo.encumbrance_val().is_some_and(|e| e < 1) {
-        wo.set_encumbrance_val(Some(1));
-    }
-
-    //Console.WriteLine($"Modified burden from {prevBurden} to {wo.EncumbranceVal} for {wo.Name} ({wo.WeenieClassId})");
+    let burden: i32 = round(f64::from(prev_burden) * (1.0 - loss)).cs_cast();
+    wo.set_encumbrance_val(Some(burden.max(1)));
 
     true
 }
@@ -1231,7 +1292,7 @@ pub(crate) fn mutate_value(
         if wo.has_armor_level() {
             crate::factories::loot_generation_factory_clothing::mutate_value_armor(
                 wo,
-                w.era.loot_rules,
+                w.era.drop_amounts(),
             );
         }
 
@@ -1352,10 +1413,10 @@ const COIN_RANGES: [(i32, i32); 8] = [
 ];
 
 // ACE: LootGenerationFactory.MutateCoins
-fn mutate_coins(wo: &mut WorldObject, profile: &TreasureDeath, loot_rules: LootRules) {
-    // DIVERGE: the era's pyreal amounts (`LootRules`; ClassicACE's `coinRanges` at its
+fn mutate_coins(wo: &mut WorldObject, profile: &TreasureDeath, amounts: LootRules) {
+    // DIVERGE: the era's pyreal amounts (`drop_amounts`; ClassicACE's `coinRanges` at its
     // Infiltration ruleset).
-    let ranges = if loot_rules == LootRules::Infiltration {
+    let ranges = if amounts == LootRules::Infiltration {
         &INFILTRATION_COIN_RANGES
     } else {
         &COIN_RANGES
@@ -1553,7 +1614,7 @@ pub fn mutate_item(
 
     if roll.wcid == WeenieClassName::coinstack {
         roll.item_type = TreasureItemType::Pyreal;
-        mutate_coins(item, profile, w.era.loot_rules);
+        mutate_coins(item, profile, w.era.drop_amounts());
     } else if gem_material_chance::contains(roll.wcid) {
         roll.item_type = TreasureItemType::Gem;
         mutate_gem(w, item, profile, is_magical, &mut roll);

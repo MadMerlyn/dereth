@@ -2925,6 +2925,10 @@ impl PluginHost {
                     if let Some(door) = self.shared.nav.take_shut_door(&s.plugin, s.id) {
                         v = v.with("door", door);
                     }
+                    // Or a creature.
+                    if let Some(creature) = self.shared.nav.take_blocker(&s.plugin, s.id) {
+                        v = v.with("creature", creature);
+                    }
                     Event::new("action.failed", v)
                 }
             };
@@ -3221,6 +3225,9 @@ impl PluginHost {
         for r in self.shared.session.take_requests() {
             frame.session_request(r);
         }
+        if let Some(notice) = self.shared.session.take_notice() {
+            frame.logout_notice(notice);
+        }
         for m in std::mem::take(&mut self.shared.peers_out) {
             self.peers.send(&m);
         }
@@ -3314,6 +3321,23 @@ impl PluginHost {
         self.plugins
             .iter()
             .any(|s| s.state.status == Status::Running && s.state.active)
+    }
+
+    /// Whether the plugins are held up by a client that steps slower while its character rests: an
+    /// action of theirs is queued or in flight, and the next waits for its answer, or a plugin runs
+    /// in a process of its own, whose calls are answered a frame at a time.
+    #[must_use]
+    pub fn needs_frames(&self) -> bool {
+        !self.shared.actions.is_idle() || self.serves_a_program()
+    }
+
+    /// Whether a plugin runs in a process of its own. Its calls are answered a frame at a time, so
+    /// each of its steps takes as long as a frame or more.
+    #[must_use]
+    pub fn serves_a_program(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|s| s.vm.as_ref().is_some_and(|vm| vm.wants_service()))
     }
 
     /// Whether the host reads the message stream: a running, active plugin listens to it, or a
@@ -3632,7 +3656,7 @@ impl PluginHost {
         }
         self.overlays = Overlays::resolve(
             frame.places,
-            frame.world.player,
+            frame.world,
             self.plugins
                 .iter()
                 .filter(|s| s.state.status == Status::Running && s.state.active)
@@ -3652,6 +3676,8 @@ impl PluginHost {
         // The nametags layers, one tag per object of the kinds each names within its range, the
         // nearest first and no more than its limit.
         let me = frame.places.player();
+        // None stands over one the player chose not to see.
+        let hidden = frame.world.hidden_by_choice();
         for s in &self.plugins {
             if s.state.status != Status::Running || !s.state.active {
                 continue;
@@ -3660,7 +3686,7 @@ impl PluginHost {
                 let Some(n) = m.nametags else { continue };
                 let mut tags: Vec<(f64, overlay::OverlayView)> = Vec::new();
                 for (oid, w) in frame.world.tables.weenies.iter() {
-                    if Some(oid) == frame.world.player {
+                    if Some(oid) == frame.world.player || hidden.contains(oid) {
                         continue;
                     }
                     let (class, _) = crate::reads::class_of(w);

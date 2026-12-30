@@ -10,11 +10,13 @@
 use dereth_rules::gates::Gate;
 use empyrean_common::dotnet::cast::CsCast;
 use empyrean_common::dotnet::datetime::DotNetDateTime;
+use empyrean_common::era::PkBattleRecalls;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_dat::file_types::MotionTable;
 use empyrean_entity::enums::{
-    ChatMessageType, CloakStatus, CombatMode, HeritageGroup, MotionCommand, MotionStance,
-    PhysicsState, PlayerKillerStatus, PositionType, PropertyBool, PropertyInt, WeenieError,
+    ChatMessageType, CloakStatus, CombatMode, HeritageGroup, HouseType, MotionCommand,
+    MotionStance, PhysicsState, PlayerKillerStatus, PositionType, PropertyBool, PropertyInt,
+    WeenieError,
 };
 use empyrean_entity::{ObjectGuid, Position};
 
@@ -248,7 +250,10 @@ fn recall_checks(w: &mut World, this: ObjectGuid, olthoi: bool) -> bool {
         return false;
     }
 
-    if crate::world_objects::player_move::pk_timer_active(w, this) {
+    // DIVERGE: V-early-player-killers-leave, the commands are open to them before June 2003.
+    if w.era.formulas.pk_battle_recalls == PkBattleRecalls::Blocked
+        && crate::world_objects::player_move::pk_timer_active(w, this)
+    {
         send_weenie_error(w, this, WeenieError::YouHaveBeenInPKBattleTooRecently);
         return false;
     }
@@ -358,8 +363,8 @@ fn recall_chain(
 // ACE: Player.HandleActionTeleToHouse
 /// `/house recall`: to the player's (or the account's) house, after the house recall animation.
 pub fn handle_action_tele_to_house(w: &mut World, this: ObjectGuid) {
-    // DIVERGE: house recalls go with apartments (`EraFeatures::apartments`); a world without
-    // them refuses this one (V420).
+    // DIVERGE: the house recall goes with the houses (`EraFeatures::housing`); a world without
+    // them refuses it (V420).
     if !era_gates::offers(w, this, Gate::HouseRecall, "house recall") {
         return;
     }
@@ -556,9 +561,8 @@ fn verify_recall_allegiance_hometown(w: &mut World, this: ObjectGuid) -> bool {
 // ACE: Player.HandleActionTeleToMansion
 /// Recalls you to your allegiance's Mansion or Villa.
 pub fn handle_action_tele_to_mansion(w: &mut World, this: ObjectGuid) {
-    // DIVERGE: house recalls go with apartments (`EraFeatures::apartments`); a world without
-    // them refuses this one (V420).
-    if !era_gates::offers(w, this, Gate::MansionRecall, "house recall") {
+    // DIVERGE: a world from before it (`EraFeatures::mansion_recall`) refuses this one (V420).
+    if !era_gates::offers(w, this, Gate::MansionRecall, "mansion recall") {
         return;
     }
 
@@ -606,7 +610,7 @@ fn verify_tele_to_mansion(w: &mut World, this: ObjectGuid) -> Option<ObjectGuid>
         return None;
     };
 
-    if !house_is_villa_or_mansion(w, allegiance_house) {
+    if !mansion_recall_reaches(w, allegiance_house) {
         send_weenie_error(w, this, WeenieError::YourMonarchsHouseIsNotAMansionOrVilla);
         return None;
     }
@@ -618,6 +622,19 @@ fn verify_tele_to_mansion(w: &mut World, this: ObjectGuid) -> Option<ObjectGuid>
     }
 
     Some(allegiance_house)
+}
+
+/// Whether the mansion recall goes to a monarch's house of this kind.
+// DIVERGE: V-early-mansion-recall-without-villas, to a mansion alone before June 2003.
+#[must_use]
+pub fn mansion_recall_reaches(w: &World, house: ObjectGuid) -> bool {
+    if w.era.formulas.mansion_recall_skips_villas {
+        w.objects
+            .get(house)
+            .is_some_and(|h| h.house_type() == HouseType::Mansion)
+    } else {
+        house_is_villa_or_mansion(w, house)
+    }
 }
 
 // ACE: Player.motionPkArenaRecall
@@ -923,6 +940,11 @@ pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, fro
         return;
     }
 
+    // DIVERGE: V-arrival-finds-room, the player is sent where there is room for it, before anything
+    // is told. ACE told the client the spot, set the body aside from what stands there, and kept
+    // the spot as the location.
+    let new_position = set_aside(w, this, &new_position).unwrap_or(new_position);
+
     let now_utc = w.now.utc;
     let now_unix = w.now.unix_time;
     let o = w.objects.get_mut(this).expect("ACE: this is null");
@@ -973,9 +995,31 @@ pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, fro
 
     // DIVERGE: V550, the body's motion ends with the teleport, so it waits at the destination for
     // the client's own.
-    player_tick::on_teleport(w, this, &new_position);
+    player_tick::on_teleport(w, this);
 
     player_tick::update_player_position(w, this, Position::from_position(&new_position), true);
+
+    // Not ACE (V-phasing): put there, it is put there at once in the worlds that show it where it stands.
+    crate::federation::phase::was_put(w, this);
+}
+
+/// Not ACE's (retail captures, V-arrival-finds-room): how far across, in meters, the place found for
+/// an arrival may be from the spot asked for and still be that spot.
+const ON_THE_SPOT: f32 = 0.01;
+
+/// Not ACE's (retail captures, V-arrival-finds-room): where the player is set down when it is sent
+/// to `spot` and something solid stands there: the nearest free place the placement finds, up to
+/// 4 m around it. `None` where the spot itself is free, or nothing around it is.
+pub fn set_aside(w: &mut World, this: ObjectGuid, spot: &Position) -> Option<Position> {
+    phys_ext::get_landcell_loading(w, spot.cell());
+    let asked = phys_ext::to_physics_position(spot);
+    let place = match phys_ext::physics_obj(w, this) {
+        Some(h) => phys_ext::place_for(w, h, &asked),
+        None => phys_ext::place_for_newcomer(w, this, &asked),
+    }?;
+    let aside = dereth_primitives::position::get_offset(&asked, &place);
+    (aside.x * aside.x + aside.y * aside.y > ON_THE_SPOT * ON_THE_SPOT)
+        .then(|| player_tick::physics_position_to_location(&place))
 }
 
 // ACE: Player.DoPreTeleportHide

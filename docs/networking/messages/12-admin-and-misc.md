@@ -170,6 +170,19 @@ server's patch logic works unchanged. A server that knows the extension can do m
   the list is split; an empty list declines the whole offer. The client declines whole an offer it
   did not ask for or cannot open, and with what is pending a stream that breaks, stalls or ends
   early. A server that sees no connection within 120 seconds sends the whole offer as `0xF7E2`s.
+- **The manifest in the stream.** Bit 11 of the flag word says the client takes the world's manifest
+  from the stream; it is set only beside bit 3 or bit 8, and with bit 6, which joins a manifest from
+  parts. To such a client a server sends, ahead of `0xF7E7`, only a `0xF7EC` that names the world
+  and no files, and its `0xF7ED` ends with one more dword, the stream's version, **2**. An offer
+  that ends without it is of version 1, the stream above, and its manifest comes over the game
+  connection. The hello names the offer's version, and a server opens nothing for another. Each
+  frame of a version 2 stream is a dword length and a whole message, its opcode and its body:
+  `0xF7EC` first, in parts of about 512 KiB, all ahead of the first `0xF7E2`; then a length of 0.
+  Any other opcode is an error. A client whose stream ends before the manifest is whole declines at
+  once, and ends its `0xF7EE` (the first, when it splits the list) with a dword of 1: the server
+  then sends the manifest over the game connection, once, ahead of the records. The dword is left
+  out otherwise. A server that sees no connection within the 120 seconds sends both, and one that
+  cannot offer the stream after all does too.
 - **The stream in the browser.** Bit 8 of the flag word asks for the same stream over the game
   server's WebSocket endpoint; the browser's client sets it whenever it keeps an overlay. A server
   whose endpoint serves the stream offers it with the same `0xF7ED` to a client that plays over
@@ -228,6 +241,31 @@ gets the record with the world's data files, but not the file, so the server sen
 
 The client names its maps by the document's `town` and `landmark` lines, as it would its own copy
 of the overlay folder's.
+
+### 5.5 The world's lists (this client and Empyrean only)
+
+A server may publish its portals, with where each leads and who may use it, and its places (its
+lifestones, portals, vendors and people), for the client's route planner and maps: two texts, the
+same its status address serves. A client connected to it reads them over the connection it plays on:
+
+- **The capability.** Bit 10 of the `0xF7E6` flag word says the client takes the lists; the client
+  always sets it. A server that publishes them says so in `0xF7EF` (section 5.3), bit 1. The client
+  asks nothing of a server that has not said so, and one that publishes nothing, or that knows
+  nothing of the bit, sends what it sent before.
+- **`0xF7F4`** (client to server, queue 5, from the character screen on): the list (dword: 1 the
+  portals, 2 the places), the part asked for (dword, from 0), and 32 bytes: for part 0 the SHA-256
+  of the copy the client kept, zeros for none; for a later part that of the list the parts are of.
+- **`0xF7F5`** (server to client, queue 5): the list, the part, a status (dword), the number of
+  parts (dword), the text's length in bytes (dword), its SHA-256 (32 bytes), then the part's bytes
+  to the message's end. The text is UTF-8 packed as one zlib stream, cut into parts of at most
+  8,192 bytes. The status is 0 for a part; every other carries zeros and no bytes: 1 the copy the
+  client kept is the list, 2 the server is still making its lists, 3 asked for more than 40 parts in
+  a second, 4 there is no such part, or not of that list any more (start again from part 0).
+
+The client asks once the world has named itself and the data patch is over, for one part at a time
+and at most 20 a second, so the game's own messages never wait behind more than one part. It keeps
+each list with its cached files, by world, and checks it by its hash: a list that has not changed
+since is one short answer. A question unanswered for 15 seconds is asked again.
 
 ## 6. Where reimplementations differ
 

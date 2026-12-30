@@ -529,6 +529,11 @@ impl WorldDatabaseBase {
     pub fn get_world_rules(&self) -> Option<empyrean_common::world_rules::WorldRules> {
         self.get(TableId::RULES, 1)
     }
+    /// Not ACE (V-server-quests, V-remembered-events): the quests counted for the whole server and
+    /// the events remembered over a restart.
+    pub fn get_server_marks(&self) -> crate::server_marks::ServerMarks {
+        self.get(TableId::SERVER_MARKS, 1).unwrap_or_default()
+    }
     /// Not ACE: the keys the world's newest checkpoint gives its dump's placements, when they move
     /// any.
     pub fn get_world_keys(&self) -> Option<empyrean_common::world_keys::WorldKeys> {
@@ -543,8 +548,8 @@ impl WorldDatabaseBase {
     pub fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows> {
         self.all(TableId::TABLE_ROWS)
     }
-    /// Not ACE: what becomes of characters' things the world's layers remove or rename, each
-    /// layer's that says any, in lineage order; none for a world without them.
+    /// Not ACE: what becomes of characters' things the world's layers remove or rename: the
+    /// layers in lineage order, each with its lines or none; none for a world without layers.
     pub fn get_world_migrations(&self) -> Vec<crate::world_migrations::LayerMigrations> {
         self.all(TableId::MIGRATIONS)
     }
@@ -567,6 +572,11 @@ impl WorldDatabaseBase {
     /// Not ACE: the world's own mutation scripts, by name; none for a world without them.
     pub fn get_loot_mutations(&self) -> Vec<crate::loot_pools::LootMutation> {
         self.all(TableId::LOOT_MUTATION)
+    }
+    /// Not ACE: how often the world's magic loot is for one heritage, by kind of item; none for a
+    /// world that doesn't say.
+    pub fn get_loot_heritages(&self) -> Vec<crate::loot_pools::LootHeritage> {
+        self.all(TableId::LOOT_HERITAGE)
     }
     /// Versioned source policy, read through the overlay.
     pub fn get_source_loot_policy(&self) -> Option<SourceLootPolicy> {

@@ -551,7 +551,7 @@ function R.forget()
 end
 
 -- The first way `R.order` gives that is at hand: { kind, item | spell }, or nil.
-function R.choose(vital, stance, low, save_items, cast_only, no_kit)
+function R.choose(vital, stance, low, save_items)
 	local caster
 	local function can_cast()
 		if caster == nil then caster = stance_caster() or false end
@@ -565,10 +565,8 @@ function R.choose(vital, stance, low, save_items, cast_only, no_kit)
 		end
 		if wait and wait.until_at and os.clock() < wait.until_at then
 			-- Try a different source while this one is ineffective.
-		elseif cast_only and (kind == "kit" or kind == "food") then
-			-- Only a spell, the character's own or the caster's, is wanted.
 		elseif kind == "kit" then
-			local it = not save_items and not no_kit and kit(vital)
+			local it = not save_items and kit(vital)
 			if it then
 				return { kind = kind, item = it }
 			end
@@ -808,7 +806,6 @@ end
 -- A looted item the profile does not keep: when it holds ManaTankMinimumMana or more and an empty
 -- stone is held, take it and drain it into the stone. Answers a line when it did.
 function R.drain_into_stone(item)
-	if item.mark == "keep" then return nil end
 	if S.get("ManaStoneLootCount") <= 0 then
 		return nil
 	end

@@ -14,7 +14,7 @@
 use crate::{components, host_config, host_runtime};
 use dereth_launch::choices;
 use dereth_launch::datset::SetKind;
-use dereth_launch::world::Game;
+use dereth_launch::world::{Game, Month};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -203,7 +203,8 @@ pub fn pack_path(dir: &Path) -> PathBuf {
 
 /// The published snapshot the world in `dir` plays, and its publication, when it plays one: a
 /// Lyceum world's data overlay, or (a Yalain world) an Athenaeum world's served folder. The New
-/// Dereth data set the Library built, which a New Dereth world plays, is no publication.
+/// Dereth data set the Library built, which a New Dereth world plays, is no publication, nor are a
+/// month's own data files.
 ///
 /// # Errors
 /// A configuration that does not read, or an overlay outside the world's published snapshots.
@@ -218,13 +219,15 @@ pub fn selected(dir: &Path) -> Result<Option<(PathBuf, Publication)>, String> {
         .get("dat_overlay")
         .and_then(|d| d.get("path"))
         .and_then(|p| p.as_str())
+        .filter(|p| !p.trim().is_empty())
     else {
         return Ok(None);
     };
-    let overlay = resolved(dir, overlay);
-    if dereth_launch::newdereth::is_data_set(&overlay) {
+    let plays = host_config::plays(&config, dir);
+    if plays.data_set || plays.month_files {
         return Ok(None);
     }
+    let overlay = resolved(dir, overlay);
     let folder = overlay.parent().ok_or("Invalid published overlay path")?;
     let published = dir.join("published");
     let root = published.canonicalize().map_err(|e| at(&published, &e))?;
@@ -353,6 +356,13 @@ pub fn publish(
     let mut doc = config.parse::<DocumentMut>().map_err(|e| e.to_string())?;
     if let Some(why) = content_overlay_refusal(&doc, "Publishing") {
         return Err(why);
+    }
+    let on_month = host_config::month_made(&pack_path(dir), dir).is_some();
+    if on_month || host_config::plays(&config, dir).month_files {
+        return Err(
+            "This world plays one month of the game, with its own data files. Publish to another world."
+                .into(),
+        );
     }
     let settings = host_config::Settings::from_config(&config)?;
     if crate::lyceum_world::is_repository(world) {
@@ -1351,6 +1361,8 @@ pub struct Hosted {
     /// The era its settings give (`[era] profile`); `None` for a Yalain world, which has only the
     /// end of retail.
     pub era: Option<String>,
+    /// The month of the game it plays, once a release has named it.
+    pub month: Option<Month>,
     /// The rules it plays, as the list of worlds names them: a Yalain world's `[server] ruleset`;
     /// `PvE` for an Empyrean world, whose settings never turn player killing on (only an admin
     /// can, in the world).
@@ -1389,6 +1401,8 @@ pub fn hosted_worlds(root: &Path) -> BTreeMap<String, Hosted> {
             Game::Dereth => (Some(settings.era), Some("PvE")),
             Game::Auberean => (None, crate::host_yalain::listed_ruleset(&settings.ruleset)),
         };
+        let month = era.as_deref();
+        let month = month.and_then(|era| crate::host_world::month_played(&dir, era));
         hosted.insert(
             slug,
             Hosted {
@@ -1398,6 +1412,7 @@ pub fn hosted_worlds(root: &Path) -> BTreeMap<String, Hosted> {
                     .and_then(|n| u32::try_from(n).ok()),
                 phase: status.phase,
                 era,
+                month,
                 ruleset: ruleset.map(str::to_owned),
             },
         );

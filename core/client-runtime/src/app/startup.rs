@@ -277,11 +277,15 @@ impl<S: Shell> App<S> {
         let ddd = crate::world_overlay::patcher(&store, &cfg);
         let travel = crate::travel::Travel::new(crate::travel::StoreFiles::of(&cfg));
         // The object identity verdicts start now, whatever look is chosen, so a later switch to
-        // the other era's look is instant.
+        // the other era's look is instant. A presentation that draws no objects has no look to
+        // switch, and nothing else reads them.
         let scene_cfg = cfg.scene_config();
-        let object_identity = scene_cfg.object_identity_budget.and_then(|budget| {
-            ObjectIdentityPrep::start(&store, budget, scene_cfg.object_identity_cache)
-        });
+        let object_identity = scene_cfg
+            .object_identity_budget
+            .filter(|_| present.draws_objects())
+            .and_then(|budget| {
+                ObjectIdentityPrep::start(&store, budget, scene_cfg.object_identity_cache)
+            });
         let explore = cfg.explore.then(crate::explore::Explore::default);
         let mut app = Self {
             cfg,
@@ -313,6 +317,7 @@ impl<S: Shell> App<S> {
             smooth_animation: false,
             smooth_movement: false,
             press_attacks: false,
+            interface_sets_view: false,
             last_mouse_move: 0.0,
             last_cursor: None,
             last_time: 0.0,
@@ -335,6 +340,7 @@ impl<S: Shell> App<S> {
             travel_fizzles: 0,
             travel_portal_refused: None,
             published: std::sync::Arc::default(),
+            world_lists: super::world_lists::WorldLists::keeping(crate::travel::Kept::in_cache()),
             hinted: std::sync::Arc::default(),
             player_moves: 0,
             hook_player_moves: 0,
@@ -364,6 +370,7 @@ impl<S: Shell> App<S> {
             unowned_gate: crate::report_gate::ReportGate::default(),
             unowned_suppressed: 0,
             scripted_preferences: Vec::new(),
+            other_worlds_look: dereth_client_contract::options::other_worlds::Look::default(),
             scripted_actions: Vec::new(),
             frames_begun: 0,
             drew_last_frame: false,
@@ -539,6 +546,10 @@ impl<S: Shell> App<S> {
         self.host_state.chargen_seeds = Some((seed, audio.crt_seed()));
         if audio.has_device() {
             tracing::info!("audio device at {} Hz", audio.device_rate());
+        } else {
+            // Nothing hears this client, now or later: it holds no waves, before the first table
+            // is read.
+            audio = audio.without_waves();
         }
         // The one sound that proves the path: the UI button-press sound (0x72) out of the UI sound
         // table resolves, through entry 7
@@ -653,6 +664,8 @@ impl<S: Shell> App<S> {
         if let (Some(start), false) = (render_scale, in_profile) {
             dereth_client_contract::options::render_scale::register(start);
         }
+        // What the profile holds is no change of the player's.
+        self.other_worlds_look = dereth_client_contract::options::other_worlds::Look::chosen();
         let start = interface::world_start(
             ini.as_ref(),
             self.cfg.world_slug.as_deref(),
@@ -676,9 +689,11 @@ impl<S: Shell> App<S> {
         if start.classic_missing {
             let notice = interface::classic_missing_notice(started);
             tracing::info!("{notice}");
+            // A system line: the chat window keeps it, where the status line shows an error for
+            // moments and may have another window over it.
             self.objects.world.scroll.add_text_to_scroll(
                 &notice,
-                dereth_client_model::scroll::LOCAL_ERROR_TYPE,
+                dereth_client_model::chat::text_type::SYSTEM,
                 true,
                 0,
             );

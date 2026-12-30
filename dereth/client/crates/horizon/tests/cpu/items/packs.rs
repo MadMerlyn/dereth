@@ -8,6 +8,7 @@ use dereth_client_contract::view::DropTarget;
 use dereth_client_contract::UiRequest;
 use dereth_horizon::draw::Rect;
 use dereth_horizon::ui::game::{GameState, Item, Target};
+use dereth_horizon::ui::hud::{ACTION_PICK_UP, ACTION_USE};
 use dereth_horizon::ui::kit::{Drop, SELECTED_RIM};
 use dereth_horizon::ui::panels::WindowId;
 use dereth_primitives::ObjectId;
@@ -803,4 +804,157 @@ fn when_the_open_pack_goes_the_main_pack_is_opened() {
     // Got back, it is not opened again by itself.
     state.side_packs.push(gone);
     assert!(opened(&h.frame(&state).requests).is_empty());
+}
+
+const RUCKSACK: ObjectId = ObjectId(0x8000_0030);
+const RING: ObjectId = ObjectId(0x8000_0031);
+
+/// A chest open on the ground with a gem lying loose in it and a pack that holds a ring.
+fn chest_with_a_pack() -> GameState {
+    let mut state = carrying(0);
+    state.loot = Some((CORPSE, "Chest".into(), vec![item(GEM, "Gem")]));
+    let pack = Item {
+        container: true,
+        ..item(RUCKSACK, "Rucksack")
+    };
+    state.loot_packs = vec![(pack, vec![item(RING, "Ring")])];
+    state
+}
+
+/// The container the loot window's grid shows, and the item in its first slot.
+fn grid_shows(h: &Harness) -> (ObjectId, Option<ObjectId>) {
+    h.ui.drops
+        .iter()
+        .find_map(|(_, t)| match t {
+            Some(Drop::Target(DropTarget::ItemListSlot {
+                container,
+                under,
+                index: 0,
+                ..
+            })) => Some((*container, *under)),
+            _ => None,
+        })
+        .expect("the grid takes drops")
+}
+
+#[test]
+fn a_pack_in_a_chest_shows_what_it_holds_and_can_be_taken_whole() {
+    let mut state = chest_with_a_pack();
+    let mut h = open(&state, &[]);
+    assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)), "the chest's own first");
+    let tile = centre(zones(&h, |t| *t == DropTarget::Container(RUCKSACK))[0]);
+    let requests = click(&mut h, &state, tile);
+    assert!(
+        requests.contains(&UiRequest::Select(RUCKSACK)),
+        "{requests:?}"
+    );
+    h.frame(&state);
+    assert_eq!(grid_shows(&h), (RUCKSACK, Some(RING)), "the pack chosen");
+
+    // The ring is taken as anything in the chest is: it is one of the things in it.
+    selecting(&mut state, RING, None);
+    h.input.actions.push(ACTION_USE);
+    let actions = h.frame(&state).actions;
+    assert!(actions.contains(&ACTION_PICK_UP), "{actions:?}");
+
+    // Back to the chest's own, by its tile.
+    let own = centre(zones(&h, |t| *t == DropTarget::Container(CORPSE))[0]);
+    click(&mut h, &state, own);
+    h.frame(&state);
+    assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)));
+
+    // The pack open is taken out of the chest: its place is the chest's own again.
+    click(&mut h, &state, tile);
+    h.frame(&state);
+    assert_eq!(grid_shows(&h).0, RUCKSACK);
+    state.loot_packs.clear();
+    h.frame(&state);
+    assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)));
+}
+
+/// The slots of `container` the loot window shows, by their index.
+fn slots_shown(h: &Harness, container: ObjectId) -> Vec<(u32, Rect)> {
+    h.ui.drops
+        .iter()
+        .filter_map(|(r, t)| match t {
+            Some(Drop::Target(DropTarget::ItemListSlot {
+                container: c,
+                index,
+                ..
+            })) if *c == container => Some((*index, *r)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Turn the wheel down over `at` until any list there is at its end.
+fn wheel_to_the_end(h: &mut Harness, state: &GameState, at: (f32, f32)) {
+    h.move_to(at.0, at.1);
+    for _ in 0..40 {
+        h.input.wheel = -1.0;
+        h.frame(state);
+    }
+}
+
+#[test]
+fn a_chest_with_more_rows_than_fit_scrolls_to_its_last_item() {
+    let things =
+        |first: u32| -> Vec<Item> { (0..102).map(|n| item(ObjectId(first + n), "Gem")).collect() };
+    let last = ObjectId(0x8000_1000 + 101);
+    let mut state = chest_with_a_pack();
+    state.loot = Some((CORPSE, "Chest".into(), things(0x8000_1000)));
+    state.loot_packs[0].1 = things(0x8000_2000);
+    for mut h in [
+        Harness::new(Default::default()),
+        Harness::with_built_in_art(),
+    ] {
+        h.frame(&state);
+        h.frame(&state);
+        let window = window(&h, WindowId::Loot);
+        let top = slots_shown(&h, CORPSE);
+        assert_eq!(top[0].0, 0);
+        assert!(top.iter().all(|(i, _)| *i < 101), "{top:?}");
+        let grid = centre(top[0].1);
+        wheel_to_the_end(&mut h, &state, grid);
+        let end = slots_shown(&h, CORPSE);
+        let (_, tile) = *end
+            .iter()
+            .find(|(i, _)| *i == 101)
+            .expect("the last item is reached");
+        assert!(
+            tile.h > 40.0 && tile.bottom() <= window.bottom() - 20.0,
+            "the last row is whole and clear of the foot: {tile:?} in {window:?}"
+        );
+        // Nothing scrolled past stands over the packs' row.
+        let packs = zones(&h, |t| *t == DropTarget::Container(RUCKSACK))[0];
+        assert!(end.iter().all(|(_, r)| r.y >= packs.bottom()), "{end:?}");
+        let requests = click(&mut h, &state, centre(tile));
+        assert!(requests.contains(&UiRequest::Select(last)), "{requests:?}");
+
+        // Another pack is shown from its top, and so is the chest once more.
+        click(&mut h, &state, centre(packs));
+        h.frame(&state);
+        assert_eq!(slots_shown(&h, RUCKSACK)[0].0, 0);
+        wheel_to_the_end(&mut h, &state, grid);
+        assert!(slots_shown(&h, RUCKSACK)[0].0 > 0);
+        let mut emptied = state.clone();
+        emptied.loot_packs.clear();
+        h.frame(&emptied);
+        assert_eq!(slots_shown(&h, CORPSE)[0].0, 0);
+    }
+}
+
+#[test]
+fn a_chest_whose_items_fit_does_not_scroll() {
+    let mut state = chest_with_a_pack();
+    state.loot = Some((CORPSE, "Chest".into(), vec![item(GEM, "Gem")]));
+    let mut h = Harness::with_built_in_art();
+    h.frame(&state);
+    h.frame(&state);
+    let before = slots_shown(&h, CORPSE);
+    let top = before[0].1.y;
+    let across = before.iter().filter(|(_, r)| r.y == top).count();
+    assert_eq!(across, 8, "the scrollbar's room costs no column");
+    wheel_to_the_end(&mut h, &state, centre(before[0].1));
+    assert_eq!(slots_shown(&h, CORPSE), before);
 }

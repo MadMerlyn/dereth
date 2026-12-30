@@ -37,6 +37,7 @@ impl<S: Shell> App<S> {
                 tracing::warn!("a published document: {e}");
             }
         }
+        self.read_world_lists();
         let hinted = self
             .hinted
             .lock()
@@ -76,6 +77,7 @@ impl<S: Shell> App<S> {
             .map(crate::character::Character::position);
         let land = character.map(|c| std::sync::Arc::clone(c.land()));
         let obstacles = character.map(|c| feed::obstacles(&self.objects.world, c));
+        let things = character.map(|c| feed::things(&self.objects.world, c));
         // The cells a house's barrier would stop the character at: routes go round them.
         let fences = character.map(|c| c.world.fenced_cells(c.handle));
         let portals = character.map_or_else(Vec::new, |c| feed::portals(&self.objects.world, c));
@@ -127,6 +129,9 @@ impl<S: Shell> App<S> {
                     }
                 }
             }
+        }
+        if let Some(list) = things {
+            self.travel.set_things(list);
         }
         if let Some(list) = obstacles {
             self.travel.set_obstacles(list, at.as_ref());

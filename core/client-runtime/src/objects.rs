@@ -191,9 +191,8 @@ pub struct ObjectStats {
     /// A `0xF749` refused by the parent-event gate: the item's `POSITION_TS` is
     /// not older than the pack's second `u16`.
     pub parent_events_stale: u64,
-    /// A `0xF749` naming an item the tables do not hold. Parent-event handling queues the
-    /// blob on the **item** id in that case, and the session's gate parks only on the
-    /// leading guid, which is the creature — so this is the arm the session cannot cover.
+    /// A `0xF749` naming an item the tables do not hold. The session's gate keeps one until the
+    /// item is here, so a non-zero count means the world tables refused the item.
     pub parent_events_unknown_item: u64,
     /// A `0xF749` naming a creature the tables do not hold. Normally the session's gate catches
     /// this first, so a non-zero count means the world tables refused the creature.
@@ -377,7 +376,8 @@ pub struct Presence {
     /// from `PhysicsDesc.object_scale`.
     pub scale: f32,
     /// From `PhysicsDesc.translucency`: how see-through the object is drawn, 0 (solid, and
-    /// the value when the description names none) to 1 (not drawn).
+    /// the value when the description names none) to 1 (not drawn). A description of the object
+    /// the client already holds does not set it up again and keeps what it had.
     pub translucency: f32,
     /// **The object's one position.**
     ///
@@ -420,7 +420,7 @@ pub struct Presence {
     /// outlive the message because [`crate::object_physics::ObjectPhysics::sync`] runs a frame
     /// later than `apply_event` and completes the client's received-position handling: it is the only
     /// reader, it uses it for `move_or_teleport`'s destination and for the `placed` memo that
-    /// suppresses a redundant second `InterpolateTo`, and nothing else in the client may read it.
+    /// hands each position to the body once, and nothing else in the client may read it.
     ///
     /// It is the same split `crate::world::SceneObject::server_position` already carries for the
     /// scene object, for the same reason and under the same name.
@@ -715,6 +715,8 @@ pub struct ObjectStream {
     /// The numbering the server's motion commands arrive in: the world files', as the client of
     /// their day numbered its messages. The final numbering without a store.
     command_numbering: dereth_world_data::command_numbering::CommandNumbering,
+    /// The numbering the server's sounds and scripts arrive in: the world files' too.
+    effect_numbering: dereth_world_data::effect_numbering::EffectNumbering,
 }
 
 /// Calls accepted for the local body. This is a Rust ownership seam, not a new wire message.
@@ -822,6 +824,7 @@ impl ObjectStream {
             stats: ObjectStats::default(),
             physics: crate::object_physics::ObjectPhysics::new(),
             command_numbering: dereth_world_data::command_numbering::CommandNumbering::Final,
+            effect_numbering: dereth_world_data::effect_numbering::EffectNumbering::LATER,
         }
     }
 
@@ -830,6 +833,9 @@ impl ObjectStream {
     pub fn with_store(store: Arc<RetailDatStore>) -> Self {
         Self {
             command_numbering: dereth_world_data::command_numbering::of_store(&store),
+            effect_numbering: dereth_world_data::effect_numbering::EffectNumbering::of_store(
+                &store,
+            ),
             store: Some(store),
             ..Self::new()
         }
@@ -838,6 +844,8 @@ impl ObjectStream {
     /// Read the data files through `store` from here on: the files reopened after a patch.
     pub fn set_store(&mut self, store: Arc<RetailDatStore>) {
         self.command_numbering = dereth_world_data::command_numbering::of_store(&store);
+        self.effect_numbering =
+            dereth_world_data::effect_numbering::EffectNumbering::of_store(&store);
         self.store = Some(store);
     }
 
@@ -2183,12 +2191,9 @@ impl ObjectStream {
                 }
                 // The server names the row in the world's own files; this is the client's own
                 // reading of that row.
-                let locked = dereth_world_data::effect_numbering::sound_in_files(
-                    self.store
-                        .as_ref()
-                        .map_or(dereth_primitives::ContainerEra::Modern, |s| s.era()),
-                    SOUND_OPEN_FAIL_DUE_TO_LOCK.cast_unsigned(),
-                );
+                let locked = self
+                    .effect_numbering
+                    .sound_in_files(SOUND_OPEN_FAIL_DUE_TO_LOCK.cast_unsigned());
                 if m.sound_type.cast_unsigned() == locked {
                     self.lock_answers.push(m.id);
                     self.hook_lock_answers.push(m.id);
@@ -2342,7 +2347,11 @@ impl ObjectStream {
         // [`dereth_client_model::objects::PhysicsPresence::state`] on both the create and the merge path,
         // and that is the only copy. See [`Presence`] and [`ObjectStream::physics_state`].
         e.scale = d.object_scale.unwrap_or(1.0);
-        e.translucency = d.translucency.unwrap_or(0.0);
+        // The merge does not set the description up, so what the object had stays. One that is no
+        // number names none: it would compare as neither more nor less than any other.
+        if !merged {
+            e.translucency = d.translucency.filter(|t| !t.is_nan()).unwrap_or(0.0);
+        }
         if let Some(s) = d.setup_id {
             e.setup_id = Some(DataId(s));
         }
@@ -3120,8 +3129,8 @@ impl ObjectStream {
             return;
         }
         let Some(item) = self.presences.get_mut(&m.item) else {
-            // the blob is re-queued on the **item's** id, which the session's gate —
-            // keyed on the leading guid — cannot do. Counted rather than silently dropped.
+            // The session keeps the message until the item is here, so this is a stream fed past
+            // it. Counted rather than silently dropped.
             self.stats.parent_events_unknown_item += 1;
             return;
         };
@@ -3385,6 +3394,41 @@ mod tests {
         SessionEvent::WorldObject { opcode: op, body }
     }
 
+    /// A description's translucency is kept as it is named; one that names none, or something
+    /// that is no number, describes a solid object.
+    ///
+    /// Behaviour: rendering.translucency.an-object-is-drawn-as-see-through-as-its-description-says
+    #[test]
+    fn a_description_whose_translucency_is_no_number_describes_a_solid_object() {
+        let id = ObjectId(0x8000_0001);
+        for (named, kept) in [(Some(0.25), 0.25), (Some(f32::NAN), 0.0), (None, 0.0)] {
+            let mut objects = ObjectStream::new();
+            let mut physicsdesc = PhysicsDesc {
+                bitfield: flags::SETUP,
+                setup_id: Some(0x0200_0001),
+                translucency: named,
+                ..PhysicsDesc::default()
+            };
+            if named.is_some() {
+                physicsdesc.bitfield |= flags::TRANSLUCENCY;
+            }
+            let create = ItemCreateObject(dereth_protocol::objects::ObjectCreatePayload {
+                id,
+                physicsdesc,
+                ..Default::default()
+            });
+            objects.apply_event(
+                &ev(
+                    Opcode::ITEM_CREATE_OBJECT,
+                    write_body(&create).expect("encode"),
+                ),
+                LocalTime(1.0),
+            );
+            let presence = objects.presence(id).expect("made");
+            assert_eq!(presence.translucency, kept, "{named:?}");
+        }
+    }
+
     /// Behaviour: none (the travel's own bookkeeping of a server answer).
     #[test]
     fn a_use_the_server_answers_with_the_locked_sound_is_kept_for_the_travel() {
@@ -3406,6 +3450,59 @@ mod tests {
         assert!(objects.take_lock_answers().is_empty(), "drained");
         // Both are still sounds to play.
         assert_eq!(objects.take_sound_events().len(), 2);
+    }
+
+    /// The later files kept the older sound numbers until July 2012, and their own human sound
+    /// table says so: the kind of file does not.
+    /// Behaviour: plugins.nav.a-door-that-will-not-open-ends-the-journey-and-says-so
+    #[test]
+    fn on_later_files_with_the_older_sounds_the_locked_sound_is_heard_by_the_older_number() {
+        use dereth_assets::audio::{SoundTable, SoundTableNode};
+        use dereth_assets::effect_numbering::HUMAN_SOUND_TABLE;
+        use dereth_dat::write::DatWriter;
+
+        let scratch = dereth_dat::testing::ScratchDir::new("older-sounds").expect("a folder");
+        let file = |name: &str, set: u32, records: &[(DataId, Vec<u8>)]| {
+            let path = scratch.path().join(name);
+            let mut w = DatWriter::create(&path, 0x400, set, 0, 0x400 * 17).expect("a file");
+            for (id, bytes) in records {
+                w.save(*id, bytes, 1, 1, 1).expect("a record");
+            }
+            drop(w);
+            dereth_dat::DatFile::open(&path).expect("it opens")
+        };
+        let heard = |row: u32| {
+            let table = SoundTable {
+                id: HUMAN_SOUND_TABLE,
+                nodes: vec![SoundTableNode {
+                    key: row,
+                    data: Vec::new(),
+                    children: Vec::new(),
+                }],
+            };
+            let name = |what: &str| format!("{what}-{row:x}");
+            let store = RetailDatStore::open_with(
+                file(&name("portal"), 1, &[(HUMAN_SOUND_TABLE, table.encode())]),
+                file(&name("cell"), 2, &[]),
+                file(&name("local"), 3, &[]),
+                None,
+            );
+            let mut objects = ObjectStream::with_store(Arc::new(store));
+            for (id, sound_type) in [(1, 0x94), (2, 0x7F)] {
+                let sound = write_body(&EffectsSoundEvent {
+                    id: ObjectId(id),
+                    sound_type,
+                    volume: 1.0,
+                });
+                objects.apply_event(
+                    &ev(Opcode::EFFECTS_SOUND_EVENT, sound.expect("encode")),
+                    LocalTime(1.0),
+                );
+            }
+            objects.take_lock_answers()
+        };
+        assert_eq!(heard(0x76), [ObjectId(2)], "the older numbers");
+        assert_eq!(heard(0x8B), [ObjectId(1)], "the later numbers");
     }
 
     /// A world on older files names the locked sound by those files' own number, and the travel

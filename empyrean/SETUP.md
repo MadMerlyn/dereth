@@ -409,13 +409,16 @@ With `status_address` set (or `--status <ip>:<port>`), the server answers:
   check;
 - `GET /status` (also `GET /v1/world`, the address a launcher's world registry names): the same,
   with a JSON body (world name, version, uptime, connections, players online, the world data's
-  content hash and corrections digest, the era and the systems the world has, the dats' iterations
-  and whether the server patches them, and the client versions it admits).
+  content hash and corrections digest, the era and the month the world plays and the systems it
+  has, the dats' iterations and whether the server patches them, and the client versions it
+  admits).
 
 It has **no authentication**. Bind it to `127.0.0.1` (or a private network) and do not open its port
 in the firewall.
 
-With `publish_portals = true` (off by default), it also answers `GET /portals` with the world's
+With `publish_portals = true` (off by default), Dereth clients are sent the world's portals and places
+as they play, for their maps and for plugins that plan routes; that needs no status endpoint. It shows
+every portal, those meant to be found too. The endpoint then also answers `GET /portals` with the world's
 placed portals, their destinations and level limits, as a tab-separated table that clients use to
 route through portals, and `GET /places` with its lifestones, portals, vendors and people, which
 clients draw on their maps; `/status` names both (`portals`, `places`). The formats are in
@@ -427,7 +430,7 @@ connect to (`null` when the endpoint is off). A web page on an origin in
 
 **The status ping**, unlike the endpoint, is on by default and needs no address of its own: a
 launcher asks on the game port itself, in two small datagrams, whether the world is open, how
-many are on, its era and systems, the server software and the world's name. The first step is
+many are on, its era, month and systems, the server software and the world's name. The first step is
 answered with a short-lived token only, never more bytes than it was sent, and the second must
 carry that token from the same address, so the server cannot be used to flood a third party. Each
 address may ask a few times a minute (`[status] hellos_per_minute`, `asks_per_minute`, 4 each by
@@ -637,23 +640,86 @@ and swap:
 Without your own content, steps 2 and 3 reduce to building `world-new.pack` and, if you like,
 `empyrean-import --check world.pack world-new.pack` to see what changed.
 
-Existing characters keep the items they already hold: a world change reaches new objects, not
-copies already in the shard.
+Existing characters keep their items unless a layer names a migration. Check a layered pack
+against a backup of the shard with `empyrean-import world cutover --pack world-new.pack --shard
+shard-backup.db` before switching.
+
+#### Comparing a run of patches
+
+To test the packs from the base through a particular patch, give the build a new
+folder. Without `--layer` it includes the entire lineage.
+
+```text
+empyrean-import world build --world world.toml --each months --layer 2000-01-dark-thaw
+```
+
+Open `months/base/world.pack` or `months/<layer>/world.pack` for any included patch.
+This includes drafts and months with no changed rows. A month can have its own
+character migrations even when the world looks the same. The checks and optional
+data files are the same as for a single pack. A failed build leaves the folder
+absent. For a running shard, prepare the matching client files and check a backup
+before changing packs.
+
+#### Preparing a restored month
+
+`empyrean-import world host` does all of this for you, from a copy of the empyrean-world repository:
+see [MONTHS.md](MONTHS.md). By hand:
+
+For a layer with a `restore.toml`, build the world and client files together in a **new**
+folder. Use a stable world key for the whole run on one base pair. For example, to start
+with the base layer and then move to the next patch, run each build when you need it.
+
+```text
+empyrean-import world build --world world.toml --layer base --stage launch --world-key winter --dats <base-folder> --captures <captures>
+empyrean-import world build --world world.toml --layer 1999-12-sudden-season --stage december --world-key winter --dats <base-folder> --captures <captures> --previous launch/overlay --shard <shard-backup.db>
+```
+
+Each folder holds `world.pack` and the `overlay` the build checked it against.
+`--previous` points to the overlay the server actually served, even if you skipped a patch.
+Keep using it when the new layer names both base files and has no `restore.toml`.
+The new overlay sends the originals back to returning players and removes earlier additions.
+The optional `--shard` checks a backup for saved placements the new pack would renumber.
+If either check fails, the build leaves the destination absent. The command does not change
+the running server, its configuration or the shard.
+
+Stop the server and back up the databases before switching. Point `server.world_pack_path`
+and `dat_overlay.path` at the two outputs together. Keep the previous folder and matching
+backup. Starting on an older pack does not undo item migrations. A change of base pair
+needs a new key and an initial build. Keep the files local.
+
+#### Updating only the restored client files
+
+Keep the world's key and the last overlay the server actually served. Clients remember which
+revisions of each data file they have for that key. Building two months independently gives
+both the same first revision over the base, so a returning client can miss the second month.
+
+```text
+empyrean-import restore --recipe <next-month/restore.toml> --dats <base-folder> --captures <captures> --world-key <same-key> --previous <served-overlay> --out <new-overlay>
+```
+
+The first month omits `--previous`. For each update, use a new output folder. The command
+checks the key and base files, keeps unchanged records in their previous revisions, and
+assigns new revisions to changes and deletions. It also works when returning to a previous
+month. Use that month's recipe with the currently served overlay as `--previous`.
+
+Use the corresponding pack for that layer and follow the same backup and switch procedure.
 
 ### 6.2 A new server release
 
 Stop the server, back up (6.3), replace `empyrean-server` and `empyrean-import`, and start.
 Database schema changes are applied automatically: each time the server opens `shard.db` and
-`auth.db`, it applies any migrations the files have not had yet, each in its own transaction.
+`auth.db`, it applies any migrations the files have not had yet, all of a file's in one transaction.
 There is no separate upgrade step.
 
 - **Automatic backups.** Before it migrates a file, the server copies it beside itself with
   SQLite's online backup, as `shard.db.backup-shard-v<from>-v<to>-<UTC timestamp>` (and
-  `auth.db.backup-auth-v…`). If the copy fails (a full disk, no write permission), nothing is
-  migrated and the server stops with the reason. Only the newest three backups of each file are
+  `auth.db.backup-auth-v…`). The copy needs as much free disk as the file is large; the log says
+  how much before it starts. If it fails (a full disk, no write permission), nothing is migrated
+  and the server stops with the reason. Until it is whole its name ends in `.partial`, and one a
+  crash cut short is removed before the next copy starts. Only the newest three backups of each file are
   kept. Nothing is copied when there is nothing to migrate.
 - **Going back.** An older server refuses a database a newer release has upgraded, naming both
-  schema versions and the newest backup. To go back, run the newer release again, or stop the
+  schema versions and the newest backup it can read. To go back, run the newer release again, or stop the
   server and copy the backup over `shard.db` (or `auth.db`), deleting its `-wal` and `-shm` files.
   Play since the upgrade is lost.
 - **The world pack.** A release that changes the pack's format refuses the old `world.pack` and
@@ -979,6 +1045,22 @@ take, loot and starter gear, any of the era's systems and formula settings, and 
 server's properties. The server starts from the era's rules (`[era] profile`), lays the world's
 over them, then your `[era]` keys over those: yours win. The log says when a pack carries rules.
 
+`weapon_defense_bonuses = false` in a world's `rules.toml` is for a world before April 2004: its
+random weapons have no missile or magic defense bonus, and its casters no melee defense.
+
+`starter_components = 5` is for a world with Launch's starter gear from October 2001 on: a new
+character with a magic skill gets five of each component its first spells need, not one.
+
+`loot_amounts = "infiltration"` keeps February 2005's amounts of loot with other `loot_rules`: how
+many items creatures and chests give, how many pyreals, and what armor is worth. Without it a
+world has the amounts of its `loot_rules`. Coalesced mana and aetheria drop as often either way.
+A world with `loot_rules = "ac1999"` has its own generator's amounts, whatever this says.
+
+`loot_heritage = "requirement"` is for a world before April 2010: some of its magic loot can be used
+by a character of one heritage only, and asks for less Arcane Lore. With `"exceptional"`, for a
+world from then on, the same loot asks for no heritage. Either way the world's `loot_heritage` rows
+say how much of its loot, as below. Without the rule no loot is rolled for it.
+
 ## A world's own loot pools
 
 A world built from a world repository may also carry loot of its own. A creature's or chest's
@@ -1021,12 +1103,30 @@ kind = "Jewelry"
   item's heritage, rolled from the treasure type's heritage chances, is that one, unless the pool
   has nothing for that heritage.
 - **A mix** is a group (`Item`, `MagicItem` or `MundaneItem`) and the number a treasure type names
-  for it in that group's column, with its kinds and their weights.
+  for it in that group's column, with its kinds and their weights. A kind may have a `tier`: its
+  items are then drawn from that tier's pool, and a weapon made by that tier's column of its
+  mutation scripts, in place of the treasure type's tier. A chest and a creature of one tier can
+  so drop different weapons.
 - What a world leaves out stays ACE's: a world with neither drops exactly as before. Scrolls are
   made from their spells, so they have no pool.
 
+A weapon's entry may also name a `script`, the mutation script its damage, wields and bonuses come
+from. The scripts are those of the weapons before the skills of 2012, by kind: `axe`, `dagger`,
+`dagger_ms`, `mace`, `spear`, `staff`, `sword`, `sword_ms`, `unarmed`, `bow`, `bow_short`,
+`crossbow`, `crossbow_light`, `atlatl`, `atlatl_regular`, and `caster`, which a `Caster` pool's
+entries may name too (`_ms` is a weapon that strikes twice). Without one a weapon takes the
+end-of-retail script of its skill:
+
+```toml
+[[loot_pool.entry]]
+class = 350
+weapon_type = "Sword"
+script = "sword"
+```
+
 `empyrean-world-db loot-rows <empty folder>` writes ACE's own pools, mixes, spell selections and
-cantrips as these rows, for a world to start from and edit.
+cantrips as these rows, for a world to start from and edit; with `--rules infiltration`, February
+2005's.
 
 A world's loot may also be enchanted with spells of its own:
 
@@ -1052,6 +1152,31 @@ levels = [2000, 2001, 2002, 2003]
   four levels.
 - A pool's entry may give `spell_code = <n>`: what drops from it takes that spell selection code in
   place of the one ACE works out from the item.
+
+In a world whose rules ask for it (`loot_heritage`, above), magic loot may be for one heritage:
+
+```toml
+# loot_heritage/weapon.toml: a third of the magic weapons
+[[loot_heritage]]
+kind = "Weapon"
+chance = 33
+[[loot_heritage.draw]]
+heritage = "Aluvian"
+[[loot_heritage.draw]]
+heritage = "Sho"
+weight = 2
+```
+
+- **A row** is a kind of item, one of `Weapon`, `Caster` (every weapon that casts), `Armor`,
+  `Clothing`, `Jewelry` (crowns too) and `ArtObject`, with the chance out of a hundred. A kind
+  without a row is never for a heritage, nor is a gem.
+- **Whose** it is: the heritage it was drawn for, when its pool's entry names one or ACE's table is
+  one heritage's, as a yumi's or an Amuli coat's. Anything else is one of the `draw`s', by weight
+  (1 when left out).
+- Such an item asks for a quarter of its spellcraft less Arcane Lore. ACE's formula is otherwise
+  unchanged.
+- With `loot_rules = "ac1999"` and no `loot_heritage` rule, a quarter of all magic loot but gems is
+  for a heritage, as that generator has it.
 
 Loot is made with mutation scripts (a weapon's damage, an armor's level, a caster's mana, ...), in
 ACE's script language. A world may hold its own, by the name loot asks for, read in place of ACE's
@@ -1166,7 +1291,10 @@ The overlay holds records from the game's files, so never share or publish it. W
 applies the spell changes itself and a Banderling casts standing still. `dereth/empyrean/import/AC1999.md`
 says what each patch does, and which it leaves out unless `--with-events` asks for them.
 
-**Not done.** Character migration: use fresh characters, since a shard from a later era keeps what its
-characters have. The original 1999 wire protocol is the Dereth client's connection to ac1999's own
-servers; Empyrean speaks the end-of-retail protocol. No launch world has been played through end to
-end.
+**Existing characters.** Start Launch with a fresh shard. Characters brought back from a later
+era keep their items and skills. Moving forward within a layered world applies the item migrations
+the world names. Check a backup first, especially when changing eras. This does not convert
+every character to the new rules.
+
+Empyrean speaks the end-of-retail protocol even at Launch. Dereth uses the 1999 protocol when
+connecting to ac1999's own servers.

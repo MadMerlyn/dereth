@@ -1843,6 +1843,9 @@ pub struct CameraControl {
     pub prefs: crate::actions::camera::MouseLookPreferences,
     /// The sought viewer position: what the smoother wants before the sweep.
     pub sought: Position,
+    /// The camera's distance scale while the player plays: [`GAMEPLAY_CAMERA_SCALE`], or what the
+    /// interface asks for with the view its panels leave.
+    pub distance: f32,
     /// The placed viewer position: where the camera actually is.
     pub viewer: Position,
     /// The placed viewer cell. `None` makes normal-mode rendering skip the 3D world for the frame.
@@ -1941,6 +1944,7 @@ impl CameraControl {
             viewer: Position::new(CellId(0), Frame::new(Vec3::ZERO, Quat::IDENTITY)),
             viewer_cell: None,
             frame_rate: FrameRate::default(),
+            distance: GAMEPLAY_CAMERA_SCALE,
             player_translucency: 0.0,
             stats: CameraStats::default(),
             attached: false,
@@ -2019,9 +2023,11 @@ impl CameraControl {
     }
 
     /// Mouse look has ended. With mouse turning on, the body stops the turn the mouse gave it
-    /// (a held turning key keeps its own) and the server is told.
+    /// (a held turning key keeps its own) and the server is told. Under the orbit camera the mouse
+    /// gives the body no turn, and there is none to stop: stopping one would end a walk to
+    /// something the player used.
     pub fn mouse_look_ended(&mut self) {
-        if self.prefs.use_mouse_turning {
+        if self.prefs.use_mouse_turning && !self.orbit_active {
             self.set.effects.turn = Some(CameraTurn::StopDrift);
             self.set.effects.send_movement_event = true;
         }
@@ -2259,7 +2265,7 @@ impl CameraControl {
             return;
         }
         self.orbit_last_heading = None;
-        // **Gameplay applies the 1.1 scale every frame, and it is the camera's pitch.**
+        // **Gameplay applies its scale, 1.1, every frame, and it is the camera's pitch.**
         //
         // Client simulation runs UI-element simulation before the camera update and applies
         // scale `1.1` whenever a camera exists. So by the time the smoother runs, on every frame
@@ -2271,7 +2277,7 @@ impl CameraControl {
         //
         // The camera-state lookup's null guard means "there is a camera at all", which here is having
         // reached `CameraControl::update`.
-        self.set.set_scale(&mut self.manager, GAMEPLAY_CAMERA_SCALE);
+        self.set.set_scale(&mut self.manager, self.distance);
         self.apply_input(input, player_id, now);
         let Some(pivot) = pivot_state(world, player_handle) else {
             return;

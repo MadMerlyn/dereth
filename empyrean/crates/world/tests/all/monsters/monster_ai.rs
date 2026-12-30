@@ -273,7 +273,7 @@ fn combat_table() -> CombatManeuverTable {
 
 const VECTOR_SPELLS: [u32; 4] = [64001, 64002, 64003, 64004];
 /// A War Magic spell of range 10 + 0.05 x skill (V336's casters).
-const CLOSE_SPELL: u32 = 64010;
+pub(crate) const CLOSE_SPELL: u32 = 64010;
 /// A War Magic spell of range 90, beyond ACE's cap of 75 (V336).
 const FAR_SPELL: u32 = 64011;
 /// A War Magic spell of range 40 that costs 50 mana.
@@ -362,6 +362,8 @@ fn dats() -> Arc<empyrean_dat::DatManager> {
                 (
                     CLOSE_SPELL,
                     SpellBase {
+                        name: "Close Bolt".to_owned(),
+                        description: "Sends a bolt a short way.".to_owned(),
                         base_range_constant: 10.0,
                         base_range_mod: 0.05,
                         school: 1,
@@ -1875,6 +1877,60 @@ fn wake_up_alerts_friendly_monsters_of_its_type() {
         .is_some_and(|a| a.contains_key(&PLAYER.full())));
 }
 
+/// An idle guard of a faction at 100, and another creature `x` along, idle or awake, of `faction`
+/// (none: no faction at all), after the guard has looked for enemies (`FactionMob_CheckMonsters`).
+fn guard_beside(x: f32, faction: Option<i32>, awake: bool) -> (H, ObjectGuid) {
+    let mut h = H::new();
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    let other = ObjectGuid::new(0x8000_0201);
+    for (g, name, x, faction) in [
+        (MONSTER, "Guard", 100.0, Some(1)),
+        (other, "Other", x, faction),
+    ] {
+        h.creature(Class::Creature, g, name, x, 100.0);
+        if let Some(bits) = faction {
+            let o = h.w.objects.get_mut(g).unwrap();
+            o.set_property(PropertyInt::Faction1Bits, bits);
+            monster::set_monster_state(o);
+        }
+        h.place(g);
+    }
+    if awake {
+        awareness::wake_up(&mut h.w, other, false);
+    }
+    awareness::faction_mob_check_monsters(&mut h.w, MONSTER);
+    (h, other)
+}
+
+/// An idle creature of a faction that notices an enemy wakes itself and turns on it, whether the
+/// enemy is awake already or idle (which it stays); one beyond its sight is left alone.
+#[test]
+fn a_faction_creature_wakes_itself_on_noticing_an_enemy() {
+    for enemy_faction in [None, Some(2)] {
+        for enemy_awake in [true, false] {
+            let case = format!("enemy of {enemy_faction:?}, awake: {enemy_awake}");
+            let (h, enemy) = guard_beside(105.0, enemy_faction, enemy_awake);
+            assert!(awareness::is_awake(&h.w, MONSTER), "{case}");
+            assert_eq!(combat::attack_target(&h.w, MONSTER), Some(enemy), "{case}");
+            assert_eq!(awareness::is_awake(&h.w, enemy), enemy_awake, "{case}");
+
+            let (h, _) = guard_beside(160.0, enemy_faction, enemy_awake);
+            assert!(!awareness::is_awake(&h.w, MONSTER), "60 m away: {case}");
+        }
+    }
+}
+
+/// Two creatures of one faction leave each other alone, whether the other is awake or idle.
+#[test]
+fn creatures_of_one_faction_leave_each_other_alone() {
+    for other_awake in [true, false] {
+        let (h, other) = guard_beside(105.0, Some(1), other_awake);
+        assert!(!awareness::is_awake(&h.w, MONSTER), "awake: {other_awake}");
+        assert_eq!(combat::attack_target(&h.w, MONSTER), None);
+        assert_eq!(combat::attack_target(&h.w, other), None);
+    }
+}
+
 /// The ACE.Entity reductions the maneuver choice falls back on.
 #[test]
 fn multi_strike_and_subsequent_reductions() {
@@ -2340,7 +2396,7 @@ fn shot(
     shooter: ObjectGuid,
     target: ObjectGuid,
     share: f32,
-) -> (u32, u32, Option<f64>) {
+) -> (u32, u32, Option<creature_missile::LaunchRange>) {
     let mut h = H::new();
     h.w.era = era.rules();
     lm::get_landblock(&mut h.w, lb_id(), false, false);
@@ -2386,7 +2442,7 @@ fn shot(
         Vector3::new(0.0, 10.0, 5.0),
     )
     .expect("an arrow");
-    let carried = h.o(arrow).projectile.unwrap().launch_range_ratio;
+    let carried = h.o(arrow).projectile.unwrap().launch_range;
     let skill = |h: &mut H, source| {
         DamageEvent::calculate_damage(&mut h.w, shooter, target, source, None, None)
     };
@@ -2416,7 +2472,7 @@ fn a_shot_loses_14_percent_of_its_skill_at_85_percent_of_reach_and_half_at_the_l
 fn a_launch_monsters_long_shot_has_less_attack_skill() {
     let (base, skill, carried) = shot(EraId::Launch, MONSTER, PLAYER, 0.85);
     assert!(base >= 300, "{base}");
-    let ratio = carried.expect("a Launch arrow carries its ratio");
+    let ratio = carried.expect("a Launch arrow carries its range").share();
     assert!((ratio - 0.85).abs() < 1e-3, "{ratio}");
     let want = f64::from(base) * creature_missile::long_range_attack_mod(ratio);
     assert_eq!(f64::from(skill), want.round(), "{skill} of {base}");
@@ -2432,7 +2488,7 @@ fn a_launch_monsters_long_shot_has_less_attack_skill() {
 fn a_launch_players_long_shot_has_less_attack_skill() {
     let (base, skill, carried) = shot(EraId::Launch, PLAYER, MONSTER, 0.85);
     assert!(base > 0);
-    let ratio = carried.expect("a Launch arrow carries its ratio");
+    let ratio = carried.expect("a Launch arrow carries its range").share();
     let want = f64::from(base) * creature_missile::long_range_attack_mod(ratio);
     assert_eq!(f64::from(skill), want.round(), "{skill} of {base}");
     assert!(
@@ -2450,16 +2506,46 @@ fn a_launch_shot_at_half_its_reach_keeps_nearly_all_its_skill() {
 }
 
 /// Divergence: V511
-/// The same arrow at the end of retail and in February 2005 carries nothing and loses nothing: the
-/// numbers are ACE's.
+/// The same arrow at the end of retail carries nothing and loses nothing: the numbers are ACE's.
 #[test]
-fn a_long_shot_outside_launch_keeps_all_its_attack_skill() {
-    for era in [EraId::Eor, EraId::Infiltration] {
-        for (shooter, target) in [(MONSTER, PLAYER), (PLAYER, MONSTER)] {
-            let (base, skill, carried) = shot(era, shooter, target, 0.95);
-            assert_eq!(carried, None, "{era:?}");
-            assert_eq!(skill, base, "{era:?}");
-        }
+fn a_long_shot_at_the_end_of_retail_keeps_all_its_attack_skill() {
+    for (shooter, target) in [(MONSTER, PLAYER), (PLAYER, MONSTER)] {
+        let (base, skill, carried) = shot(EraId::Eor, shooter, target, 0.95);
+        assert_eq!(carried, None);
+        assert_eq!(skill, base);
+    }
+}
+
+/// Divergence: V511
+/// From April 2003 a shot loses nothing to 37.5 m, half the outdoor radar's range, a tenth halfway
+/// from there to the 85 yards no missile passes, and a fifth at them.
+#[test]
+fn the_reduced_penalty_starts_at_half_the_radar_and_ends_at_a_fifth() {
+    use creature_missile::reduced_long_range_attack_mod as keeps;
+    let cap = creature_missile::MISSILE_RANGE_CAP;
+    assert_eq!(keeps(0.0), 1.0);
+    assert_eq!(keeps(37.5), 1.0);
+    assert!(keeps(38.5) < 1.0);
+    let middle = keeps((37.5 + cap) / 2.0);
+    assert!((middle - 0.9).abs() < 1e-6, "{middle}");
+    assert!((keeps(cap) - 0.8).abs() < 1e-12, "{}", keeps(cap));
+    assert_eq!(keeps(cap + 10.0), keeps(cap));
+}
+
+/// Divergence: V511
+/// In February 2005 a player's and a monster's arrows both pay the reduced penalty by the meters
+/// flown: nothing at 15 m, though that is over a third of the bow's reach, and a little at 40 m.
+#[test]
+fn an_infiltration_long_shot_pays_the_reduced_penalty() {
+    for (shooter, target) in [(MONSTER, PLAYER), (PLAYER, MONSTER)] {
+        let (base, skill, _) = shot(EraId::Infiltration, shooter, target, 15.0 / BOW_REACH);
+        assert_eq!(skill, base, "a near shot");
+        let (base, skill, carried) = shot(EraId::Infiltration, shooter, target, 40.0 / BOW_REACH);
+        let range = carried.expect("an arrow carries its range");
+        assert!((range.meters - 40.0).abs() < 0.1, "{range:?}");
+        let want = f64::from(base) * creature_missile::reduced_long_range_attack_mod(range.meters);
+        assert_eq!(f64::from(skill), want.round(), "{skill} of {base}");
+        assert!(skill < base, "{skill} of {base}");
     }
 }
 
@@ -2487,7 +2573,7 @@ fn a_launch_monsters_arrow_records_the_range_it_left_the_bow_at() {
     combat::set_attack_target(&mut h.w, MONSTER, Some(PLAYER));
     monster_missile::launch_missile(&mut h.w, MONSTER);
     assert!(h.run_until(5.0, |h| arrow(h).is_some()), "shot");
-    let ratio = arrow(&h).unwrap().launch_range_ratio.expect("a ratio");
+    let ratio = arrow(&h).unwrap().launch_range.expect("a range").share();
     let want = f64::from(15.0 / BOW_REACH);
     assert!((ratio - want).abs() < 0.03, "{ratio} against {want}");
 }
@@ -2727,7 +2813,7 @@ fn the_long_range_penalty_measures_a_throw_by_the_throwers_reach() {
         Vector3::new(0.0, 10.0, 5.0),
     )
     .expect("a dart");
-    let ratio = h.o(dart).projectile.unwrap().launch_range_ratio.unwrap();
+    let ratio = h.o(dart).projectile.unwrap().launch_range.unwrap().share();
     let want = f64::from(20.0 / reach(55, 15, true));
     assert!((ratio - want).abs() < 1e-3, "{ratio} against {want}");
 }
@@ -2759,7 +2845,7 @@ fn a_launch_monsters_real_throw_carries_its_share_of_its_own_reach() {
     combat::set_attack_target(&mut h.w, MONSTER, Some(PLAYER));
     monster_missile::launch_missile(&mut h.w, MONSTER);
     assert!(h.run_until(5.0, |h| flying(h).is_some()), "thrown");
-    let ratio = flying(&h).unwrap().launch_range_ratio.expect("a ratio");
+    let ratio = flying(&h).unwrap().launch_range.expect("a range").share();
     let want = f64::from(15.0 / reach(60, 500, false));
     assert!((ratio - want).abs() < 0.03, "{ratio} against {want}");
 }
@@ -3074,6 +3160,46 @@ fn a_launch_player_leads_a_moving_target_only_with_the_option_and_a_monster_alwa
     let mut h = bow_ready(EraId::Launch, MONSTER, 20.0);
     let velocity = aim(&mut h, MONSTER, PLAYER);
     assert!(velocity.x > 1.0, "{velocity:?}");
+}
+
+/// Divergence: V-shots-lead-along-the-ground
+/// A creature lifted onto a step rose its height within one physics step. An arrow leads it by its
+/// way along the ground it stands on, so it is aimed as at one that ran up without a step; on a
+/// slope it leads up the slope, and in the air by the whole velocity.
+#[test]
+fn an_arrow_at_a_creature_that_has_just_climbed_a_step_is_not_aimed_over_its_head() {
+    let down_the_slope = 4.0 / 3.0;
+    let aim = |era, velocity: Vec3, ground: Option<Vec3>| {
+        let mut h = bow_ready(era, PLAYER, 10.0);
+        player_melee::set_attack_height(&mut h.w, PLAYER, Some(AttackHeight::Medium));
+        player_character::set_character_option(
+            &mut h.w,
+            PLAYER,
+            CharacterOption::LeadMissileTargets,
+            true,
+        );
+        let body = phys_ext::physics_obj(&h.w, MONSTER).expect("a body");
+        let o = h.w.physics.get_mut(body).expect("a body");
+        o.cached_velocity = velocity;
+        o.transient_state.set_contact(ground.is_some());
+        if let Some(normal) = ground {
+            o.contact_plane.normal = normal;
+        }
+        creature_missile::get_aim_velocity(&mut h.w, PLAYER, MONSTER, 20.0)
+    };
+    let level = Vec3::new(0.0, 0.0, 1.0);
+    // rises 1 m for every 3 m north
+    let slope = Vec3::new(0.0, -0.316_227_77, 0.948_683_3);
+    let toward = |z| Vec3::new(0.0, -4.0, z);
+    for era in [EraId::Eor, EraId::Launch] {
+        let ran = aim(era, toward(0.0), Some(level));
+        assert_eq!(aim(era, toward(3.5), Some(level)), ran, "{era:?}: a step");
+        let falling = aim(era, toward(3.5), None);
+        assert!(falling.z > ran.z + 1.0, "{era:?}: {falling:?} {ran:?}");
+        let down = aim(era, toward(3.5), Some(slope));
+        let want = aim(era, toward(-down_the_slope), None);
+        assert!((down - want).length() < 1e-3, "{era:?}: {down:?} {want:?}");
+    }
 }
 
 /// Divergence: V516

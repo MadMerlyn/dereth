@@ -186,12 +186,25 @@ fn a_buffbot_checks_a_full_pack_and_still_serves_a_request_within_budget() {
 
 /// In a world that denies combat and allows support: `help` and `list` are answered; a player's
 /// request starts its buffs (each family at the highest level known: Endurance Other II, not I)
-/// and "Done" ends them; a second player asking meanwhile is told its place and buffed next.
+/// and "Done" ends them; a second player asking meanwhile is told its place and buffed next. A
+/// player of another world, whom no spell reaches, is told so and takes no place in the line.
 fn the_buffbot_answers_tells_and_buffs_each_player_in_turn() {
+    const VISITOR: u32 = 0x6000_0001;
     let mut run = buffbot(
         PluginRun::new(),
-        vec![player(BOB, "Bob", 5.0), player(CARL, "Carl", 6.0)],
+        vec![
+            player(BOB, "Bob", 5.0),
+            player(CARL, "Carl", 6.0),
+            player(VISITOR, "Dan@coldeve", 4.0),
+        ],
     );
+    tell(&mut run, "Dan@coldeve", VISITOR, "test");
+    run.advance(2.0);
+    assert!(told(
+        &run,
+        "Dan@coldeve",
+        "I can only buff players of my own world."
+    ));
     tell(&mut run, "Bob", BOB, "help");
     run.advance(2.0);
     assert!(
@@ -300,6 +313,27 @@ fn the_buffbot_casts_again_a_moment_after_being_too_busy() {
     assert_eq!(attempts(&run), 1, "{:?}", run.console(BUFFBOT));
     until(&mut run, "done: Bob, 3 buffs", 30.0);
     assert_eq!(attempts(&run), 5);
+    no_errors(&run);
+}
+
+/// A player the server lets no spell be cast on: it refuses each in words and acknowledges it with
+/// no error. Each is tried once and named as not cast.
+/// Behaviour: plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them
+#[test]
+fn the_buffbot_names_the_buffs_the_server_refused_in_words() {
+    let mut run = buffbot(PluginRun::new(), vec![player(BOB, "Bob", 5.0)]);
+    let refusal = "This spell cannot be cast on Bob.".to_owned();
+    run.refuse_casts(vec![refusal; 2]);
+    tell(&mut run, "Bob", BOB, "test");
+    until(&mut run, "done: Bob", 60.0);
+    run.advance(3.0);
+    assert!(told(
+        &run,
+        "Bob",
+        "Done: 1 of 3 buffs; not cast: Strength Other I, Endurance Other II."
+    ));
+    let casts = run.sent().iter().filter(|s| s.starts_with("cast ")).count();
+    assert_eq!(casts, 3, "a refused spell is not tried again");
     no_errors(&run);
 }
 

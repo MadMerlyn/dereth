@@ -21,6 +21,7 @@ asks, and the Dereth client's screens follow the server's list.
 
 - [SETUP.md](SETUP.md): setting up a server, running it, keeping it up to date and moving over
   from ACE.
+- [MONTHS.md](MONTHS.md): hosting any month of Asheron's Call, from launch to the last patch.
 - [DIVERGENCES.md](DIVERGENCES.md): where Empyrean deliberately differs from ACE, and why. The code
   names its rows by id: a number for the first ones (`V336`), `V-` and a short name for every later
   one. The list is generated from the table in `testkit/src/divergences.rs`.
@@ -174,7 +175,7 @@ replaces; Empyrean's own are marked `(Empyrean only)`. The main ones:
 | `server.log_level` | `info` | `error`, `warn`, `info`, `debug` or `trace`. Anything else logs a warning and uses `info`. |
 | `server.status_address` | empty (off) | The status endpoint's `<ip>:<port>`. |
 | `server.status_public_url` | empty | Where players reach `/status` from outside. With the Dereth Network on, the world tells its hub this and its WebSocket URL. |
-| `server.publish_portals` | `false` | The status endpoint also serves `GET /portals` and `GET /places` (below). |
+| `server.publish_portals` | `false` | Dereth clients are sent the world's portals and places, and the status endpoint also serves them as `GET /portals` and `GET /places` (below). |
 | `server.interactive_console` | `true` | Read console commands from standard input. |
 | `server.admin_channel` | `true` | A console for programs on this computer, on loopback. Its address and secret are in `admin-channel.json` in the server's folder (SETUP.md, "The console"). |
 | `server.source_url` | empty (the repository the build came from) | Where players are told the source is (see [License](#license)). |
@@ -182,7 +183,7 @@ replaces; Empyrean's own are marked `(Empyrean only)`. The main ones:
 | `database.shard_db_path`, `auth_db_path` | `./shard.db`, `./auth.db` | The SQLite files that replace ACE's `ace_shard` and `ace_auth`. |
 | `[dat_overlay]` | off | A world's own data files, served to Dereth clients as an overlay: over one TCP stream when the client can reach it (`bulk`, `bulk_port`), else at the patching rates. |
 | `[status]` | on | The status ping on the game port, which launchers use, and its rate limits. |
-| `[federation]` | off | The link to the Dereth Network, for cross-world tells, friends and chat. |
+| `[federation]` | off | The link to the Dereth Network, for cross-world tells, friends and chat, and for seeing the players of other worlds where they stand ([phasing](../docs/network/09-phasing.md), off until you turn it on). |
 | `[era]` | `profile = "eor"` | The era and its systems (above). `max_characters_per_account` sets the characters an account may hold. |
 | `[portal_storms]` | off | Moving players out of a crowded landblock, to the middle of a neighboring one. |
 
@@ -245,7 +246,8 @@ address. It has no authentication, so keep it on loopback or a private network.
  "uptime_seconds":73,"world_open":true,
  "shutting_down":false,"connections":1,"authenticated_connections":1,"players_online":1,
  "landblocks_loaded":9,"content_hash":"1b260e4e…a8a8","corrections_digest":"v1:ab2327cb742b5d3c",
- "era":"eor","features":{"ratings":true,"consolidated_weapon_skills":true,…,"spell_research":false,
+ "era":"eor","month":{"id":"2014-05-may-patch","title":"May Patch","date":"2014-05-08"},
+ "features":{"ratings":true,"consolidated_weapon_skills":true,…,"spell_research":false,
  "chess":true},"heritages":[1,2,3,4,5,6,7,8,9,10,11,12,13],"dats":{"portal":2072,"cell":982,"local":994,"highres":497,"patching":false},
  "client_versions":["1802"],"websocket_url":null,"portals":null,"places":null,
  "not_ported":{"ACE: EventManager.Initialize":1}}
@@ -253,6 +255,8 @@ address. It has no authentication, so keep it on loopback or a private network.
 
 - `content_hash` is `null` without a pack.
 - `era` is the `[era] profile`, and `features` lists every system and whether the world has it.
+- `month` is the month the world plays, by its layer's id, its title and the day it began. It is
+  `null` for a world that isn't made in months, and for a pack from before packs named theirs.
 - `heritages` lists the heritages a new character may be, by number: the world's own list when
   its rules name one, else those its systems allow, else every one its data files define.
 - `dats` gives the iterations of the server's data files, which it compares a client's against,
@@ -270,6 +274,11 @@ client can route a character through portals. ACE publishes nothing like it. Wit
 it), once, as the server starts; until it is ready, `/portals` answers `503`. A launcher builds the
 same table, with the same code (`dereth-world-places`), from the public database of a world's era
 (`dereth-places build --era <era>`), so a world that publishes nothing still has one.
+
+A Dereth client that plays on the world gets the same table, and the places below, over its game
+connection, with or without a status endpoint: a few parts a second once it is in, and only when
+they have changed since it last asked. No other client is sent anything. The table shows every
+placed portal, those players are meant to find for themselves too, which is why the switch is off.
 
 It is `text/tab-separated-values; charset=utf-8`, fields separated by a tab, every line ending in a
 line feed:

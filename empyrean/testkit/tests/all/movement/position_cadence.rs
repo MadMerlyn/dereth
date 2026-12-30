@@ -17,7 +17,8 @@ use empyrean_common::dotnet::DotNetDict;
 use empyrean_content::models::world::Weenie;
 use empyrean_content::MemContent;
 use empyrean_entity::enums::{
-    MotionCommand as Mc, MotionStance, PropertyDataId, Skill, SkillAdvancementClass, WeenieType,
+    MotionCommand as Mc, MotionStance, PlayerKillerStatus, PropertyDataId, PropertyInt, Skill,
+    SkillAdvancementClass, WeenieType,
 };
 use empyrean_entity::models::properties_skill::PropertiesSkill;
 use empyrean_entity::Position;
@@ -25,7 +26,8 @@ use empyrean_testkit::{ClientId, EmptyShard, TestServer};
 use empyrean_world::managers::{guid_manager, player_manager};
 
 use super::player_movement::{
-    autonomous_position, enter, fake_dats, outdoor, seed_with, server_with, wire, BLOCKS, HOME,
+    autonomous_position, enter, fake_dats, log_in, outdoor, seed_with, server_with, wire, BLOCKS,
+    HOME,
 };
 
 const UPDATE_POSITION: u32 = 0xF748;
@@ -36,6 +38,7 @@ pub(crate) struct Received {
     pub(crate) cell: u32,
     pub(crate) x: f32,
     pub(crate) y: f32,
+    pub(crate) z: f32,
     /// The force-position stamp: a new one tells the player's own client to go there.
     pub(crate) force: u16,
 }
@@ -67,6 +70,7 @@ pub(crate) fn positions_of(ts: &TestServer, id: ClientId, mark: usize, guid: u32
                 cell: u32::from_le_bytes(b[8..12].try_into().expect("a cell")),
                 x: f(b, 12),
                 y: f(b, 16),
+                z: f(b, 20),
                 force: u16::from_le_bytes(b[at + 6..at + 8].try_into().expect("a stamp")),
             }
         })
@@ -239,7 +243,8 @@ mod far_observers {
     //! Divergence: V548
     //! Outdoors, an observer whose create window (the round window of outdoor cells around it) a
     //! player is outside gets its position only when the player enters a new cell; one with the
-    //! player in its window gets every position, and so does everyone while the player is indoors.
+    //! player in its window gets every position, and so does everyone who is sent the player's
+    //! position while the player is indoors, however far off (V286 has who that is).
     use super::*;
     use dereth_physics::geom::{BspNode, BspNodeKind, BspTree, Plane, Sphere};
     use empyrean_world::physics::phys_ext;
@@ -449,22 +454,26 @@ mod far_observers {
     }
 
     #[test]
-    fn indoors_every_observer_gets_every_position() {
+    fn indoors_an_observer_who_can_see_the_room_gets_every_position_however_far() {
         let inside = |y: f32| {
             let mut p = facing(outdoor(HOME, 48.5, y, 20.0), true);
             p.set_landblock_id(empyrean_entity::LandblockId::new(CELLAR));
             p
         };
-        // four cells north of the cellar's spot: out of its window were it outdoors
-        let observer = outdoor(HOME, 48.5, 144.5, 20.0);
+        // both four cells north of the mover: out of its window were it outdoors. One is in the
+        // mover's room, the other outside it, where the room can't be seen
         let (mut ts, clients) = world_with(
-            &[("mover", RUNNER, inside(50.0)), ("far", FAR, observer)],
+            &[
+                ("mover", RUNNER, inside(50.0)),
+                ("far", FAR, inside(144.5)),
+                ("out", OBSERVER_3, outdoor(HOME, 48.5, 144.5, 20.0)),
+            ],
             with_cellar,
         );
-        let [mover, far] = clients[..] else {
+        let [mover, far, out] = clients[..] else {
             unreachable!()
         };
-        let mark = ts.received_raw(far).len();
+        let marks = [far, out].map(|id| ts.received_raw(id).len());
 
         let ys = [51.0, 52.0, 53.0, 54.0];
         for y in ys {
@@ -481,7 +490,12 @@ mod far_observers {
             Some((CELLAR, 54.0)),
             "the mover moved in the cellar"
         );
-        assert_eq!(got_of(&ts, far, mark, &ys), ys, "every report");
+        assert_eq!(got_of(&ts, far, marks[0], &ys), ys, "every report");
+        assert_eq!(
+            got_of(&ts, out, marks[1], &ys),
+            Vec::<f32>::new(),
+            "none outside the closed room"
+        );
     }
 }
 
@@ -694,31 +708,60 @@ mod server_movement {
     }
 
     /// A static pillar 1.5 m wide (3 m across) standing at `at`.
-    fn pillar(ts: &mut TestServer, at: &Position) {
+    fn pillar(ts: &mut TestServer, at: &Position) -> dereth_physics::PhysHandle {
+        ball(ts, at, 1.5, false)
+    }
+
+    /// A ball of radius `r` resting on the ground at `at`: a `creature`'s body, or a static one.
+    fn ball(
+        ts: &mut TestServer,
+        at: &Position,
+        r: f32,
+        creature: bool,
+    ) -> dereth_physics::PhysHandle {
         const PILLAR: u32 = 0x0200_1001;
         phys_ext::register_setup(
             &mut ts.world,
             PILLAR,
             dereth_physics::SetupGeometry {
                 spheres: vec![dereth_physics::geom::Sphere::new(
-                    dereth_primitives::Vec3::new(0.0, 0.0, 1.5),
-                    1.5,
+                    dereth_primitives::Vec3::new(0.0, 0.0, r),
+                    r,
                 )],
                 sorting_sphere: dereth_physics::geom::Sphere::new(
-                    dereth_primitives::Vec3::new(0.0, 0.0, 1.5),
-                    2.0,
+                    dereth_primitives::Vec3::new(0.0, 0.0, r),
+                    r + 0.5,
                 ),
-                radius: 1.5,
-                height: 3.0,
+                radius: r,
+                height: r * 2.0,
                 ..dereth_physics::SetupGeometry::default()
             },
         );
-        let h = phys_ext::make_object(&mut ts.world, PILLAR, 0x7000_0001, false);
+        let h = phys_ext::make_object(&mut ts.world, PILLAR, 0x7000_0001, creature);
         assert!(phys_ext::enter_world(
             &mut ts.world,
             h,
             &phys_ext::to_physics_position(at)
         ));
+        h
+    }
+
+    /// A creature as wide as a [`pillar`], standing at `at` and never moving.
+    fn wide_creature(ts: &mut TestServer, at: &Position) {
+        creature_of(ts, at, 1.5);
+    }
+
+    /// A creature of radius `r` standing at `at` and never moving.
+    fn creature_of(ts: &mut TestServer, at: &Position, r: f32) {
+        let h = ball(ts, at, r, true);
+        phys_ext::set_weenie_obj(
+            &mut ts.world,
+            h,
+            empyrean_world::physics::weenie_object::WeenieObject {
+                is_creature: true,
+                ..Default::default()
+            },
+        );
     }
 
     /// The runner standing at `start()` with a pillar 4 m to its east; it reports 8 m east, past
@@ -839,6 +882,29 @@ mod server_movement {
             o.set_on_walkable(false);
         }
         ts.send_game_action(runner, &report(&east(&start(), 8.0), 0));
+        ts.advance(0.6);
+        assert!(!sent_back(&ts, runner, own), "not sent back");
+    }
+
+    /// The client turned off before the pillar; the body, whose last keys ran it north, stands
+    /// where the pillar is between it and the report.
+    #[test]
+    fn a_report_reached_from_the_last_one_is_taken_though_the_body_ran_on_past_the_turn() {
+        let (mut ts, runner, _near) = report_past_a_pillar();
+        let own = ts.received_raw(runner).len();
+        ts.send_game_action(runner, &move_to_state(&start(), true, false));
+        while body(&ts).position_y < start().position_y + 6.0 {
+            ts.step();
+        }
+        let mut turned = east(&start(), 8.0);
+        turned.position_y -= 6.0;
+        ts.send_game_action(runner, &report(&turned, 0));
+        ts.advance(0.1);
+        assert!(
+            location(&ts).distance_to(&turned) < 0.01,
+            "the report is taken: {:?}",
+            location(&ts)
+        );
         ts.advance(0.6);
         assert!(!sent_back(&ts, runner, own), "not sent back");
     }
@@ -1235,6 +1301,224 @@ mod server_movement {
         ts.send_game_action(runner, &report(&step, 0));
         ts.advance(0.2);
         assert!(!sent_back(&ts, runner, own), "not sent back");
+    }
+
+    /// Sends the runner to `dest`; its client leaves portal space 3 s later. Answers what the
+    /// client was told and what the players around were.
+    fn sent_to(ts: &mut TestServer, clients: &[ClientId], dest: &Position) -> [Received; 2] {
+        let marks = [0, 1].map(|i: usize| ts.received_raw(clients[i]).len());
+        empyrean_world::world_objects::player_location::teleport(
+            &mut ts.world,
+            ObjectGuid::new(RUNNER),
+            dest,
+            false,
+        );
+        ts.advance(3.0);
+        ts.send_game_action(clients[0], &CharacterLoginCompleteNotification);
+        ts.advance(1.0);
+        [0, 1].map(|i| {
+            *positions_of(ts, clients[i], marks[i], RUNNER)
+                .first()
+                .expect("told of the arrival")
+        })
+    }
+
+    /// `p` on the far landblock, facing north.
+    fn there(p: &Received) -> Position {
+        facing(outdoor(FAR_BLOCK, p.x, p.y, p.z), true)
+    }
+
+    /// The runner at `start()`, and a watcher 20 m east of [`arrival`].
+    fn far_pair() -> (TestServer, Vec<ClientId>) {
+        world(&[
+            ("runner", RUNNER, start()),
+            ("watcher", NEAR, outdoor(FAR_BLOCK, 70.0, 60.0, 20.0)),
+        ])
+    }
+
+    fn arrival() -> Position {
+        facing(outdoor(FAR_BLOCK, 50.0, 60.0, 20.0), true)
+    }
+
+    #[test]
+    fn a_player_sent_where_a_creature_stands_is_told_the_free_place_its_body_was_given() {
+        let (mut ts, clients) = far_pair();
+        // 1.2 m north of the spot, its shape reaching over it
+        let mut north = arrival();
+        north.position_y += 1.2;
+        wide_creature(&mut ts, &north);
+        let runner = clients[0];
+        let own = ts.received_raw(runner).len();
+        let [told, seen] = sent_to(&mut ts, &clients, &arrival());
+
+        let (dx, dy) = (told.x - 50.0, told.y - 60.0);
+        let aside = empyrean_common::math::hypotf(dx, dy);
+        assert!((0.3..4.05).contains(&aside), "beside the spot: {told:?}");
+        assert!(
+            empyrean_common::math::hypotf(told.x - north.position_x, told.y - north.position_y)
+                > 1.9,
+            "clear of the creature: {told:?}"
+        );
+        assert!(
+            (told.z - 20.005).abs() < 0.001,
+            "5 mm over the ground, as every arrival: {told:?}"
+        );
+        assert_eq!((seen.x, seen.y, seen.z), (told.x, told.y, told.z));
+        let mut told = there(&told);
+        assert!(body(&ts).distance_to(&told) < 0.01, "{:?}", body(&ts));
+        assert!(location(&ts).distance_to(&told) < 0.01);
+
+        // its client stands where it was told, comes to rest on the ground, and walks off away from
+        // the creature
+        told.position_z = 20.0;
+        ts.send_game_action(runner, &report(&told, 0));
+        ts.advance(1.0);
+        for step in 1_u8..=6 {
+            let mut at = told;
+            at.position_x += dx / aside * 0.3 * f32::from(step);
+            at.position_y += dy / aside * 0.3 * f32::from(step);
+            ts.send_game_action(runner, &report(&at, 0));
+            ts.advance(0.5);
+            assert!(body(&ts).distance_to(&at) < 0.1, "step {step}: {at:?}");
+        }
+        // and the creature is as solid to it as to anyone
+        assert!(!sent_back(&ts, runner, own), "never sent back");
+        ts.send_game_action(runner, &report(&north, 0));
+        ts.advance(1.0);
+        assert!(sent_back(&ts, runner, own), "not into it");
+    }
+
+    #[test]
+    fn a_player_sent_to_a_free_spot_is_told_that_spot_to_the_last_digit() {
+        let (mut ts, clients) = far_pair();
+        let dest = facing(outdoor(FAR_BLOCK, 50.123_456, 60.654_32, 20.0), true);
+        let [told, seen] = sent_to(&mut ts, &clients, &dest);
+        let want = (dest.position_x, dest.position_y, 20.0 + 0.005);
+        assert_eq!((told.x, told.y, told.z), want);
+        assert_eq!((seen.x, seen.y, seen.z), want);
+    }
+
+    #[test]
+    fn a_player_sent_onto_another_is_set_aside_only_where_the_two_can_fight() {
+        for (killers, moved) in [(false, false), (true, true)] {
+            let players = [("runner", RUNNER, start()), ("watcher", NEAR, arrival())];
+            let (mut ts, _) = world_with(&[], |ts| {
+                for (account, guid, at) in players {
+                    seed_with(ts, account, guid, account, at, |b| {
+                        b.set_property(PropertyDataId::MotionTable, MT);
+                        if killers {
+                            b.set_property(
+                                PropertyInt::PlayerKillerStatus,
+                                PlayerKillerStatus::PK.0.cast_signed(),
+                            );
+                        }
+                    });
+                }
+            });
+            let clients = players.map(|(account, guid, at)| enter(&mut ts, account, guid, at).0);
+            ts.send_game_action(clients[1], &CharacterLoginCompleteNotification);
+            ts.advance(1.0);
+            let [told, _] = sent_to(&mut ts, &clients, &arrival());
+            let aside = empyrean_common::math::hypotf(told.x - 50.0, told.y - 60.0);
+            assert_eq!(aside > 0.5, moved, "killers {killers}: {told:?}");
+        }
+    }
+
+    #[test]
+    fn a_player_sent_where_there_is_no_room_stands_there_and_walks_out_but_not_back() {
+        let (mut ts, clients) = far_pair();
+        let runner = clients[0];
+        let away = |west: f32| facing(outdoor(FAR_BLOCK, 50.0 - west, 60.0, 20.0), true);
+        // the spot is deep inside it: nothing within 4 m is free
+        creature_of(&mut ts, &arrival(), 10.0);
+        let own = ts.received_raw(runner).len();
+        let [told, _] = sent_to(&mut ts, &clients, &arrival());
+        assert_eq!((told.x, told.y), (50.0, 60.0), "told the spot");
+        assert!(
+            body(&ts).distance_to(&arrival()) < 0.05,
+            "the body is there too: {:?}",
+            body(&ts)
+        );
+        ts.send_game_action(runner, &report(&there(&told), 0));
+        ts.advance(1.0);
+        assert!(body(&ts).distance_to(&arrival()) < 0.05, "it stands inside");
+
+        for step in 1_u8..=24 {
+            let at = away(f32::from(step) * 0.3);
+            ts.send_game_action(runner, &report(&at, 0));
+            ts.advance(0.5);
+            assert!(!sent_back(&ts, runner, own), "sent back at step {step}");
+            assert!(
+                body(&ts).distance_to(&at) < 0.05,
+                "the body walks along: {:?} for {at:?}",
+                body(&ts)
+            );
+        }
+        // to a player outside the creature is as solid as ever
+        ts.send_game_action(runner, &report(&away(0.0), 0));
+        ts.advance(1.0);
+        assert!(sent_back(&ts, runner, own), "not back into it");
+    }
+
+    #[test]
+    fn a_player_logging_in_where_a_creature_stands_is_told_the_free_place_its_body_was_given() {
+        use dereth_protocol::objects::ItemCreateObject;
+        let (mut ts, _) = world_with(
+            &[("watcher", NEAR, outdoor(HOME, 70.0, 30.5, 20.0))],
+            |ts| {
+                seed_with(ts, "runner", RUNNER, "runner", start(), |b| {
+                    b.set_property(PropertyDataId::MotionTable, MT);
+                });
+            },
+        );
+        let mut spot = start();
+        spot.position_y += 1.2;
+        wide_creature(&mut ts, &spot);
+        let (runner, _) = log_in(&mut ts, "runner", RUNNER);
+        ts.advance(1.0);
+        let told = ts
+            .received::<ItemCreateObject>(runner)
+            .into_iter()
+            .find(|c| c.0.id.0 == RUNNER)
+            .expect("told of itself");
+        let p = told
+            .0
+            .physicsdesc
+            .position
+            .expect("where it is")
+            .frame
+            .origin;
+        let aside =
+            empyrean_common::math::hypotf(p.x - start().position_x, p.y - start().position_y);
+        assert!((0.3..4.05).contains(&aside), "beside the spot: {p:?}");
+        let at = facing(outdoor(HOME, p.x, p.y, p.z), true);
+        assert!(body(&ts).distance_to(&at) < 0.01, "{:?}", body(&ts));
+
+        // its client stands there and walks off
+        let own = ts.received_raw(runner).len();
+        ts.send_game_action(runner, &report(&at, 0));
+        ts.advance(1.0);
+        let mut off = at;
+        off.position_x += (p.x - start().position_x) / aside;
+        off.position_y += (p.y - start().position_y) / aside;
+        ts.send_game_action(runner, &report(&off, 0));
+        ts.advance(1.0);
+        assert!(!sent_back(&ts, runner, own), "not sent back");
+        assert!(body(&ts).distance_to(&off) < 0.1);
+    }
+
+    #[test]
+    fn a_player_pressed_against_a_creature_never_gets_through_it() {
+        let (mut ts, runner, _near) = corrected_pair();
+        wide_creature(&mut ts, &east(&start(), 4.0));
+        ts.advance(0.5);
+        // each time it is sent back to where it touches the creature, and claims the far side again
+        for force in 0..4 {
+            ts.send_game_action(runner, &report(&east(&start(), 8.0), force));
+            ts.advance(1.0);
+            let x = body(&ts).position_x - start().position_x;
+            assert!((1.0..2.1).contains(&x), "held in front of it: {x}");
+        }
     }
 
     #[test]

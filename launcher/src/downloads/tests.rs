@@ -1,11 +1,14 @@
 //! Behaviour: none (the launcher's download of a data set, or the retail client's install, from
 //! the community's archive: tooling around the client, run against a host made in the test).
 
+use std::io::Write as _;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use dereth_datfetch::testing::{host, Hosted};
 use sha2::{Digest, Sha256};
 
+use super::downloads::INCOMPLETE;
 use super::*;
 
 /// The archive's host as the test runs it: one file, its API answer and its bytes, with how many
@@ -557,10 +560,19 @@ fn a_capture_is_downloaded_into_the_captures_folder_and_checked_by_its_iteration
     assert!(!capture_held(&library, source));
     let place = Place::for_capture(&library, &source.id);
     assert_eq!(place.set, library.join("captures").join("cell-2002-06-07"));
-    let end = run_capture(source, &place, &net, &AtomicBool::new(false), &|_| {});
-    assert_eq!(end, End::Done(None));
-    assert!(place.set.join("CELL.DAT").is_file());
-    assert!(capture_held(&library, source));
+    // Stopped, it isn't kept; else how far it is is told as it comes.
+    let told = Mutex::new(Vec::new());
+    let get = |stop| {
+        let report = |p: Progress| told.lock().unwrap().push(p.total);
+        get_capture(&library, &catalogue, &source.id, &net, &stop, &report)
+    };
+    assert!(get(AtomicBool::new(true)).is_err());
+    assert!(!capture_held(&library, source));
+    let file = get(AtomicBool::new(false)).unwrap();
+    assert_eq!(file, place.set.join("CELL.DAT"));
+    assert!(file.is_file() && capture_held(&library, source));
+    let size = source.download_bytes();
+    assert!(told.lock().unwrap().contains(&size));
 
     let other = tempfile::tempdir().unwrap();
     let library = other.path().join("library");

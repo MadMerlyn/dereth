@@ -1240,12 +1240,27 @@ pub struct EraView {
     /// Whether the world's data brings its own map picture in place of the game's: its map pages
     /// draw that picture, fitted to the page, and name none of the game's places on it.
     pub own_map_picture: bool,
+    /// Which of the game's own map pictures the world's data holds: its map pages draw it and name
+    /// the places it shows. `None` for a world's own picture, and for one that isn't known.
+    pub game_map: Option<crate::panels::map::GameMap>,
     /// The part of the world its maps frame, its land with a margin about it, where that is less
     /// than the whole world; `None` for a world whose land fills it, and until it is worked out.
     pub map_frame: Option<crate::panels::map::MapFrame>,
+    /// Whether the map page shows the land drawn from the world's own ground in place of the
+    /// game's picture of it: the player chose it, and it is drawn.
+    pub drawn_map: bool,
+    /// The part of the drawn map the page is zoomed in on; `None` while it shows the whole.
+    pub map_zoom: Option<crate::panels::map::MapZoom>,
 }
 
 impl EraView {
+    /// The square of the world the map page shows, where it shows only part of it: the part the
+    /// drawn map is zoomed in on, or the part the world's map frames.
+    #[must_use]
+    pub fn map_page_frame(&self) -> Option<crate::panels::map::MapFrame> {
+        self.map_zoom.as_ref().map(|z| z.shown).or(self.map_frame)
+    }
+
     /// The systems the world has: the server's announcement over the era's table. A front end
     /// hides the panels of those it lacks (ratings, aetheria, luminance, trade, ...) before any
     /// state arrives.
@@ -1506,7 +1521,11 @@ pub struct ShopRow {
     /// so it is a separate field: a pack holding only sub-packs is skipped by this one alone.
     pub contained_containers: u32,
     /// The vendor's sell price for a stock or buy-basket row; its buy price for a sell-basket row.
+    /// A stock row's is for one.
     pub price: i32,
+    /// What one of a stock row's things is worth, before the vendor's rate ([`ShopView::sell_rate`]):
+    /// several are priced together, not at so many times the price of one.
+    pub unit_value: i32,
     /// The client's refusal message, or `None` when the vendor takes it. Only ever set on a row
     /// the player could try to sell.
     pub refusal: Option<&'static str>,
@@ -1556,9 +1575,9 @@ pub struct ShopRow {
 /// `L"item"` / `L"items"` pair, chosen on `count == 1`. The **asymmetry
 /// is real and is transcribed**: only the buy sub-UI has an alternate-currency display, which is
 /// why a `trade_id != 0` shop shows the sell side in pyreals regardless. Both recorded vendors are
-/// pyreal shops (`trade_id == 0`), so the corpus cannot witness either currency fork, and this
-/// build implements the pyreal arm only.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// pyreal shops (`trade_id == 0`), so the corpus cannot witness either currency fork. Which arm a
+/// shop takes is [`Self::currency`].
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShopView {
     /// Selected category position, retained between shops by the client.
     pub filter: usize,
@@ -1598,6 +1617,13 @@ pub struct ShopView {
     /// `CoinValue`, drawn into **both** `0x100000C8` and `0x100000D1` by the two
     /// total-value updates. See the type's own doc.
     pub total_value: i32,
+    /// What the vendor sells for when it is not pyreals. Its prices and what the player has to
+    /// spend are then in it; what the vendor pays for the player's own items is still pyreals.
+    pub currency: Option<ShopCurrency>,
+    /// What the vendor asks for a thing, as a multiple of its value.
+    pub sell_rate: f32,
+    /// Whether this world's trade notes cash at any vendor, which sets what they sell for.
+    pub notes_cash_anywhere: bool,
     /// The client's type-filter menu (`0x100000BF`), in its own order:
     /// the subset of `dereth_client_model::vendor::TYPE_FILTERS` whose masks match an item type in the
     /// displayed stock. The host resolves each live object's type before filtering.
@@ -1612,6 +1638,15 @@ pub struct ShopView {
     /// may not depend on `dereth-client-model` — the same seam rule that puts the prices on the
     /// host's side.
     pub type_filters: Vec<(&'static str, u32)>,
+}
+
+/// The currency of a vendor that sells for something other than pyreals.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShopCurrency {
+    /// Its name as the vendor gives it, a plural: "Colosseum Coins".
+    pub name: String,
+    /// How many the player has left to spend.
+    pub held: i32,
 }
 
 /// One row of either secure-trade item list.

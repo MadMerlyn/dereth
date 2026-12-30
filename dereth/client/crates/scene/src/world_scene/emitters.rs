@@ -118,7 +118,7 @@ impl SceneDraw {
             let meshes = match self.host_meshes.get(&(setup, from_look)) {
                 Some(m) => Arc::clone(m),
                 None => {
-                    let Some(array) = self
+                    let Some(mut array) = self
                         .blocks
                         .get(&key)
                         .and_then(|b| b.hosts.get(i))
@@ -126,6 +126,11 @@ impl SceneDraw {
                     else {
                         continue;
                     };
+                    if let Some(dress) = self.land.bake.dressed.get(&setup) {
+                        for (part, wears) in array.iter_mut().zip(dress.iter()) {
+                            part.surface_overrides.clone_from(wears);
+                        }
+                    }
                     let built = if from_look {
                         self.build_object_meshes(store, gpu, Some(setup), &array, false)?
                     } else {
@@ -671,11 +676,10 @@ impl SceneDraw {
                 }
             }
         }
-        // The position-change gate: the scan runs only when the viewer's cell is
-        // outdoors. Inside a dungeon the landscape contributes nothing and every ambient fades
-        // — dungeons are ambient-silent.
-        let outdoors = ws.viewer_cell().is_none();
-        TerrainNeighbourhood { outdoors, cells }
+        TerrainNeighbourhood {
+            outdoors: ws.hears_the_land(),
+            cells,
+        }
     }
 
     /// The mesh a resident block was built with, by block coordinate.

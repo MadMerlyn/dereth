@@ -640,15 +640,19 @@ pub fn create_corpse(
 
         let location = obj(w, this).location();
         for item in loot {
+            let mut at = location.expect("NullReferenceException: new Position(Location)");
+            // DIVERGE: A creature without a corpse can drop a vessel below the floor (V-ground-loot).
+            if let Some(height) =
+                crate::world_objects::world_object_decay::monster_loot_clearance(w, obj(w, item))
+            {
+                at.position_z += height;
+            }
             let o = obj_mut(w, item);
             if !o.quest().unwrap_or_default().is_empty() {
                 // if the item has a Quest string, make the creature a "generator" of the item so that the pickup action applies the quest.
                 o.set_generator_id(Some(this.full()));
             }
-            // `item.Location = new Position(Location);` (a null Location throws in ACE)
-            o.set_location(Some(
-                location.expect("NullReferenceException: new Position(Location)"),
-            ));
+            o.set_location(Some(at));
             landblock_manager_add_object(w, item);
         }
         return;
@@ -870,8 +874,7 @@ pub fn create_corpse(
     } else {
         crate::world_objects::corpse::set_is_monster(w, corpse, true);
 
-        // DIVERGE: an era's monster corpse lifetime (`EraFormulas::monster_corpses`, V476): 90
-        // seconds before November 2002, the corpse's own rot time after.
+        // DIVERGE: early worlds set monster corpse lifetimes to 90 or 300 seconds (V476).
         if let Some(seconds) = w.era.formulas.monster_corpses.seconds() {
             obj_mut(w, corpse).set_time_to_rot(Some(seconds));
         }
@@ -1059,6 +1062,14 @@ fn generate_treasure(
 
         for item in selected {
             if let Some(wo) = create_new_world_object_from_create_list(w, &item) {
+                // DIVERGE: V-one-time-drops. Claim only after a successful roll and creation,
+                // before the item can be seen on a corpse or on the ground.
+                if w.era.one_time_drops.contains(&item.weenie_class_id)
+                    && !claim_one_time_drop(w, item.weenie_class_id)
+                {
+                    crate::world_objects::world_object::drop_unreferenced(w, wo);
+                    continue;
+                }
                 if let Some(corpse) = corpse {
                     container_try_add_to_inventory(w, corpse, wo);
                 } else {
@@ -1069,6 +1080,13 @@ fn generate_treasure(
     }
 
     dropped_items
+}
+
+/// Only a one-time trophy waits for the database. The insert also decides between competing claims.
+fn claim_one_time_drop(w: &World, class: u32) -> bool {
+    crate::managers::server_state::record_first(w, &format!("one-time drop {class}"), |db| {
+        db.claim_one_time_drop(class)
+    })
 }
 
 // ACE: Creature.GenerateTreasure_Olthoi
@@ -1083,7 +1101,7 @@ fn generate_treasure_olthoi(
         return;
     };
 
-    let empyrean_content::loot::DeathLootProfile::Ace(death_treasure) = death_treasure else {
+    let empyrean_content::loot::DeathLootProfile::Ace(death_treasure, _) = death_treasure else {
         return;
     };
     let Some(slag) = loot_generation_factory_roll_slag(w, &death_treasure) else {

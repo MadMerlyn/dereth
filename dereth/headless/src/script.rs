@@ -183,9 +183,12 @@ pub enum Command {
     Dump(Dump),
     /// `snapshot` -- `GameSnapshot::from_view` over the HUD's view, as text.
     Snapshot,
-    /// `near [<n>]` -- the `n` objects nearest the player (20 when not given), nearest first:
+    /// `era` reports the systems in effect, including the world's overrides.
+    Era,
+    /// `near [<n> [offsets]]` -- the `n` objects nearest the player (20 when not given), nearest first:
     /// each one's id, distance, kind and name.
-    Near(usize),
+    /// With `offsets`, each line ends in where the object stands from the player: right, ahead and up.
+    Near { count: usize, offsets: bool },
     /// `shop` -- the open shop's stock: each item's id, name, price and amount.
     Shop,
     /// `world <landblock>` -- load a world offline, with a body, at the middle of the landblock
@@ -196,6 +199,9 @@ pub enum Command {
     /// `settle <cap>` -- frames until the body is out of portal space, shown, and has stopped
     /// moving, or `cap` seconds have gone (a guard against a body that never settles).
     Settle(f64),
+    /// `track <secs> [<period>]` -- `run`, writing every `period` seconds (0.1 by default) the
+    /// wall-clock time, where the body stands and where each player of another world stands.
+    Track { secs: f64, period: f64 },
     /// `quit` -- stop reading the script and shut the client down.
     Quit,
     /// `plugin ...` -- load, unload, reload, list, or show a plugin's console.
@@ -547,15 +553,35 @@ fn parse_args(n: usize, verb: &str, args: &[&str]) -> Result<Command, ScriptErro
             .ok_or_else(|| err(n, format!("settle needs a cap in seconds, not {cap:?}"))),
         ("settle", _) => Err(err(n, "settle takes <cap seconds>")),
         ("position", _) => Err(err(n, "position takes no arguments")),
+        ("track", [secs, rest @ ..]) if rest.len() <= 1 => {
+            let secs = secs.parse::<f64>().ok().filter(|s| s.is_finite() && *s >= 0.0);
+            let period = rest
+                .first()
+                .map_or(Some(0.1), |p| p.parse::<f64>().ok())
+                .filter(|p| p.is_finite() && *p > 0.0);
+            match (secs, period) {
+                (Some(secs), Some(period)) => Ok(Command::Track { secs, period }),
+                _ => Err(err(n, "track takes <secs> [<period>]")),
+            }
+        }
+        ("track", _) => Err(err(n, "track takes <secs> [<period>]")),
         ("snapshot", []) => Ok(Command::Snapshot),
+        ("era", []) => Ok(Command::Era),
+        ("era", _) => Err(err(n, "era takes no arguments")),
         ("shop", []) => Ok(Command::Shop),
         ("shop", _) => Err(err(n, "shop takes no arguments")),
-        ("near", []) => Ok(Command::Near(20)),
-        ("near", [count]) => count
+        ("near", []) => Ok(Command::Near {
+            count: 20,
+            offsets: false,
+        }),
+        ("near", [count] | [count, "offsets"]) => count
             .parse()
-            .map(Command::Near)
+            .map(|count| Command::Near {
+                count,
+                offsets: args.len() == 2,
+            })
             .map_err(|_| err(n, format!("near takes a count, not {count:?}"))),
-        ("near", _) => Err(err(n, "near takes at most a count")),
+        ("near", _) => Err(err(n, "near takes at most a count and `offsets`")),
         ("snapshot", _) => Err(err(n, "snapshot takes no arguments")),
         ("quit", []) => Ok(Command::Quit),
         ("quit", _) => Err(err(n, "quit takes no arguments")),
@@ -790,6 +816,26 @@ mod tests {
         );
         assert!(parse("settle").is_err(), "a cap is required");
         assert!(parse("settle 0").is_err());
+    }
+
+    #[test]
+    fn track_takes_its_seconds_and_a_period_that_defaults_to_a_tenth() {
+        assert_eq!(
+            parse("track 5\ntrack 2.5 0.5\n").expect("parses"),
+            vec![
+                Command::Track {
+                    secs: 5.0,
+                    period: 0.1
+                },
+                Command::Track {
+                    secs: 2.5,
+                    period: 0.5
+                }
+            ]
+        );
+        assert!(parse("track").is_err());
+        assert!(parse("track 1 0").is_err(), "a period of nothing");
+        assert!(parse("track 1 0.1 2").is_err());
     }
 
     #[test]
@@ -1053,15 +1099,18 @@ quit
     }
 
     #[test]
-    fn near_takes_an_optional_count() {
+    fn near_takes_an_optional_count_and_offsets() {
         assert_eq!(
             parse(
                 "near
 near 5
+near 5 offsets
 "
             )
             .expect("parses"),
-            vec![Command::Near(20), Command::Near(5)]
+            [(20, false), (5, false), (5, true)]
+                .map(|(count, offsets)| Command::Near { count, offsets })
+                .to_vec()
         );
         assert!(parse(
             "near five

@@ -122,7 +122,15 @@ tables! {
     /// them; declared only by a world that has them.
     TABLE_ROWS = 30, "table_rows";
     /// What becomes of characters' things a world's layers remove or rename
-    /// ([`crate::world_migrations::LayerMigrations`]), one record for each layer that says, keyed
-    /// from 1 in lineage order; declared only by a world that has them.
+    /// ([`crate::world_migrations::LayerMigrations`]), one record for each layer up to the
+    /// pack's own, with its lines or none, keyed from 1 in lineage order; declared only by a world
+    /// of layers.
     MIGRATIONS = 31, "migrations";
+    /// How often a world's magic loot is for one heritage ([`crate::loot_pools::LootHeritage`]),
+    /// keyed by kind of item; declared only by a world that says it.
+    LOOT_HERITAGE = 32, "loot_heritage";
+    /// The quests counted for the whole server and the events remembered over a restart
+    /// ([`crate::server_marks::ServerMarks`]), singleton key 1; declared only by a world that
+    /// marks any. Requires the server-marks flag.
+    SERVER_MARKS = 33, "server_marks";
 }

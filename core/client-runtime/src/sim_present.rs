@@ -96,6 +96,14 @@ impl SimPresentation {
         }
     }
 
+    /// Whether the window still has blocks waiting to be built; none with no world.
+    #[must_use]
+    pub fn streaming(&self) -> bool {
+        self.world
+            .as_ref()
+            .is_some_and(|w| w.residency.has_pending())
+    }
+
     /// The blocks the window holds built with their objects, ascending; none with no world.
     #[must_use]
     pub fn blocks_with_objects(&self) -> Vec<(i32, i32)> {
@@ -154,6 +162,9 @@ impl Presentation for SimPresentation {
     fn wait_idle(&mut self) -> Result<(), PresentError> {
         self.device.wait_idle()
     }
+    fn draws_objects(&self) -> bool {
+        self.device.draws_objects()
+    }
 
     fn size(&self) -> (u32, u32) {
         self.device.size()
@@ -182,7 +193,15 @@ impl Presentation for SimPresentation {
         &mut self,
         requests: Vec<dereth_client_contract::UiRequest>,
     ) -> Vec<dereth_client_contract::UiRequest> {
-        self.device.apply_render_preference_requests(requests)
+        // The world here keeps its own settings, as a drawn one does.
+        let remaining = self.device.apply_render_preference_requests(requests);
+        match self.world.as_mut() {
+            Some(world) => crate::render_prefs::apply_scene_preference_requests(
+                &mut world.cfg.render,
+                remaining,
+            ),
+            None => remaining,
+        }
     }
 
     fn load_first_pixel_scene(
@@ -626,6 +645,9 @@ macro_rules! impl_sim_scene_reads {
             }
             fn fov_y_rad(&self, _screen: (u32, u32)) -> f32 {
                 self.halves().1.cfg.render.game_fov_rad()
+            }
+            fn in_plain_sight(&self, id: ObjectId, at: dereth_primitives::Vec3) -> bool {
+                self.halves().0.in_sight_of_the_camera(id, at)
             }
         }
     };

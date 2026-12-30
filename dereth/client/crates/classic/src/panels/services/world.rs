@@ -2,9 +2,8 @@ use super::*;
 use dereth_primitives::num::to_i32;
 
 mod housing;
-use dereth_client_contract::panels::map::{self as shared_map, MapFrame, MapNote};
+use dereth_client_contract::panels::map::{self as shared_map, GameMap, MapFrame, MapNote};
 use dereth_presentation::coordinates::format_coordinate as coord;
-use dereth_primitives::EraId;
 mod minigame;
 pub fn make(id: &str) -> Option<Box<dyn Panel>> {
     match id {
@@ -102,6 +101,14 @@ struct MapHouse {
 }
 /// The map's picture on the map page, from the map's origin: `(x, y, w, h)`.
 pub const MAP_AREA: (i32, i32, i32, i32) = (22, 33, 257, 267);
+
+/// The part of the page that shows the world ([`PAGE_WORLD`]), from the map's origin, as
+/// [`map_marker`] places its marks: `(x, y, w, h)`.
+pub const LAND_AREA: (i32, i32, i32, i32) = (28, 44, 245, 245);
+
+/// What the page names the drawn land it draws there: a picture its canvas is handed, not one of
+/// the files' ([`crate::renderer::Canvas::set_drawn_land`]).
+pub const DRAWN_LAND: &str = "drawn:land";
 
 /// Whether a point from the map's origin falls on the map's picture.
 #[must_use]
@@ -254,11 +261,25 @@ impl Panel for MapHouse {
             }
             // A world framed to its land: the frame's part of the picture over the part that shows
             // the world, the picture's own border kept about it.
-            if let Some(frame) = frame {
+            if let Some(frame) = shared_map::land_frame(c.game) {
                 let (r, clip) = framed_picture(frame);
                 f.image(map_picture(&names), r, false, false);
                 if let Some(Command::Image { clip: c, .. }) = f.screen.commands.last_mut() {
                     *c = Some(clip);
+                }
+            }
+            // The drawn land over the picture's world, its border kept about it, and the marks the
+            // picture has under the game's notes, which the land has none of.
+            if shared_map::drawn_map(c.game) {
+                let (x, y, w, h) = LAND_AREA;
+                f.image(DRAWN_LAND, rect(x, y, w, h), false, false);
+                if let shared_map::PageNames::Notes(map) = &names {
+                    for note in game_notes(c.game, *map) {
+                        for (x, y, w, color) in note.mark_runs() {
+                            let (mx, my) = (MAP_AREA.0 + note.x + x, MAP_AREA.1 + note.y + y);
+                            f.fill(rect(mx, my, w, 1), color);
+                        }
+                    }
                 }
             }
             let (date, time) = c.game.game_date_time().unwrap_or((" ".into(), " ".into()));
@@ -396,8 +417,8 @@ impl Panel for MapHouse {
                 let names = shared_map::page_names(c.game);
                 let frame = shared_map::map_frame(c.game);
                 let name = match &names {
-                    shared_map::PageNames::Notes(profile) => {
-                        map_region(x, y, *profile).map(|note| note.name.to_owned())
+                    shared_map::PageNames::Notes(map) => {
+                        map_region(x, y, c.game, *map).map(|note| note.name.to_owned())
                     }
                     shared_map::PageNames::Own(own) => own_region(frame, x, y, &own.0),
                 };
@@ -443,18 +464,39 @@ impl Panel for MapHouse {
 /// The colour of a side page's title.
 const MAP_TITLE: u32 = 0xffd2_d2c8;
 
-fn map_region(x: i32, y: i32, profile: EraId) -> Option<MapNote> {
-    shared_map::notes(profile)
+/// The notes of one of the game's maps as the page on `view`'s world shows them, in the picture's
+/// own pixels ([`shared_map::page_notes`]).
+fn game_notes(view: &dyn dereth_client_contract::GameView, map: GameMap) -> Vec<MapNote> {
+    let frame = shared_map::map_frame(view);
+    shared_map::page_notes(
+        view,
+        map,
+        |x, y| map_coords(x + MAP_AREA.0, y + MAP_AREA.1),
+        |ns, ew| {
+            let (x, y) = page_marker(frame, ns, ew)?;
+            Some((x - MAP_AREA.0, y - MAP_AREA.1))
+        },
+    )
+}
+
+fn map_region(
+    x: i32,
+    y: i32,
+    view: &dyn dereth_client_contract::GameView,
+    map: GameMap,
+) -> Option<MapNote> {
+    game_notes(view, map)
+        .into_iter()
         .rev()
         .find(|note| note.contains(x - 22, y - 33))
 }
-/// The map page's picture: this interface's own, of retail's world, unless the world draws its own
-/// map (it names its own places or brings its own picture), when the picture is the world's.
+/// The map page's picture: the world's, where it draws its own map (it names its own places or
+/// brings its own picture) or is from before Throne of Destiny, when its files hold the map of its
+/// month; else this interface's own.
 fn map_picture(names: &shared_map::PageNames) -> &'static str {
-    if matches!(names, shared_map::PageNames::Own(_)) {
-        "world:0600127D"
-    } else {
-        "0600127D"
+    match names {
+        shared_map::PageNames::Notes(map) if !map.before_throne_of_destiny() => "0600127D",
+        _ => "world:0600127D",
     }
 }
 
@@ -506,10 +548,13 @@ mod tests {
     }
     #[test]
     fn map_hover_has_profile_regions_and_excludes_right_bottom_edges() {
-        assert_eq!(shared_map::notes(EraId::Infiltration).count(), 50);
-        let note = map_region(200, 53, EraId::Infiltration).unwrap();
+        assert_eq!(shared_map::notes(GameMap::FEB_2005).count(), 50);
+        #[derive(Debug)]
+        struct Bare;
+        impl dereth_client_contract::GameView for Bare {}
+        let note = map_region(200, 53, &Bare, GameMap::FEB_2005).unwrap();
         assert_eq!(note.name, "Aerlinthe Island");
-        assert_eq!(map_region(211, 65, EraId::Infiltration), None);
+        assert_eq!(map_region(211, 65, &Bare, GameMap::FEB_2005), None);
     }
     #[test]
     fn map_markers_follow_integer_projection_and_inverted_north() {

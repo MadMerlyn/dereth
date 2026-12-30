@@ -29,7 +29,14 @@ const HUMAN_SCRIPTS: u32 = 0x3400_0004;
 
 /// `Item_CreateObject 0xF745` for the player at `cell`, with the human body's script table.
 pub(super) fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
-    create_with_scripts_at(PLAYER, 0x0200_0001, 0, cell, origin, Some(HUMAN_SCRIPTS))
+    create_with_scripts_at(
+        PLAYER,
+        0x0200_0001,
+        0,
+        cell,
+        dereth_primitives::Frame::new(origin, dereth_primitives::Quat::IDENTITY),
+        Some(HUMAN_SCRIPTS),
+    )
 }
 
 /// `Item_CreateObject 0xF745` for `id` at `cell`, of setup `setup` and physics state `state`.
@@ -40,7 +47,24 @@ pub(super) fn create_at(
     cell: u32,
     origin: Vec3,
 ) -> SessionEvent {
-    create_with_scripts_at(id, setup, state, cell, origin, None)
+    create_turned_at(
+        id,
+        setup,
+        state,
+        cell,
+        dereth_primitives::Frame::new(origin, dereth_primitives::Quat::IDENTITY),
+    )
+}
+
+/// [`create_at`], standing at `frame`, turned as it is.
+pub(super) fn create_turned_at(
+    id: ObjectId,
+    setup: u32,
+    state: u32,
+    cell: u32,
+    frame: dereth_primitives::Frame,
+) -> SessionEvent {
+    create_with_scripts_at(id, setup, state, cell, frame, None)
 }
 
 /// [`create_at`], with the physics script table `scripts` when one is named.
@@ -49,7 +73,7 @@ fn create_with_scripts_at(
     setup: u32,
     state: u32,
     cell: u32,
-    origin: Vec3,
+    frame: dereth_primitives::Frame,
     scripts: Option<u32>,
 ) -> SessionEvent {
     let mut p = ObjectCreatePayload {
@@ -66,12 +90,8 @@ fn create_with_scripts_at(
     p.physicsdesc.position = Some(PositionWire {
         objcell_id: cell,
         frame: dereth_protocol::types::Frame {
-            origin: dereth_protocol::types::Vec3 {
-                x: origin.x,
-                y: origin.y,
-                z: origin.z,
-            },
-            orientation: dereth_protocol::types::Quat::default(),
+            origin: frame.origin.into(),
+            orientation: frame.rotation.into(),
         },
     });
     p.physicsdesc.timestamps.instance = 1;
@@ -830,6 +850,90 @@ fn a_player_hidden_while_he_waits_for_his_cells_stays_unseen_until_he_fades_in()
     );
 }
 
+/// The retail store, its human script table numbered as the files before May 2006 number it: no
+/// row 30, and every later row one lower.
+fn store_with_the_older_scripts(dir: &std::path::Path) -> dereth_dat::RetailDatStore {
+    use dereth_dat::overlay::{Layer, OverlayWriter};
+    use dereth_primitives::DataId;
+
+    let retail = dereth_dat::testing::open_store_or_fail();
+    let id = DataId(HUMAN_SCRIPTS);
+    let later = retail.portal().read(id).expect("the human script table");
+    let word = |at: usize| u32::from_le_bytes(later[at..at + 4].try_into().expect("a word"));
+    let (mut rows, mut at, mut count) = (Vec::new(), 8, 0u32);
+    for _ in 0..word(4) {
+        let end = at + 8 + 8 * word(at + 4) as usize;
+        let number = word(at);
+        if number != 30 {
+            rows.extend((number - u32::from(number > 30)).to_le_bytes());
+            rows.extend(&later[at + 4..end]);
+            count += 1;
+        }
+        at = end;
+    }
+    let older = [&later[..4], &count.to_le_bytes(), rows.as_slice()].concat();
+
+    let path = dir.join("overlay_portal.dat");
+    let mut w = OverlayWriter::open_or_create(
+        &path,
+        retail.portal(),
+        "client_portal.dat",
+        "older scripts",
+        1,
+    )
+    .expect("an overlay");
+    w.save(retail.portal(), id, &older, 1, 2073, 1)
+        .expect("the table");
+    w.flush(1).expect("flushed");
+    drop(w);
+    let overlay = dereth_dat::DatFile::open(&path).expect("it opens");
+    let layer = Layer::over(retail.portal(), overlay, None).expect("over its base");
+    dereth_dat::RetailDatStore::open_with(
+        retail.portal().layered(std::sync::Arc::new(layer)),
+        dereth_dat::DatFile::open(&dereth_dat::testing::dat_file(dereth_dat::ModernDat::Cell))
+            .expect("the cells"),
+        dereth_dat::DatFile::open(&dereth_dat::testing::dat_file(dereth_dat::ModernDat::Local))
+            .expect("the language file"),
+        None,
+    )
+}
+
+/// Behaviour: world.teleport.a-body-hidden-on-the-way-stays-unseen-until-it-fades-in
+///
+/// **A hidden player fades back in whichever way the world's files number their scripts.** Files
+/// from before May 2006 have the hide where later ones have the unhide, so a player unhidden by
+/// the later number there would stay unseen for good.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_hidden_player_fades_in_on_files_with_either_script_numbering() {
+    let scratch = dereth_dat::testing::ScratchDir::new("older-scripts").expect("a folder");
+    let older = store_with_the_older_scripts(scratch.path());
+    for (files, store) in [
+        ("the older numbers", older),
+        (
+            "the later numbers",
+            dereth_dat::testing::open_store_or_fail(),
+        ),
+    ] {
+        let (mut app, mut shell) =
+            logged_in_at(std::sync::Arc::new(store), HOME, Vec3::new(96.0, 96.0, 0.0));
+        let mut see_through_after = |state: u32, stamp: u16| {
+            object_step(&mut app, &mut shell, &state_of(PLAYER, state, stamp));
+            let mut alpha = 0.0;
+            for _ in 0..90 {
+                assert!(app.frame(&mut shell));
+                alpha = body_see_through(&app);
+            }
+            alpha
+        };
+        assert_eq!(see_through_after(HIDDEN_WORD, 1), 1.0, "hidden: {files}");
+        assert_eq!(see_through_after(SHOWN_WORD, 2), 0.0, "shown: {files}");
+    }
+}
+
 /// Behaviour: world.teleport.a-body-hidden-on-the-way-stays-unseen-until-it-fades-in
 ///
 /// **Another body the server hides while it is out of this client's world is unseen once it
@@ -865,7 +969,10 @@ fn a_body_hidden_while_it_has_no_cell_is_unseen_once_it_enters() {
             0x0200_0001,
             0x0408,
             DAIS_CELL,
-            Vec3::new(45.0, -25.75, -11.08),
+            dereth_primitives::Frame::new(
+                Vec3::new(45.0, -25.75, -11.08),
+                dereth_primitives::Quat::IDENTITY,
+            ),
             Some(HUMAN_SCRIPTS),
         ),
     );
@@ -1031,7 +1138,10 @@ fn a_play_script_for_an_object_in_no_cell_is_dropped_and_plays_once_it_has_one()
             0x0200_0001,
             0x0408,
             DAIS_CELL,
-            Vec3::new(45.0, -25.75, -11.08),
+            dereth_primitives::Frame::new(
+                Vec3::new(45.0, -25.75, -11.08),
+                dereth_primitives::Quat::IDENTITY,
+            ),
             Some(HUMAN_SCRIPTS),
         ),
     );

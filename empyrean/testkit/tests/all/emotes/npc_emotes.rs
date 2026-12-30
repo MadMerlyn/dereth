@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use dereth_primitives::ObjectId;
 use dereth_protocol::comms::{
-    CommunicationHearDirectSpeech, CommunicationHearSpeech, CommunicationTextboxString,
+    CharacterConfirmationRequest, CharacterConfirmationResponse, CommunicationHearDirectSpeech,
+    CommunicationHearSpeech, CommunicationTextboxString,
 };
 use dereth_protocol::items::InventoryGiveObjectRequest;
 use dereth_protocol::movement::MovementSetObjectMovement;
@@ -16,8 +17,9 @@ use empyrean_content::models::world::Weenie;
 use empyrean_content::MemContent;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::{
-    CharacterOptions1, ChatMessageType, EmoteCategory, EmoteType, MotionCommand, PropertyAttribute,
-    PropertyBool, PropertyDataId, PropertyInt, PropertyString, Sound, WeenieError, WeenieType,
+    CharacterOptions1, ChatMessageType, ConfirmationType, EmoteCategory, EmoteType, MotionCommand,
+    PropertyAttribute, PropertyBool, PropertyDataId, PropertyInt, PropertyString, Sound,
+    WeenieError, WeenieType,
 };
 use empyrean_entity::models::properties_emote::PropertiesEmote;
 use empyrean_entity::models::properties_emote_action::PropertiesEmoteAction;
@@ -25,10 +27,11 @@ use empyrean_entity::{ObjectGuid, Position};
 use empyrean_net::{SessionId, SessionState};
 use empyrean_testkit::land::{self, TEST_SETUP};
 use empyrean_testkit::{ClientId, TestServer};
+use empyrean_world::entity::confirmation::Confirmation;
 use empyrean_world::managers::guid_manager;
 use empyrean_world::managers::landblock_manager;
 use empyrean_world::world_objects::container;
-use empyrean_world::world_objects::managers::emote_manager;
+use empyrean_world::world_objects::managers::{confirmation_manager, emote_manager};
 use empyrean_world::world_objects::world_object::CtorEnv;
 
 const LB: u32 = 0xA9B4_0000;
@@ -45,6 +48,9 @@ const ALPHA: u32 = 0x5000_0001;
 const SAVE_FAILED: u32 = 0x00A0;
 const CONTAIN_ID: u32 = 0x0022;
 const REMOVE_OBJECT: u32 = 0x0024;
+const CONFIRM: u32 = 0x0274;
+const CONFIRMATION_DONE: u32 = 0x0276;
+const WEENIE_ERROR_WITH_STRING: u32 = 0x028B;
 const PRIVATE_INT: u32 = 0x02CD;
 const HEAR_SPEECH: u32 = 0x02BB;
 const TELL: u32 = 0x02BD;
@@ -161,6 +167,13 @@ fn join(
     o.player.as_mut().expect("a player").player.character = Some(character);
     o.set_location(Some(pos));
     w.objects.insert(o).expect("fresh");
+    w.player_manager.online_players.insert(
+        guid,
+        empyrean_world::managers::player_manager::OnlinePlayer {
+            guid: ObjectGuid::new(guid),
+            account: None,
+        },
+    );
 
     let s = w.sessions.get_mut(session).expect("the game half");
     s.state = SessionState::WorldConnected;
@@ -313,6 +326,62 @@ fn using_an_npc_runs_its_use_emotes_in_order_and_in_time() {
     assert!(!emote_manager::is_busy(&ts.world, npc), "the set is done");
 }
 
+/// Divergence: V-early-people-keep-gifts
+/// Until November 2001 someone who takes gifts keeps an item they have no answer for; since, the
+/// player keeps it. Someone who takes none never does.
+#[test]
+fn a_world_can_let_people_keep_what_they_have_no_answer_for() {
+    for (keeps, takes_gifts) in [(true, true), (false, true), (true, false)] {
+        let mut ts = server();
+        let mut rules = *ts.world.era;
+        rules.formulas.people_keep_unwanted_items = keeps;
+        ts.world.era = Box::leak(Box::new(rules));
+        let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+        let answer = vec![act(EmoteType::Tell, 0.0, "A fine gem.")];
+        let npc = guard(
+            &mut ts,
+            at(20.5, 20.0),
+            vec![set(EmoteCategory::Give, Some(GEM), answer)],
+        );
+        ts.world
+            .objects
+            .get_mut(npc)
+            .unwrap()
+            .set_property(PropertyBool::AllowGive, takes_gifts);
+        let sword = new_object(&mut ts, SWORD);
+        assert!(container::try_add_to_inventory(
+            &mut ts.world,
+            ObjectGuid::new(ALPHA),
+            sword,
+            0,
+            false,
+            true
+        ));
+        ts.advance(0.1);
+        let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| {
+            ts.send_game_action(
+                id,
+                &InventoryGiveObjectRequest {
+                    target: ObjectId(npc.full()),
+                    item: ObjectId(sword.full()),
+                    amount: 1,
+                },
+            );
+        });
+        let held = container::inventory_values(&ts.world, ObjectGuid::new(ALPHA));
+        if keeps && takes_gifts {
+            let said: CommunicationTextboxString = first(&g, CHAT).decode();
+            assert_eq!(said.text, "You give Guard Sword.");
+            assert!(held.is_empty());
+            assert!(ts.world.objects.get(sword).is_none(), "it is gone");
+        } else {
+            let failed: CharacterServerSaysAttemptFailed = first(&g, SAVE_FAILED).decode();
+            assert_eq!(failed.object.0, sword.full());
+            assert_eq!(held, vec![sword]);
+        }
+    }
+}
+
 /// Giving an item to an NPC (`GiveObjectToNPC`): with a Give emote for the item's wcid (and
 /// `AllowGive`), the NPC takes it ("You give Guard Gem.", the NPC's ReceiveItem sound), runs the
 /// Give set (a Tell, then an emote Give of 5 Pyreals: "Guard gives you 5 Pyreals."), and the gem
@@ -451,6 +520,213 @@ fn giving_an_item_to_an_npc_runs_its_give_or_refuse_emote() {
     assert_eq!(inventory.len(), 2, "the sword and the Pyreals");
     let coins = inventory.iter().find(|&&g| g != sword).copied().unwrap();
     assert_eq!(ts.world.objects.get(coins).unwrap().stack_size(), Some(5));
+}
+
+/// Someone who takes a gem and asks "Pay?" when used or given one: yes pays 5 pyreals, no pays 2.
+fn asker(ts: &mut TestServer, pos: Position) -> ObjectGuid {
+    let ask = || {
+        let mut ask = act(EmoteType::InqYesNo, 0.0, "Pay");
+        ask.test_string = Some("Pay?".to_owned());
+        ask
+    };
+    let pays = |category, amount| {
+        let mut pay = act(EmoteType::Give, 0.0, "");
+        pay.weenie_class_id = Some(COIN);
+        pay.stack_size = Some(amount);
+        let mut answer = set(category, None, vec![pay]);
+        answer.quest = Some("Pay".to_owned());
+        answer
+    };
+    guard(
+        ts,
+        pos,
+        vec![
+            set(EmoteCategory::Use, None, vec![ask()]),
+            set(EmoteCategory::Give, Some(GEM), vec![ask()]),
+            pays(EmoteCategory::TestSuccess, 5),
+            pays(EmoteCategory::TestFailure, 2),
+        ],
+    )
+}
+
+fn carry(ts: &mut TestServer, wcid: u32) -> ObjectGuid {
+    let item = new_object(ts, wcid);
+    assert!(container::try_add_to_inventory(
+        &mut ts.world,
+        ObjectGuid::new(ALPHA),
+        item,
+        0,
+        false,
+        true
+    ));
+    item
+}
+
+fn give(ts: &mut TestServer, id: ClientId, npc: ObjectGuid, item: ObjectGuid) {
+    ts.send_game_action(
+        id,
+        &InventoryGiveObjectRequest {
+            target: ObjectId(npc.full()),
+            item: ObjectId(item.full()),
+            amount: 1,
+        },
+    );
+}
+
+fn answer(ts: &mut TestServer, id: ClientId, context_id: u32, yes: bool) {
+    ts.send_game_action(
+        id,
+        &CharacterConfirmationResponse {
+            confirmation_type: ConfirmationType::Yes_No.0.cast_signed(),
+            context_id,
+            accepted: i32::from(yes),
+        },
+    );
+}
+
+fn coins(ts: &TestServer) -> i32 {
+    let alpha = ts.world.objects.get(ObjectGuid::new(ALPHA)).unwrap();
+    alpha.coin_value().unwrap_or(0)
+}
+
+/// Divergence: V-one-answer-pays-once
+/// While a yes/no question is open, the one who asked it and anyone else who asks such questions
+/// refuse the player's gifts as too busy and start nothing when used, so nothing is taken and no
+/// answer is made up. Someone who asks nothing still takes a gift. The one answer pays once.
+#[test]
+fn someone_waiting_for_an_answer_takes_no_gift_and_pays_once() {
+    let mut ts = server();
+    let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+    let npc = asker(&mut ts, at(20.5, 20.0));
+    let other = asker(&mut ts, at(20.0, 20.5));
+    let plain = guard(
+        &mut ts,
+        at(19.5, 20.0),
+        vec![set(
+            EmoteCategory::Give,
+            Some(SWORD),
+            vec![act(EmoteType::Tell, 0.0, "A fine blade.")],
+        )],
+    );
+    let [first_gem, gem] = [carry(&mut ts, GEM), carry(&mut ts, GEM)];
+    let sword = carry(&mut ts, SWORD);
+    ts.advance(0.1);
+
+    let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| give(ts, id, npc, first_gem));
+    let asked: CharacterConfirmationRequest = first(&g, CONFIRM).decode();
+    assert_eq!(asked.text, "Pay?");
+
+    for busy in [npc, other] {
+        let (sent, g) = exchange(&mut ts, id, session, 0.5, |ts| give(ts, id, busy, gem));
+        let failed: CharacterServerSaysAttemptFailed = first(&g, SAVE_FAILED).decode();
+        assert_eq!(failed.object.0, gem.full());
+        assert!(sent.contains(&WEENIE_ERROR_WITH_STRING), "{sent:04X?}");
+        assert!(!sent.contains(&CONFIRM), "{sent:04X?}");
+        let (sent, _) = exchange(&mut ts, id, session, 0.3, |ts| {
+            emote_manager::on_use(&mut ts.world, busy, ObjectGuid::new(ALPHA));
+        });
+        assert_eq!(sent, Vec::<u32>::new());
+    }
+    assert_eq!(coins(&ts), 0, "nobody paid without an answer");
+
+    let (_, g) = exchange(&mut ts, id, session, 0.5, |ts| give(ts, id, plain, sword));
+    let tell: CommunicationHearDirectSpeech = first(&g, TELL).decode();
+    assert_eq!(tell.message, "A fine blade.");
+
+    for _ in 0..2 {
+        answer(&mut ts, id, asked.context_id, true);
+        ts.advance(0.3);
+        assert_eq!(coins(&ts), 5, "paid once");
+    }
+
+    // answered: the next gem is taken and asked about
+    let (sent, _) = exchange(&mut ts, id, session, 0.5, |ts| give(ts, id, npc, gem));
+    assert!(sent.contains(&CONFIRM), "{sent:04X?}");
+}
+
+/// Divergence: V-one-answer-pays-once
+/// A yes/no question left open is closed after 10 seconds: the player is told, the client is told
+/// to close it, and it counts as a no. The client's own answer to the closed question does nothing.
+#[test]
+fn a_yes_no_question_left_open_is_a_no_after_ten_seconds() {
+    let mut ts = server();
+    let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+    let npc = asker(&mut ts, at(20.5, 20.0));
+    let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| {
+        emote_manager::on_use(&mut ts.world, npc, ObjectGuid::new(ALPHA));
+    });
+    let asked: CharacterConfirmationRequest = first(&g, CONFIRM).decode();
+
+    let (sent, _) = exchange(&mut ts, id, session, 9.0, |_| {});
+    assert_eq!(sent, Vec::<u32>::new());
+    let (sent, g) = exchange(&mut ts, id, session, 1.5, |_| {});
+    assert_eq!(sent[..2], [CHAT, CONFIRMATION_DONE], "{sent:04X?}");
+    let told: CommunicationTextboxString = first(&g, CHAT).decode();
+    assert_eq!(told.text, "You waited too long to answer the question!");
+    assert_eq!(coins(&ts), 2);
+
+    answer(&mut ts, id, asked.context_id, false);
+    ts.advance(0.3);
+    assert_eq!(coins(&ts), 2);
+}
+
+/// Divergence: V-questions-close-on-the-server
+/// The client only refuses the last question it was asked when the server closes it. A craft
+/// question left open with a yes/no question after it closes without that refusal, and the next
+/// craft question reaches the player.
+#[test]
+fn a_question_left_open_behind_another_can_be_asked_again() {
+    let mut ts = server();
+    let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+    let npc = asker(&mut ts, at(20.5, 20.0));
+    let [gem, sword] = [carry(&mut ts, GEM), carry(&mut ts, SWORD)];
+    let alpha = ObjectGuid::new(ALPHA);
+    let ask = |ts: &mut TestServer| {
+        let craft = Confirmation::craft_interation(alpha, gem, sword);
+        confirmation_manager::enqueue_send(&mut ts.world, alpha, craft, "Set the gem?")
+    };
+
+    let (sent, _) = exchange(&mut ts, id, session, 0.3, |ts| assert!(ask(ts)));
+    assert_eq!(sent, [CONFIRM]);
+    let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| {
+        emote_manager::on_use(&mut ts.world, npc, alpha);
+    });
+    let asked: CharacterConfirmationRequest = first(&g, CONFIRM).decode();
+    exchange(&mut ts, id, session, 11.0, |_| {});
+    answer(&mut ts, id, asked.context_id, false);
+
+    exchange(&mut ts, id, session, 20.0, |_| {});
+    let (sent, _) = exchange(&mut ts, id, session, 0.3, |ts| assert!(ask(ts)));
+    assert_eq!(sent, [CONFIRM]);
+}
+
+/// Divergence: V-one-answer-pays-once
+/// An answer given while the one who asked is busy with something else still counts.
+#[test]
+fn an_answer_counts_while_the_one_who_asked_is_busy() {
+    let mut ts = server();
+    let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+    let npc = asker(&mut ts, at(20.5, 20.0));
+    let o = ts.world.objects.get_mut(npc).unwrap();
+    let mut sets = o.biota.properties_emote.as_deref().unwrap().clone();
+    sets[0]
+        .properties_emote_action
+        .push(act(EmoteType::Tell, 5.0, "Take your time."));
+    o.biota.properties_emote = Some(Arc::new(sets));
+
+    let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| {
+        emote_manager::on_use(&mut ts.world, npc, ObjectGuid::new(ALPHA));
+    });
+    let asked: CharacterConfirmationRequest = first(&g, CONFIRM).decode();
+    assert!(emote_manager::is_busy(&ts.world, npc));
+    answer(&mut ts, id, asked.context_id, true);
+    ts.advance(0.3);
+    assert_eq!(coins(&ts), 5);
+    ts.advance(6.0);
+    assert!(
+        !emote_manager::is_busy(&ts.world, npc),
+        "both sets finished"
+    );
 }
 
 pub(crate) use crate::support::messages::{exchange, first};

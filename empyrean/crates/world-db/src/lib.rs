@@ -32,6 +32,7 @@
 //! | `rules.toml` | the world's own rules (`empyrean_common::world_rules`), skills and heritages by name | |
 //! | `loot_mutation/` | the script's name (`casters.caster.txt.toml`) | a world's own mutation script (`empyrean_content::loot_pools`): `[[loot_mutation]]` its name as loot asks for it and its text |
 //! | `loot_spells/`, `loot_cantrips/` | code (`6.toml`), kind of item (`melee.toml`) | a world's own spell selections and cantrips (`empyrean_content::loot_pools`): `[[loot_spells]]` its code and families (`[[loot_spells.entry]]` levels, eight spells, weight); `[[loot_cantrips]]` its kind and families (four cantrips each) |
+//! | `loot_heritage/` | kind of item (`weapon.toml`) | how often a world's magic loot is for one heritage (`empyrean_content::loot_pools`): `[[loot_heritage]]` its kind and chance, and the heritages it draws from (`[[loot_heritage.draw]]` heritage, weight) |
 //! | `loot_pool/`, `loot_mix/` | tier and kind (`3-weapon.toml`), number and group (`2601-magicitem.toml`) | a world's own loot pools and kind mixes (`empyrean_content::loot_pools`): `[[loot_pool]]` its kind, tier and classes (`[[loot_pool.entry]]` class, weight, heritage, weapon or armor type); `[[loot_mix]]` its group, number and kinds (`[[loot_mix.entry]]` kind, weight) |
 //!
 //! A field at its default is left out, and so is `last_modified` when it's the world's stamp
@@ -40,10 +41,10 @@
 //!
 //! Rows are read as the shared pack format reads them ([`layers`]): each sets one item, and a
 //! world of patch layers folds field by field over its base, at any layer ([`layers::Folding`]),
-//! each layer checked for what its fold finds, the references to nothing it makes ([`refs`]), its
-//! loot ([`loot`]: the swap from the source's to ACE's is all three of its parts at once) and,
-//! where its data files are given, the records it names that they lack and the rooms it names
-//! that change under it ([`closure`]).
+//! each layer checked for what its fold finds, the references to nothing it makes ([`refs`]),
+//! the spawners it places away from their spots ([`spots`]), its loot ([`loot`]: the swap from
+//! the source's to ACE's is all three of its parts at once) and, where its data files are given,
+//! the records it names that they lack and the rooms it names that change under it ([`closure`]).
 
 pub mod canon;
 pub mod checkpoint;
@@ -54,11 +55,15 @@ pub mod kinds;
 pub mod layers;
 pub mod library;
 pub mod loot;
+pub mod meaning;
+pub mod month;
 pub mod names;
 pub mod parity;
 pub mod refs;
 pub mod row;
 pub mod schema;
+mod server_marks;
+pub mod spots;
 pub mod value;
 pub mod world;
 

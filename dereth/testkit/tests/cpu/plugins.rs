@@ -14,7 +14,7 @@ use dereth_plugin_host::{Package, PluginHook};
 use dereth_protocol::admin::{AdminQueryPlugin, AdminQueryPluginList};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::conformance::assert_case;
-use dereth_testkit::plugins::{plugin_id, read_package, tank_folder, PluginRun, SharedFiles};
+use dereth_testkit::plugins::{read_package, PluginRun, SharedFiles};
 
 /// The Trackers sample: Mag-Tools' trackers.
 pub(crate) mod admin;
@@ -41,9 +41,6 @@ pub(crate) mod xp_meter;
 /// The Tank sample against VTank's documented behavior.
 pub(crate) mod tank;
 
-/// What the Tank does after it leaves the hunt.
-pub(crate) mod tank_away;
-
 /// The Tank sample's looting, items and trading against VTank's documented behavior.
 pub(crate) mod tank_items;
 
@@ -69,9 +66,6 @@ pub(crate) mod tank_crafting;
 
 /// The Tank sample's following, fellows, summoning and locks against VTank's documented behavior.
 pub(crate) mod tank_fellows;
-
-/// The Tank's choice of weapon and swing, and the buffs it leaves alone.
-pub(crate) mod tank_gear;
 
 /// The Tank sample's quest steps, its journey with the macro stopped, and its Academy profile.
 pub(crate) mod tank_quests;
@@ -116,6 +110,9 @@ pub(crate) mod lua_layers;
 
 /// The lines an automation plugin reads, as the final retail client prints them.
 pub(crate) mod chat_lines;
+
+/// What a plugin is told of players of other worlds.
+pub(crate) mod other_worlds;
 
 dereth_testkit::scenarios! {
     scenario_a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it => a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it ["plugins.game.a-record-still-being-read-answers-nil-and-pending-until-the-host-has-it"],
@@ -201,6 +198,7 @@ dereth_testkit::scenarios! {
     scenario_a_vtank_route_is_walked_point_by_point => a_vtank_route_is_walked_point_by_point ["plugins.nav.a-vtank-route-is-walked-point-by-point"],
     scenario_a_journey_reaches_a_dungeon_through_the_portal_that_leads_there => a_journey_reaches_a_dungeon_through_the_portal_that_leads_there ["plugins.nav.a-journey-reaches-a-dungeon-through-the-portal-that-leads-there"],
     scenario_a_refused_portal_is_learned_and_the_journey_planned_again => a_refused_portal_is_learned_and_the_journey_planned_again ["plugins.nav.a-refused-portal-is-learned-and-the-journey-planned-again"],
+    scenario_a_journey_a_creature_stops_says_which_creature => a_journey_a_creature_stops_says_which_creature ["plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth"],
     scenario_a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened => a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened ["plugins.nav.a-journey-a-door-stops-says-which-door-and-goes-through-once-it-is-opened"],
     scenario_a_plan_answers_the_journey_without_moving => a_plan_answers_the_journey_without_moving ["plugins.nav.a-plan-answers-the-journey-without-moving"],
     scenario_a_search_finds_the_nearest_names_each_word_begins_and_goes_on_from_the_last => a_search_finds_the_nearest_names_each_word_begins_and_goes_on_from_the_last ["plugins.nav.a-search-finds-the-nearest-names-each-word-begins-and-goes-on-from-the-last"],
@@ -209,6 +207,7 @@ dereth_testkit::scenarios! {
     scenario_a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted => a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted ["plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted"],
     scenario_a_journey_is_drawn_until_the_plugin_hides_it => a_journey_is_drawn_until_the_plugin_hides_it ["plugins.overlay.a-journey-is-drawn-until-the-plugin-hides-it"],
     scenario_a_plugin_is_active_only_in_the_parts_of_the_session_it_names => a_plugin_is_active_only_in_the_parts_of_the_session_it_names ["plugins.pregame.a-plugin-is-active-only-in-the-parts-of-the-session-it-names"],
+    scenario_a_plugins_log_out_can_leave_a_notice_on_the_character_screen => a_plugins_log_out_can_leave_a_notice_on_the_character_screen ["plugins.pregame.a-plugins-log-out-can-leave-a-notice-on-the-character-screen"],
     scenario_a_plugin_picks_a_character_and_retries_a_refused_entry => a_plugin_picks_a_character_and_retries_a_refused_entry ["plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry"],
     scenario_a_world_that_denies_session_control_refuses_a_plugins_entry => a_world_that_denies_session_control_refuses_a_plugins_entry ["plugins.pregame.a-world-that-denies-session-control-refuses-a-plugins-entry"],
     scenario_a_plugin_hears_its_copies_in_the_other_clients => a_plugin_hears_its_copies_in_the_other_clients ["plugins.peers.a-plugin-hears-its-copies-in-the-other-clients"],
@@ -253,6 +252,9 @@ dereth_testkit::scenarios! {
     scenario_a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops => a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops ["plugins.overlay.a-floor-under-the-worlds-light-goes-when-the-plugin-that-set-it-stops"],
     scenario_a_host_that_draws_nothing_passes_every_core_case => a_host_that_draws_nothing_passes_every_core_case ["plugins.host.a-host-that-draws-nothing-passes-every-core-case"],
     scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
+    scenario_a_teleport_notice_leaves_a_use_to_its_own_answer => a_teleport_notice_leaves_a_use_to_its_own_answer ["plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer"],
+    scenario_a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end => a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end ["plugins.actions.a-cast-behind-one-refused-after-its-windup-waits-for-the-servers-second-end"],
+    scenario_a_cast_the_server_refuses_in_words_fails_with_them => a_cast_the_server_refuses_in_words_fails_with_them ["plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them"],
     scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
     scenario_a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words => a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words ["plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words"],
     scenario_a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it => a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it ["plugins.actions.a-fellowship-recruit-the-client-would-not-send-fails-naming-the-check-that-stopped-it"],
@@ -528,6 +530,62 @@ commands.add("give", "", function() act_on("give", items.give({GIFT}, {FRIEND}))
             .to_vec()
     );
     note_asserted("plugins.actions.a-refusal-of-something-the-character-said-settles-no-action");
+}
+
+/// A teleport notice can arrive before the answer to the use that opened a portal.
+/// The notice also arrives when a character simply walks through a portal.
+fn a_teleport_notice_leaves_a_use_to_its_own_answer() {
+    use dereth_protocol::comms::CommunicationWeenieError;
+    use dereth_rules::weenie::item_type;
+    use dereth_testkit::plugins::{ui_event, ScriptedObject};
+    const PORTAL: u32 = 0x8000_0D05;
+    let mut run = PluginRun::new();
+    let main = format!(
+        r#"
+commands.add("go", "", function()
+    task.spawn(function() print("go", pawait(act.use({PORTAL}))) end)
+end)
+"#
+    );
+    run.load(Package {
+        origin: "portal".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.portal\"\nname = \"Portal\"\nversion = \"1.0.0\"\napi = \"0.7\"\n\n[permissions]\n\"act.interactive\" = \"Use the portal.\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), main.into_bytes()),
+        ]
+        .into(),
+    });
+    run.scripted_world(
+        "Tester",
+        vec![ScriptedObject {
+            id: PORTAL,
+            name: "Gateway".to_owned(),
+            obj_type: item_type::PORTAL,
+            place: Some((42.2, 33.80001)),
+            ..ScriptedObject::default()
+        }],
+    );
+    run.advance(0.5);
+    let notice = |error_type| ui_event(&CommunicationWeenieError { error_type });
+    for too_soon in [false, true] {
+        run.type_line("/go");
+        run.advance(1.0 / 30.0);
+        if too_soon {
+            run.server_says(&[notice(0x003C), notice(0x04A7)]);
+        } else {
+            run.server_says(&[notice(0x003C)]);
+        }
+        run.advance(2.0);
+    }
+    assert_eq!(
+        run.console("test.portal"),
+        ["go\ttrue\tnil", "go\tfalse\trefused (0x04A7)"]
+    );
+    note_asserted("plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer");
 }
 
 /// A friend add of a name no character has fails with the server's own words: as the game's own
@@ -927,6 +985,222 @@ commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
         .to_vec()
     );
     note_asserted("plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason");
+}
+
+/// A plugin that casts when typed to: `/cast` a spell of the character's, `/wand` the wielded wand's
+/// own at a friend. Its answers are in the console of `test.casts`; the character is in the magic
+/// stance.
+fn a_run_that_casts() -> PluginRun {
+    use dereth_rules::weenie::item_type;
+    use dereth_testkit::plugins::{ScriptedObject, SCRIPTED_PLAYER};
+    const WAND: u32 = 0x8000_0D20;
+    const FRIEND: u32 = 0x8000_0D21;
+    let main = format!(
+        r#"
+local fight = require("dereth.combat")
+local function act_on(name, p)
+	task.spawn(function()
+		print(name, pawait(p))
+	end)
+end
+commands.add("magic", "", function() task.spawn(function() print("magic", fight.ready_magic()) end) end)
+commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
+commands.add("wand", "", function() act_on("wand", act.use_on({WAND}, {FRIEND})) end)
+"#
+    );
+    let mut run = PluginRun::new();
+    run.load(Package {
+        origin: "casts".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.casts\"\nname = \"Casts\"\nversion = \"1.0.0\"\napi = \"0.7\"\n\n[permissions]\n\"act.interactive\" = \"Casts when typed to.\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), main.into_bytes()),
+        ]
+        .into(),
+    });
+    run.scripted_world(
+        "Tester",
+        vec![
+            ScriptedObject {
+                id: WAND,
+                name: "Wand".into(),
+                obj_type: item_type::CASTER,
+                container: Some(SCRIPTED_PLAYER),
+                locations: Some(0x0100_0000),
+                ..ScriptedObject::default()
+            },
+            ScriptedObject {
+                id: FRIEND,
+                name: "Friend".into(),
+                obj_type: item_type::CREATURE,
+                place: Some((42.2, 33.80002)),
+                ..ScriptedObject::default()
+            },
+        ],
+    );
+    run.advance(0.5);
+    run.type_line("/magic");
+    run.advance(2.0);
+    run
+}
+
+/// The character heard saying a spell's words.
+fn spell_words() -> dereth_client_net::client_session::SessionEvent {
+    dereth_testkit::plugins::ui_event(&dereth_protocol::comms::CommunicationHearSpeech {
+        message: "Malar Cazael".into(),
+        sender_name: "Tester".into(),
+        sender_id: dereth_primitives::ObjectId(dereth_testkit::plugins::SCRIPTED_PLAYER),
+        text_type: dereth_client_model::chat::text_type::SPELLCASTING,
+    })
+}
+
+/// A cast the server refuses once the character has said its words ends twice: with the refusal, and
+/// with no error a second later. The next cast is not sent before that second end, which would
+/// answer it, nor kept waiting for good when none comes; one refused before the words waits for
+/// nothing. A wand's own spell has no words, so the wait follows its refusal all the same.
+fn a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end() {
+    use dereth_protocol::objects::ItemUseDone;
+    use dereth_testkit::plugins::ui_event;
+    /// `MissileOutOfRange`: the target is out of the spell's reach.
+    const OUT_OF_REACH: u32 = 0x0550;
+    let frame = 1.0 / 30.0;
+    let casts = |run: &PluginRun| run.sent().iter().filter(|s| s.starts_with("cast ")).count();
+    let mut run = a_run_that_casts();
+    let refused = |run: &mut PluginRun, ask: &str, words: bool| {
+        run.fail_casts([OUT_OF_REACH]);
+        run.type_line(ask);
+        run.advance(frame);
+        if words {
+            run.server_says(&[spell_words()]);
+        }
+        run.advance(0.2);
+    };
+    // The second end comes: the next cast goes then, and is answered by its own end.
+    refused(&mut run, "/cast", true);
+    let before = casts(&run);
+    run.fail_casts([0x0402]);
+    run.type_line("/cast");
+    run.advance(0.8);
+    assert_eq!(casts(&run), before, "sent before the server was done");
+    run.server_says(&[ui_event(&ItemUseDone { failure_type: 0 })]);
+    run.advance(0.5);
+    assert_eq!(casts(&run), before + 1);
+    // None comes: the next cast goes all the same.
+    refused(&mut run, "/cast", true);
+    let before = casts(&run);
+    run.type_line("/cast");
+    run.advance(1.0);
+    assert_eq!(casts(&run), before);
+    run.advance(2.0);
+    assert_eq!(
+        casts(&run),
+        before + 1,
+        "a second end that never comes holds nothing up for good"
+    );
+    // Refused before the words: nothing more is owed.
+    refused(&mut run, "/cast", false);
+    let before = casts(&run);
+    run.type_line("/cast");
+    run.advance(0.5);
+    assert_eq!(casts(&run), before + 1);
+    assert_eq!(
+        run.console("test.casts"),
+        [
+            "magic\ttrue\tnil",
+            "cast\tfalse\tfailed (0x0550)",
+            "cast\tfalse\tfailed (0x0402)",
+            "cast\tfalse\tfailed (0x0550)",
+            "cast\ttrue\tnil",
+            "cast\tfalse\tfailed (0x0550)",
+            "cast\ttrue\tnil",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    );
+    // A wand's own spell, refused.
+    run.type_line("/wand");
+    run.advance(frame);
+    run.server_says(&[ui_event(&ItemUseDone {
+        failure_type: OUT_OF_REACH,
+    })]);
+    let before = casts(&run);
+    run.type_line("/cast");
+    run.advance(0.05);
+    assert_eq!(casts(&run), before);
+    run.advance(3.0);
+    assert_eq!(casts(&run), before + 1);
+    assert_eq!(
+        run.console("test.casts")[7..],
+        ["wand\tfalse\tfailed (0x0550)", "cast\ttrue\tnil"].map(str::to_owned)
+    );
+    note_asserted("plugins.actions.a-cast-behind-one-refused-after-its-windup-waits-for-the-servers-second-end");
+}
+
+/// A server that refuses a cast says so before it acknowledges it, and the acknowledgement itself
+/// has no error: in words (a transient line) or as an error. A line that comes once the character
+/// has said the spell's words, or that a link was made, is no refusal.
+fn a_cast_the_server_refuses_in_words_fails_with_them() {
+    use dereth_protocol::comms::{CommunicationTransientString, CommunicationWeenieError};
+    use dereth_protocol::objects::ItemUseDone;
+    use dereth_testkit::plugins::ui_event;
+    let mut run = a_run_that_casts();
+    let line = |text: &str| ui_event(&CommunicationTransientString { text: text.into() });
+    let error = |error_type: u32| ui_event(&CommunicationWeenieError { error_type });
+    let done = || ui_event(&ItemUseDone { failure_type: 0 });
+    // Each asked for, and what the server says a frame later, before its own answer comes.
+    for (ask, said) in [
+        ("/cast", vec![vec![line("No spell for them."), done()]]),
+        ("/cast", vec![vec![line("Not on them.")], vec![done()]]),
+        ("/cast", vec![vec![error(0x03FF), done()]]),
+        (
+            "/cast",
+            vec![
+                vec![spell_words()],
+                vec![line("You're exhausted!")],
+                vec![done()],
+            ],
+        ),
+        (
+            "/cast",
+            vec![
+                vec![line("Someone is busy.")],
+                vec![spell_words()],
+                vec![done()],
+            ],
+        ),
+        ("/cast", vec![vec![error(0x04A1)], vec![done()]]),
+        ("/cast", vec![vec![done()]]),
+        ("/wand", vec![vec![line("Not with a wand."), done()]]),
+        ("/wand", vec![vec![done()]]),
+    ] {
+        run.type_line(ask);
+        run.advance(1.0 / 30.0);
+        for events in said {
+            run.server_says(&events);
+        }
+        run.advance(2.0);
+    }
+    assert_eq!(
+        run.console("test.casts"),
+        [
+            "magic\ttrue\tnil",
+            "cast\tfalse\trefused (No spell for them.)",
+            "cast\tfalse\trefused (Not on them.)",
+            "cast\tfalse\trefused (0x03FF)",
+            "cast\ttrue\tnil",
+            "cast\ttrue\tnil",
+            "cast\ttrue\tnil",
+            "cast\ttrue\tnil",
+            "wand\tfalse\trefused (Not with a wand.)",
+            "wand\ttrue\tnil",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    );
+    note_asserted("plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them");
 }
 
 /// The sample plugins that ship with the client, together in a scripted world: each loads, and the
@@ -2740,10 +3014,7 @@ end)
 "#;
     let mut run = PluginRun::new();
     run.load(package("test.provider", provider));
-    run.load(package(
-        "test.caller",
-        &caller.replace("network.dereth.tank", plugin_id("network.dereth.tank")),
-    ));
+    run.load(package("test.caller", caller));
     run.load(read_package(&samples().join("tank")));
     run.scripted_world("Tester", Vec::new());
     run.advance(1.0);
@@ -2751,8 +3022,8 @@ end)
     run.advance(2.0);
     let console = run.console("test.caller");
     // The Tank's refusal names the line of its main.lua that raised it, wherever that line is.
-    let tank_main = std::fs::read_to_string(tank_folder(&samples().join("tank")).join("main.lua"))
-        .expect("the Tank's main.lua");
+    let tank_main =
+        std::fs::read_to_string(samples().join("tank/main.lua")).expect("the Tank's main.lua");
     let refusal_line = tank_main
         .lines()
         .position(|l| l.contains("\"no meta is loaded\""))
@@ -2761,15 +3032,14 @@ end)
     assert_eq!(
         console,
         [
-            "listed\t10".to_owned(),
+            "listed\t9".to_owned(),
             "double\t42\ttest.caller".to_owned(),
             "fail\tfalse\ttest.provider: main.lua:5: no can do".to_owned(),
             "private\tfalse\tnot_allowed".to_owned(),
             "missing\tfalse\tno_service".to_owned(),
             "nobody\tfalse\tno_plugin".to_owned(),
             format!(
-                "tank state\tfalse\t{}: main.lua:{refusal_line}: no meta is loaded",
-                plugin_id("network.dereth.tank")
+                "tank state\tfalse\tnetwork.dereth.tank: main.lua:{refusal_line}: no meta is loaded"
             ),
             "tank setting\ttrue".to_owned(),
             "tank running\tfalse".to_owned(),
@@ -3496,6 +3766,11 @@ fn a_refused_portal_is_learned_and_the_journey_planned_again() {
     note_asserted("plugins.nav.a-refused-portal-is-learned-and-the-journey-planned-again");
 }
 
+fn a_journey_a_creature_stops_says_which_creature() {
+    assert_case("nav", "journey-creature");
+    note_asserted("plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth");
+}
+
 fn a_journey_a_door_stops_says_which_door_and_goes_through_once_it_is_opened() {
     assert_case("nav", "journey-door");
     note_asserted(
@@ -3549,6 +3824,11 @@ fn a_plugin_is_active_only_in_the_parts_of_the_session_it_names() {
 fn a_plugin_picks_a_character_and_retries_a_refused_entry() {
     assert_case("pregame", "auto-login");
     note_asserted("plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry");
+}
+
+fn a_plugins_log_out_can_leave_a_notice_on_the_character_screen() {
+    assert_case("pregame", "logout-notice");
+    note_asserted("plugins.pregame.a-plugins-log-out-can-leave-a-notice-on-the-character-screen");
 }
 
 fn a_world_that_denies_session_control_refuses_a_plugins_entry() {
@@ -3969,6 +4249,51 @@ fn a_budget_case_stops_its_runaway_plugin_at_the_hosts_own_budget() {
             "{c} took {took:?}: its entries ran unhurried"
         );
     }
+}
+
+/// Behaviour: plugins.faults.a-failing-or-runaway-plugin-is-suspended-and-the-client-carries-on
+/// A host takes an entry's time from the plugin's share of the frames after it, 64 of them at most,
+/// and the plugin waits them out. `core/budget` gives a host the frames to stop its plugin three
+/// times all the same, here on a machine that takes an hour over every entry.
+#[test]
+fn the_budget_case_leaves_the_slowest_machine_the_frames_to_suspend_its_plugin() {
+    use dereth_plugin_api::engine::{Limits, VmClock};
+    use dereth_plugin_host::{MemoryStorage, PluginHost, StaticSource};
+    use std::time::Duration;
+
+    /// An hour passes from each reading to the next.
+    #[derive(Debug, Default)]
+    struct AnHourAReading(std::cell::Cell<u32>);
+    impl VmClock for AnHourAReading {
+        fn now(&self) -> Duration {
+            self.0.set(self.0.get() + 1);
+            Duration::from_secs(3600) * self.0.get()
+        }
+    }
+
+    let case = dereth_testkit::conformance::case("core", "budget");
+    let mut config = dereth_testkit::plugins::conformance_config();
+    config.limits.call_budget_ms = Limits::default().call_budget_ms;
+    let mut run = PluginRun::on_host(
+        PluginHost::new(
+            config,
+            Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+            Box::new(StaticSource::default()),
+            Box::new(MemoryStorage::default()),
+        )
+        .with_vm_clock(Box::new(AnHourAReading::default())),
+    );
+    run.load(read_package(&case.dir));
+    run.advance_to(case.seconds);
+    let plugins = run.host().plugins();
+    assert_eq!(plugins.len(), 1);
+    assert_eq!(
+        plugins[0].status,
+        "suspended",
+        "within the case's {} seconds: {:?}",
+        case.seconds,
+        run.host().console("conformance.budget")
+    );
 }
 
 /// Behaviour: plugins.conformance.this-clients-driver-passes-every-profile-it-claims-through-the-runner

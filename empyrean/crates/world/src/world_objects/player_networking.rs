@@ -172,6 +172,18 @@ pub fn player_enter_world(w: &mut World, this: ObjectGuid) {
     // holds becomes what they say, before it is sent itself.
     crate::world_objects::player_migrations::migrate_on_login(w, this);
 
+    // DIVERGE: V-arrival-finds-room, a player whose place is taken is set down beside it, before
+    // its client is told; ACE told the client the saved place and only then found the free one.
+    if let Some(saved) = w.objects.get(this).and_then(|o| o.location()) {
+        let mut spot = saved;
+        crate::world_objects::world_object::adjust_dungeon(w, &mut spot);
+        if let Some(place) = crate::world_objects::player_location::set_aside(w, this, &spot) {
+            if let Some(o) = w.objects.get_mut(this) {
+                o.set_location(Some(place));
+            }
+        }
+    }
+
     // SendSelf will trigger the entrance into portal space
     send_self(w, this);
 
@@ -700,6 +712,10 @@ pub fn broadcast_movement(w: &mut World, this: ObjectGuid, move_to_state: &MoveT
     let movement_event =
         game_message_update_motion::game_message_update_motion(o, &movement_data, numbering);
     enqueue_broadcast(w, this, true, &[movement_event]); // shouldn't need to go to originating player?
+
+    // Not ACE (V-phasing): its new motion as shown, and the one-shot motions it began (an emote, a
+    // wave), go at once to the worlds that show it where it stands.
+    crate::federation::phase::showed(w, this, &movement_data);
 
     // TODO: use real motion / animation system from physics
     //CurrentMotionCommand = movementData.Invalid.State.ForwardCommand;

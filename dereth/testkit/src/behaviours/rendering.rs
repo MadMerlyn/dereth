@@ -594,6 +594,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "rendering.interior.a-room-taken-in-later-draws-what-reaches-into-it",
+        says: "A dungeon room that comes in as the player walks draws the furniture reaching \
+               into it from the rooms held before it, and its own furniture is drawn by those: \
+               a room looks the same walked into as arrived in through a portal. A rock or a \
+               ledge no longer vanishes when the doorway to its own room leaves the view.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-2064-LATER-ROOMS-DRAWN"),
+        station: "dereth-client::gpu::world::dungeon_rooms_held::a_room_walked_into_draws_what_reaches_into_it_as_one_arrived_in_does",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.interior.a-shells-openings-follow-its-detail-level",
         says: "A building's doors and windows are read from each level of detail its shell is \
                drawn at, and only the full-detail shell of every Holtburg building has any: the \
@@ -718,6 +729,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-room-taken-in-on-a-step-is-lit-by-its-own-lights-on-that-frame",
+        says: "A step into a dungeon room that sees rooms the one before did not lights those rooms \
+               by their own fixed lights on the frame that first draws them: the rooms come in \
+               first and the lights are gathered after, as for a player who was there all along.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-LIGHTS-AFTER-ROOMS"),
+        station: "dereth-client::gpu::world::dungeon_rooms_held::a_step_between_rooms_lights_the_rooms_it_takes_in",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.lighting.a-rooms-lights-come-only-from-interior-cells",
         says: "The rooms whose lights reach the player's room are interior rooms only: an entry of \
                its visible list numbered as an outdoor cell, or zero, brings in nothing, not the \
@@ -796,6 +817,18 @@ pub static ROWS: &[Behaviour] = &[
         station: "dereth-client::gpu::rendering::interior_lighting_parity::the_station_matches_the_retail_pair_region_by_region",
         private_oracle: true,
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.lighting.lamps-as-far-away-are-taken-in-the-rooms-own-order",
+        says: "Of two lamps as far from the player's room, the one taken first follows from that \
+               room alone: the rooms it sees are gone through by the remainder of their numbers \
+               over 191, and of those with one remainder the last on its visible list first. So \
+               where they are the last to fit among the lamps that light a room, it is lit the \
+               same whatever way the player came.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-2077-LAMP-ORDER"),
+        station: "dereth-scene::lib::world_scene::imp::lighting::table_tests::a_rooms_visible_table_is_gone_through_by_remainder_and_the_last_put_in_first",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "rendering.lighting.resident-light-pools-and-sunlight-light-the-scene",
@@ -1156,6 +1189,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "rendering.particles.an-emitter-past-its-distance-is-hidden",
+        says: "A particle effect too far away to be shown, such as a far torch or a far snowfall, \
+               is hidden with all its sparks or flakes: none of them hangs still in the air.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PARTICLES-HIDDEN-FAR"),
+        station: "dereth-client::gpu::rendering::particles::an_emitter_past_its_distance_draws_none_of_what_it_has_in_the_air",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.particles.an-emitter-s-particles-take-their-place-among-the-parts",
         says: "Smoke, sparks and other particles are drawn in their place by distance among the \
                creatures' and objects' translucent parts, so a chimney's smoke behind a \
@@ -1173,6 +1215,15 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-P199-PARTICLES"),
         station: "dereth-client::gpu::rendering::unseen_cell_particles::the_villa_courtyard_floor_does_not_show_unseen_basement_particles",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.particles.many-particles-in-view-leave-none-out",
+        says: "However many flakes, sparks or puffs of smoke are in view, all are drawn, the ones \
+               nearest the viewer too: heavy snowfall is as thick around the viewer as farther off.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PARTICLES-ALL-DRAWN"),
+        station: "dereth-client::gpu::rendering::particles::a_snowfall_of_more_flakes_than_an_alpha_list_holds_is_drawn_whole",
         tier: Tier::Gpu,
     },
     behaviour! {
@@ -1381,6 +1432,17 @@ pub static ROWS: &[Behaviour] = &[
         since: TOOLING,
         evidence: Evidence::Private("AC-EVID-STATIC-DEFAULT-ANIM-BAKE"),
         station: "dereth-scene::lib::world_scene::imp::animated_scenery::a_static_with_no_default_animation_or_script_stays_in_the_bake_and_is_not_live",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "rendering.scenery.a-scaled-trees-crown-stands-at-its-setups-height",
+        says: "The tall jungle tree's crown is set 19.35 metres up its trunk whatever size the \
+               tree is grown at: the sizes scenery gives a tree, a bush or a rock are its \
+               pieces', not their distances from its foot, so the tree at four fifths of its \
+               size stands over 3.8 metres taller than four fifths of the whole tree.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCALED-SCENERY-PARTS"),
+        station: "dereth-scene::lib::world_scene::imp::part_scale::a_scaled_trees_crown_stands_at_its_setups_height",
         tier: Tier::Dat,
     },
     behaviour! {
@@ -1702,6 +1764,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.translucency.a-see-through-object-stays-so-until-it-is-described-afresh",
+        says: "A creature or object the server sends as see-through stays so when the server sends \
+               it again or changes how it is dressed, and only a fresh description of the object \
+               changes it, back to solid if that names none.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYSDESC-TRANSLUCENCY"),
+        station: "dereth-client-runtime::lib::world_objects::tests::a_see_through_object_stays_so_until_it_is_described_afresh",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "rendering.translucency.an-object-is-drawn-as-see-through-as-its-description-says",
         says: "An object the server describes as partly see-through is drawn that see-through \
                from the moment it appears, every part of it, and no fade it plays later makes \
@@ -1733,6 +1805,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.translucency.the-camera-never-draws-the-body-more-solid-than-the-server-made-it",
+        says: "When the server makes the player see-through, the body fades further as the camera \
+               closes in on it but never becomes more solid than the server made it, and pulling \
+               the camera back out returns it to the server's amount rather than to solid.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYSDESC-TRANSLUCENCY-FLOOR"),
+        station: "dereth-client-runtime::lib::world_objects::tests::the_cameras_body_fade_starts_and_ends_at_the_translucency_the_server_gave_the_player",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "rendering.ui-sampler.blits-and-fills-bind-the-sampler-the-material-selects",
         says: "Each interface picture is sampled the way its own material asks: a picture drawn at \
                its own size is sampled by nearest texel, a stretched one is smoothed, flat fills \
@@ -1761,6 +1843,49 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-O443-UI-SAMPLER"),
         station: "dereth-client::gpu::rendering::ui_texture_addressing::the_material_refines_each_axis_against_its_own_repeat_count",
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.a-wider-window-is-as-tall-as-the-usual-one-and-shows-more-to-the-sides",
+        says: "A window wider than 16:9 shows the world as tall as a 16:9 window of the same height does \
+               at the same Field of View, and more of it to the left and right.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-HEIGHT"),
+        station: "dereth-render-cpu::lib::camera::tests::a_wider_window_is_as_tall_as_a_16_9_one_and_shows_more_to_the_sides",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.any-other-window-is-drawn-as-the-setting-has-it",
+        says: "A window no wider than 16:9 shows the world exactly as the Field of View setting has it, \
+               whatever panels are open beside or below the view.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-NORMAL"),
+        station: "dereth-render-cpu::lib::camera::tests::a_window_no_wider_than_16_9_is_projected_as_it_always_was",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.nothing-is-missing-from-the-sides",
+        says: "The middle of a 32:9 picture is the 16:9 picture, and at its sides stands everything a \
+               camera turned to look there sees: the town outdoors, the rooms and the world seen \
+               through a house's doorway and windows, and the rooms beyond a dungeon's doorways, in \
+               the classic look and in the remaster.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-SIDES"),
+        station: "dereth-client::gpu::rendering::ultrawide_view::an_ultrawide_view_is_the_16_9_view_with_everything_that_stands_at_its_sides",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.the-view-has-a-widest-angle",
+        says: "An ultrawide view opens to at most 130 degrees across, so the edges of a very wide screen \
+               are not stretched without end, and it is never less tall than the Field of View \
+               setting alone has it.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-LIMIT"),
+        station: "dereth-render-cpu::lib::camera::tests::an_ultrawide_view_opens_to_130_degrees_across_and_is_never_less_tall_than_the_setting",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "rendering.viewport.the-scene-renders-inside-the-world-view-rectangle",

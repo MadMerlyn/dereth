@@ -14,11 +14,14 @@
 //! [`MemShard::fail_writes_of`] and [`MemShard::fail_reads_of`] inject failures for tests.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::collation::{self, CollationKey};
 use crate::error::StoreError;
 use crate::models::shard as db;
 use crate::models::shard::{Biota, Character};
+use crate::server_state::{ServerState, ServerStateChange};
 use crate::shard_config_database::ShardConfigDatabase;
 use crate::shard_database::{BiotaQuery, CharacterQuery, PopulatedCollectionFlags, ShardDatabase};
 
@@ -30,6 +33,8 @@ fn coll_key(s: &str) -> CollationKey {
 /// What a batch changed, to put back on rollback.
 #[derive(Debug, Default)]
 struct Batch {
+    one_time_drops: HashSet<u32>,
+    server: ServerState,
     /// Each biota the batch touched, as it was before (`None`: it did not exist).
     biotas: BTreeMap<u32, Option<Biota>>,
     /// Each character the batch touched, as it was before.
@@ -43,6 +48,8 @@ struct Batch {
 
 #[derive(Debug, Clone, Default)]
 struct State {
+    one_time_drops: HashSet<u32>,
+    server: ServerState,
     biotas: BTreeMap<u32, Biota>,
     characters: BTreeMap<u32, Character>,
     /// The last surrogate id handed out per table (AUTOINCREMENT: never reused).
@@ -59,6 +66,7 @@ pub struct MemShard {
     state: State,
     batch: Option<Batch>,
     fail_commits: u32,
+    disk_full: Arc<AtomicBool>,
     fail_writes: HashSet<u32>,
     fail_reads: HashSet<u32>,
 }
@@ -73,6 +81,13 @@ impl MemShard {
     /// Makes the next `n` batch commits fail (the batch is rolled back).
     pub fn fail_next_commits(&mut self, n: u32) {
         self.fail_commits = n;
+    }
+
+    /// The disk under the store, for a test to fill and empty: while this is true, a batch commit
+    /// fails for want of room (the batch is rolled back).
+    #[must_use]
+    pub fn disk_full(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.disk_full)
     }
 
     /// Makes every write of biota `id` fail with a constraint error (until cleared).
@@ -622,6 +637,8 @@ impl ShardDatabase for MemShard {
     fn begin_batch(&mut self) -> Result<(), StoreError> {
         let s = &self.state;
         self.batch = Some(Batch {
+            one_time_drops: s.one_time_drops.clone(),
+            server: s.server.clone(),
             biotas: BTreeMap::new(),
             characters: BTreeMap::new(),
             sequences: s.sequences.clone(),
@@ -638,6 +655,13 @@ impl ShardDatabase for MemShard {
             self.fail_commits -= 1;
             self.rollback_batch();
             return Err(StoreError::Injected("commit_batch"));
+        }
+        if self.disk_full.load(Ordering::SeqCst) {
+            self.rollback_batch();
+            return Err(StoreError::BatchAbandoned {
+                cause: "the disk is full".into(),
+                disk_full: true,
+            });
         }
         self.batch = None;
         Ok(())
@@ -659,10 +683,55 @@ impl ShardDatabase for MemShard {
             };
         }
         s.sequences = b.sequences;
+        s.one_time_drops = b.one_time_drops;
+        s.server = b.server;
         s.config_bool = b.config_bool;
         s.config_long = b.config_long;
         s.config_double = b.config_double;
         s.config_string = b.config_string;
+    }
+
+    fn server_state(&mut self) -> Result<ServerState, StoreError> {
+        Ok(self.state.server.clone())
+    }
+
+    fn change_server_state(&mut self, change: &ServerStateChange) -> Result<(), StoreError> {
+        // A change made alone is its own commit.
+        if self.batch.is_none() && self.disk_full.load(Ordering::SeqCst) {
+            return Err(StoreError::Injected("change_server_state"));
+        }
+        let s = &mut self.state.server;
+        match change {
+            ServerStateChange::Quest(q, claim) => {
+                s.quests.retain(|x| x.name != q.name);
+                s.quests.push(q.clone());
+                if let Some(c) = claim {
+                    s.claims
+                        .retain(|x| x.name != c.name || x.character != c.character);
+                    s.claims.push(c.clone());
+                }
+            }
+            ServerStateChange::Unclaim(q, character) => {
+                s.quests.retain(|x| x.name != q.name);
+                s.quests.push(q.clone());
+                s.claims
+                    .retain(|x| x.name != q.name || x.character != *character);
+            }
+            ServerStateChange::ForgetQuest(name) => {
+                s.quests.retain(|x| x.name != *name);
+                s.claims.retain(|x| x.name != *name);
+            }
+            ServerStateChange::Event(e) => {
+                s.events.retain(|x| x.name != e.name);
+                s.events.push(e.clone());
+            }
+            ServerStateChange::ForgetEvent(name) => s.events.retain(|x| x.name != *name),
+        }
+        Ok(())
+    }
+
+    fn claim_one_time_drop(&mut self, class: u32) -> Result<bool, StoreError> {
+        Ok(self.state.one_time_drops.insert(class))
     }
 
     fn delete_character(&mut self, id: u32) -> Result<(), StoreError> {

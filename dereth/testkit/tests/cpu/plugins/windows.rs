@@ -8,7 +8,7 @@ use dereth_plugin_api::Value;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
-    plugin_id, read_package, ui_event, PluginRun, ScriptedDoor, ScriptedObject, ScriptedPregame,
+    read_package, ui_event, PluginRun, ScriptedDoor, ScriptedObject, ScriptedPregame,
     SCRIPTED_PLAYER,
 };
 
@@ -57,7 +57,7 @@ fn allow_all(run: &mut PluginRun) {
 fn select(run: &mut PluginRun, plugin: &str, node: &str, row: i64) {
     run.host()
         .ui_input(
-            plugin_id(plugin),
+            plugin,
             if plugin == TANK { "editor" } else { "main" },
             dereth_plugin_host::UiInput::Select {
                 node: node.into(),
@@ -1143,33 +1143,29 @@ fn the_tanks_window_sets_every_setting_edits_the_monster_list_and_hunts() {
     select(&mut run, TANK, "all", i64::try_from(row).expect("small"));
     run.click(TANK, "editor.all_default");
     assert!(node_line(&run.ui_dump(), "all").contains(r#"["TiredAttackPower","10"]"#));
-    // MadTank has the monster list in a window of its own, tested in its repository.
-    if std::env::var_os("DERETH_TEST_TANK_ID").is_none() {
-        // A monster row saved, then removed.
-        run.set(TANK, "editor.monster_name", Value::from("Drudge Skulker"));
-        run.set(TANK, "editor.monster_priority", Value::Int(3));
-        run.set(TANK, "editor.monster_damage", Value::from("fire"));
-        run.set(TANK, "editor.monster_debuff:imperil", Value::Bool(true));
-        run.click(TANK, "editor.monster_save");
-        let from = run.printed().len();
-        run.type_line("/tank monsters");
-        assert!(
-            run.printed()[from..]
-                .iter()
-                .any(|l| l
-                    == "[Tank] Drudge Skulker: priority 3, attack, damage fire, debuffs imperil"),
-            "{:?}",
-            run.printed()
-        );
-        assert!(
-            node_line(&run.ui_dump(), "monsters")
-                .contains(r#"["Drudge Skulker",3,"attack","fire","","imperil","none","pauto"]"#),
-            "{}",
-            run.ui_dump()
-        );
-        run.click(TANK, "editor.monster_remove");
-        assert!(!node_line(&run.ui_dump(), "monsters").contains("Drudge Skulker"));
-    }
+    // A monster row saved, then removed.
+    run.set(TANK, "editor.monster_name", Value::from("Drudge Skulker"));
+    run.set(TANK, "editor.monster_priority", Value::Int(3));
+    run.set(TANK, "editor.monster_damage", Value::from("fire"));
+    run.set(TANK, "editor.monster_debuff:imperil", Value::Bool(true));
+    run.click(TANK, "editor.monster_save");
+    let from = run.printed().len();
+    run.type_line("/tank monsters");
+    assert!(
+        run.printed()[from..]
+            .iter()
+            .any(|l| l == "[Tank] Drudge Skulker: priority 3, attack, damage fire, debuffs imperil"),
+        "{:?}",
+        run.printed()
+    );
+    assert!(
+        node_line(&run.ui_dump(), "monsters")
+            .contains(r#"["Drudge Skulker",3,"attack","fire","","imperil","none","pauto"]"#),
+        "{}",
+        run.ui_dump()
+    );
+    run.click(TANK, "editor.monster_remove");
+    assert!(!node_line(&run.ui_dump(), "monsters").contains("Drudge Skulker"));
     // A typed destination survives the rebuild when changing configuration. The named
     // empty choices on the Hunt page clear the underlying setting.
     run.set(TANK, "main.hunt_at", Value::from("42.3N 33.8E"));

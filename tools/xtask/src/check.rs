@@ -20,9 +20,15 @@
 //!
 //! The changed crates are linted and tested. Their reverse dependents (every workspace crate that
 //! depends on one of them, directly or not) are linted too -- clippy is a type check, so a caller
-//! broken by the change fails here -- but not tested: their tests are `ci tier0`'s. A change to a
-//! workspace-level file (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `.cargo/config.toml`) lints
-//! every crate for the same reason.
+//! broken by the change fails here -- but not tested: their tests are `ci tier0`'s. Clippy takes in
+//! the tests that need the game data too, which it only reads. A change to a workspace-level file
+//! (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `.cargo/config.toml`) lints every crate for the
+//! same reason.
+//!
+//! A crate's tests behind a feature of its own run too when they need no game data, graphics
+//! device or server: [`TEST_FEATURES`] names those features. What the run did not check is said
+//! after the table, and fails nothing: a changed crate with test targets none of whose tests ran,
+//! and a base that is `HEAD` itself, with which nothing can differ.
 //!
 //! A few tests check one crate's files against another's: [`WATCHERS`] names them, and a change
 //! to a crate or file one watches runs that one's tests too, though its own crate is only a
@@ -56,6 +62,8 @@ use std::process::Command;
 use crate::game::Game;
 use crate::util::{print_table, run, workspace_root, Outcome, Profile, Report};
 
+mod counted;
+
 /// The long-lived branches work is made from, each tried as a local branch and on `origin` when
 /// neither `--base` nor `$XTASK_BASE` names the base.
 const BASE_BRANCHES: &[&str] = &["main", "landed"];
@@ -71,6 +79,23 @@ const LAUNCHER: &str = "launcher";
 
 /// The browser's target.
 const BROWSER_TARGET: &str = "wasm32-unknown-unknown";
+
+/// The features that hold tests of their crate which need no game data, graphics device or server,
+/// each with the crate. They are off by default, so `cargo test -p <crate>` leaves the tests out
+/// without a word.
+const TEST_FEATURES: &[(&str, &str)] = &[
+    ("auberean-dat", "test-support"),
+    ("dereth-client-contract", "fidelity"),
+    ("dereth-client-runtime", "fidelity"),
+    ("dereth-horizon", "fidelity"),
+    ("dereth-physics", "trace"),
+    ("dereth-render", "remaster"),
+    ("dereth-scene", "remaster"),
+    ("dereth-server-updater", "testing"),
+    ("dereth-server-websocket", "endpoint"),
+    ("empyrean-store", "real-sqlite"),
+    ("yalain-store", "sqlite"),
+];
 
 /// Workspace-root files that change how every crate builds or lints.
 const WORKSPACE_FILES: &[&str] = &[
@@ -386,14 +411,53 @@ fn base_ref(dir: &Path, explicit: Option<&str>) -> Result<Base, Vec<String>> {
 }
 
 /// The workspace crates: name, directory (normalised), each one's workspace dependencies (all of
-/// them, and those its build takes in: not its tests' alone), and the crates with a `retail-dats`
-/// or a `retail-corpus` feature.
+/// them, and those its build takes in: not its tests' alone), and the crates with each of the
+/// features that switch a tier of data tests on.
 struct Workspace {
     dirs: Vec<(String, String)>,
     deps: BTreeMap<String, BTreeSet<String>>,
     build_deps: BTreeMap<String, BTreeSet<String>>,
+    tiers: DataTiers,
+    test_targets: BTreeMap<String, Vec<TestTarget>>,
+}
+
+/// A test target of a crate's manifest, and the features it needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TestTarget {
+    name: String,
+    features: Vec<String>,
+}
+
+/// The test targets of a package of `cargo metadata`.
+fn test_targets(package: &serde_json::Value) -> Vec<TestTarget> {
+    let words = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|w| w.as_str().map(str::to_owned))
+            .collect()
+    };
+    package["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| words(&t["kind"]).iter().any(|k| k == "test"))
+        .map(|t| TestTarget {
+            name: t["name"].as_str().unwrap_or_default().to_owned(),
+            features: words(&t["required-features"]),
+        })
+        .collect()
+}
+
+/// The crates that have each feature that switches a tier of data tests on.
+#[derive(Default)]
+struct DataTiers {
+    /// `retail-dats`: the tests that read the retail dats.
     retail_dats: BTreeSet<String>,
+    /// `retail-corpus`: those that read Asheron's Call 2's recorded sessions.
     retail_corpus: BTreeSet<String>,
+    /// `real-content`: the server's, which read the retail dats and its world.
+    real_content: BTreeSet<String>,
 }
 
 fn workspace(ws: &Path) -> Result<Workspace, String> {
@@ -418,8 +482,8 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
         .collect();
     let mut name_of = BTreeMap::new();
     let mut dirs = Vec::new();
-    let mut retail_dats = BTreeSet::new();
-    let mut retail_corpus = BTreeSet::new();
+    let mut tiers = DataTiers::default();
+    let mut targets = BTreeMap::new();
     for p in meta["packages"]
         .as_array()
         .ok_or("cargo metadata: no packages")?
@@ -435,11 +499,15 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
             continue;
         }
         name_of.insert(id.to_owned(), name.to_owned());
-        if p["features"].get("retail-dats").is_some() {
-            retail_dats.insert(name.to_owned());
-        }
-        if p["features"].get("retail-corpus").is_some() {
-            retail_corpus.insert(name.to_owned());
+        targets.insert(name.to_owned(), test_targets(p));
+        for (feature, crates) in [
+            ("retail-dats", &mut tiers.retail_dats),
+            ("retail-corpus", &mut tiers.retail_corpus),
+            ("real-content", &mut tiers.real_content),
+        ] {
+            if p["features"].get(feature).is_some() {
+                crates.insert(name.to_owned());
+            }
         }
         let dir = Path::new(manifest)
             .parent()
@@ -468,8 +536,8 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
         dirs,
         deps,
         build_deps,
-        retail_dats,
-        retail_corpus,
+        tiers,
+        test_targets: targets,
     })
 }
 
@@ -611,24 +679,89 @@ fn package_args(names: &BTreeSet<String>) -> Vec<&str> {
     names.iter().flat_map(|n| ["-p", n.as_str()]).collect()
 }
 
-/// Clippy's arguments for `linted`: every target, with `retail-dats` on when one of them has the
-/// feature (cargo turns it on in each selected crate that has it, and refuses it when none does),
-/// so the tests that read the retail dats are linted too; likewise `retail-corpus`, the tier switch
-/// of Asheron's Call 2's recorded sessions.
-fn clippy_args<'a>(
-    linted: &'a BTreeSet<String>,
-    retail_dats: &BTreeSet<String>,
-    retail_corpus: &BTreeSet<String>,
+/// The [`TEST_FEATURES`] of `crates`, as cargo names one crate's feature.
+fn test_features(crates: &BTreeSet<String>) -> Vec<String> {
+    TEST_FEATURES
+        .iter()
+        .filter(|(krate, _)| crates.contains(*krate))
+        .map(|(krate, feature)| format!("{krate}/{feature}"))
+        .collect()
+}
+
+/// `cargo test`'s arguments for `tested`, with `features` on ([`test_features`]).
+fn test_args<'a>(
+    profile: Profile,
+    tested: &'a BTreeSet<String>,
+    features: &'a str,
 ) -> Vec<&'a str> {
+    let mut argv = profile.cargo_args().to_vec();
+    if !features.is_empty() {
+        argv.extend(["--features", features]);
+    }
+    argv.extend(package_args(tested));
+    argv
+}
+
+/// A line for each of `tested` that has test targets and none of whose tests `ran`, naming the
+/// targets and the features they need.
+fn nothing_ran(
+    tested: &BTreeSet<String>,
+    targets: &BTreeMap<String, Vec<TestTarget>>,
+    ran: &BTreeMap<String, u64>,
+) -> Vec<String> {
+    let none = |krate: &&String| ran.get(*krate).is_none_or(|n| *n == 0);
+    tested
+        .iter()
+        .filter(none)
+        .filter_map(|krate| Some((krate, targets.get(krate)?)))
+        .filter(|(_, targets)| !targets.is_empty())
+        .map(|(krate, targets)| {
+            let targets: Vec<String> = targets
+                .iter()
+                .map(|t| match t.features.as_slice() {
+                    [] => t.name.clone(),
+                    needs => format!("{} (needs {})", t.name, needs.join(", ")),
+                })
+                .collect();
+            format!(
+                "0 tests ran in {krate}, which has test targets: {}",
+                targets.join(", ")
+            )
+        })
+        .collect()
+}
+
+/// The line for a base nothing differs from: `itself` when it is `HEAD`'s own commit.
+fn nothing_changed(base: &str, itself: bool) -> String {
+    if itself {
+        format!("0 files changed: compared with itself ({base} is the commit checked out)")
+    } else {
+        format!("0 files changed since {base}")
+    }
+}
+
+/// The features clippy turns on, so that the data tests are linted too: they only select targets,
+/// so nothing needs the data. Each is on in every linted crate that has it (cargo refuses a feature
+/// no selected crate has). The [`TEST_FEATURES`] are on with them.
+fn clippy_features(linted: &BTreeSet<String>, tiers: &DataTiers) -> String {
+    [
+        ("retail-dats", &tiers.retail_dats),
+        ("retail-corpus", &tiers.retail_corpus),
+        ("real-content", &tiers.real_content),
+    ]
+    .into_iter()
+    .filter(|(_, crates)| !linted.is_disjoint(crates))
+    .map(|(feature, _)| feature.to_owned())
+    .chain(test_features(linted))
+    .collect::<Vec<_>>()
+    .join(",")
+}
+
+/// Clippy's arguments for `linted`: every target, with `features` on ([`clippy_features`]).
+fn clippy_args<'a>(linted: &'a BTreeSet<String>, features: &'a str) -> Vec<&'a str> {
     let mut argv = vec!["clippy", "--all-targets", "--no-deps"];
-    match (
-        !linted.is_disjoint(retail_dats),
-        !linted.is_disjoint(retail_corpus),
-    ) {
-        (true, true) => argv.extend(["--features", "retail-dats,retail-corpus"]),
-        (true, false) => argv.extend(["--features", "retail-dats"]),
-        (false, true) => argv.extend(["--features", "retail-corpus"]),
-        (false, false) => {}
+    if !features.is_empty() {
+        argv.extend(["--features", features]);
     }
     argv.extend(package_args(linted));
     argv.extend(["--", "-D", "warnings"]);
@@ -807,6 +940,8 @@ pub fn check(args: &[String]) -> i32 {
     let named = packages(args);
     let mut relative: Vec<String> = Vec::new();
     let mut workspace_file = false;
+    // What this run did not check, said after the table.
+    let mut unchecked: Vec<String> = Vec::new();
     // The crates the change made or reached, as the launcher app takes them in.
     let reached: BTreeSet<String>;
     let (tested, linted) = if named.is_empty() {
@@ -851,6 +986,10 @@ pub fn check(args: &[String]) -> i32 {
                  after a fold, so the two trees are compared)",
                 files.len()
             ),
+        }
+        if files.is_empty() {
+            let commit = |r: &str| git(&ws, &["rev-parse", &format!("{r}^{{commit}}")]);
+            unchecked.push(nothing_changed(&base, commit(&base) == commit("HEAD")));
         }
         let ws_dir = norm(&ws.to_string_lossy());
         relative = files
@@ -930,7 +1069,8 @@ pub fn check(args: &[String]) -> i32 {
 
     let mut reports = Vec::new();
     if !linted.is_empty() {
-        let argv = clippy_args(&linted, &meta.retail_dats, &meta.retail_corpus);
+        let features = clippy_features(&linted, &meta.tiers);
+        let argv = clippy_args(&linted, &features);
         reports.push(step(
             "cargo clippy -D warnings",
             run(&ws, "cargo", &argv),
@@ -938,24 +1078,36 @@ pub fn check(args: &[String]) -> i32 {
         ));
     }
     if !tested.is_empty() {
-        let mut argv = vec!["test"];
-        argv.extend_from_slice(profile.cargo_args());
-        argv.extend(package_args(&tested));
+        let features = test_features(&tested).join(",");
+        let argv = test_args(profile, &tested, &features);
+        let done = counted::run(&ws, &argv, &meta.dirs);
+        // A failure ends the run before the crates after it, and is reported as one.
+        if done.ok {
+            unchecked.extend(nothing_ran(&tested, &meta.test_targets, &done.ran));
+        }
         reports.push(step(
             "cargo test",
-            run(&ws, "cargo", &argv),
-            format!("{} crate(s), no data", tested.len()),
+            done.ok,
+            format!(
+                "{} crate(s), {} test(s), no data",
+                tested.len(),
+                done.ran.values().sum::<u64>()
+            ),
         ));
     }
     for w in &watchers {
         let rest = w.test_args();
-        let mut argv = vec!["test"];
-        argv.extend_from_slice(profile.cargo_args());
+        let mut argv = profile.cargo_args().to_vec();
         argv.extend(rest.iter().map(String::as_str));
+        let done = counted::run(&ws, &argv, &meta.dirs);
+        let ran: u64 = done.ran.values().sum();
+        if done.ok && ran == 0 {
+            unchecked.push(format!("0 tests ran of {}'s {}::", w.package, w.module));
+        }
         reports.push(step(
             format!("cargo test {} {}::", w.package, w.module),
-            run(&ws, "cargo", &argv),
-            "what it checks changed",
+            done.ok,
+            format!("{ran} test(s); what it checks changed"),
         ));
     }
     if !browser.is_empty() {
@@ -987,6 +1139,12 @@ pub fn check(args: &[String]) -> i32 {
         );
         for c in &gpu {
             println!("    {c}");
+        }
+    }
+    if !unchecked.is_empty() {
+        println!();
+        for line in &unchecked {
+            println!("  {line}");
         }
     }
     code
@@ -1187,10 +1345,14 @@ mod tests {
         let set = |names: &[&str]| -> BTreeSet<String> {
             names.iter().map(|s| (*s).to_owned()).collect()
         };
-        let with = set(&["dereth-client", "dereth-scene"]);
+        let mut tiers = DataTiers {
+            retail_dats: set(&["dereth-client", "dereth-scene"]),
+            ..DataTiers::default()
+        };
         let linted = set(&["dereth-client", "dereth-primitives"]);
+        let features = clippy_features(&linted, &tiers);
         assert_eq!(
-            clippy_args(&linted, &with, &set(&[])),
+            clippy_args(&linted, &features),
             [
                 "clippy",
                 "--all-targets",
@@ -1207,10 +1369,135 @@ mod tests {
             ]
         );
         let without = set(&["dereth-primitives"]);
-        assert!(!clippy_args(&without, &with, &set(&[])).contains(&"--features"));
-        let corpus = set(&["dereth-client"]);
-        assert!(clippy_args(&linted, &with, &corpus).contains(&"retail-dats,retail-corpus"));
-        assert!(clippy_args(&linted, &set(&[]), &corpus).contains(&"retail-corpus"));
+        let features = clippy_features(&without, &tiers);
+        assert!(!clippy_args(&without, &features).contains(&"--features"));
+        tiers.retail_corpus = set(&["dereth-client"]);
+        assert_eq!(
+            clippy_features(&linted, &tiers),
+            "retail-dats,retail-corpus"
+        );
+        tiers.retail_dats = set(&[]);
+        assert_eq!(clippy_features(&linted, &tiers), "retail-corpus");
+    }
+
+    /// **Clippy lints the server's data tests**, also when the crate that has them only depends on
+    /// a changed one.
+    #[test]
+    fn clippy_turns_real_content_on_when_a_linted_crate_has_it() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let tiers = DataTiers {
+            retail_dats: set(&["dereth-client"]),
+            real_content: set(&["empyrean-command", "empyrean-world"]),
+            ..DataTiers::default()
+        };
+        let features = |linted: &[&str]| clippy_features(&set(linted), &tiers);
+        assert_eq!(
+            features(&["dereth-rules", "empyrean-command"]),
+            "real-content"
+        );
+        assert_eq!(
+            features(&["dereth-client", "empyrean-world"]),
+            "retail-dats,real-content"
+        );
+        assert_eq!(features(&["dereth-client"]), "retail-dats");
+    }
+
+    /// **A changed crate's tests behind a feature run and are linted**, the feature on in that crate
+    /// alone; a run over crates without one names no feature.
+    #[test]
+    fn a_crates_tests_behind_a_feature_are_run_and_linted() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let tested = set(&["dereth-rules", "dereth-scene", "yalain-store"]);
+        let features = test_features(&tested).join(",");
+        assert_eq!(features, "dereth-scene/remaster,yalain-store/sqlite");
+        let argv = test_args(Profile::Dev, &tested, &features);
+        assert_eq!(
+            argv[argv.len() - 8..],
+            [
+                "--features",
+                "dereth-scene/remaster,yalain-store/sqlite",
+                "-p",
+                "dereth-rules",
+                "-p",
+                "dereth-scene",
+                "-p",
+                "yalain-store"
+            ]
+        );
+        assert!(!test_args(Profile::Dev, &set(&["dereth-rules"]), "").contains(&"--features"));
+        let tiers = DataTiers {
+            retail_dats: set(&["dereth-scene"]),
+            ..DataTiers::default()
+        };
+        assert_eq!(
+            clippy_features(&tested, &tiers),
+            "retail-dats,dereth-scene/remaster,yalain-store/sqlite"
+        );
+    }
+
+    /// **Every feature named for its tests is one its crate has**, so a rename can't fail every
+    /// check of the crate.
+    #[test]
+    fn every_test_feature_is_one_its_crate_has() {
+        let meta = Command::new("cargo")
+            .args(["metadata", "--no-deps", "--format-version", "1"])
+            .current_dir(workspace_root())
+            .output()
+            .expect("cargo metadata");
+        let meta: serde_json::Value = serde_json::from_slice(&meta.stdout).expect("json");
+        let packages = meta["packages"].as_array().expect("packages");
+        for (krate, feature) in TEST_FEATURES {
+            let has = packages
+                .iter()
+                .any(|p| p["name"] == *krate && p["features"].get(feature).is_some());
+            assert!(has, "{krate} has the feature {feature}");
+        }
+    }
+
+    /// **A changed crate with test targets none of whose tests ran is named**, with what its
+    /// targets need; one with tests that ran, or with no test target, is not.
+    #[test]
+    fn a_crate_with_test_targets_and_no_test_run_is_named() {
+        let targets = |list: serde_json::Value| test_targets(&serde_json::json!({"targets": list}));
+        let by_crate = BTreeMap::from([
+            (
+                "gated".to_owned(),
+                targets(serde_json::json!([
+                    {"name": "gated", "kind": ["lib"]},
+                    {"name": "cpu", "kind": ["test"], "required-features": ["sqlite"]},
+                    {"name": "all", "kind": ["test"]},
+                ])),
+            ),
+            (
+                "ran".to_owned(),
+                targets(serde_json::json!([{"name": "cpu", "kind": ["test"]}])),
+            ),
+            (
+                "bare".to_owned(),
+                targets(serde_json::json!([{"name": "bare", "kind": ["lib"]}])),
+            ),
+        ]);
+        let tested: BTreeSet<String> = by_crate.keys().cloned().collect();
+        let ran = BTreeMap::from([("ran".to_owned(), 4), ("gated".to_owned(), 0)]);
+        assert_eq!(
+            nothing_ran(&tested, &by_crate, &ran),
+            ["0 tests ran in gated, which has test targets: cpu (needs sqlite), all"]
+        );
+        assert_eq!(nothing_ran(&tested, &by_crate, &BTreeMap::new()).len(), 2);
+    }
+
+    /// **A base that is the commit checked out is said to be itself.**
+    #[test]
+    fn a_base_nothing_differs_from_is_said_to_be_the_branch_itself_when_it_is() {
+        assert_eq!(
+            nothing_changed("origin/x", true),
+            "0 files changed: compared with itself (origin/x is the commit checked out)"
+        );
+        assert_eq!(nothing_changed("main", false), "0 files changed since main");
     }
 
     /// **A change to the world database's crate or to Athenaeum's format reference tests the

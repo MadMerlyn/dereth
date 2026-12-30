@@ -94,9 +94,9 @@ starting another fails the one running with `replaced`.
 | `nav.move_along(points [, { range, on_point }])` | having come within `range` meters on the ground (default 2) of each point in turn; answers `{ points, distance }` (how many, and how far from the last) | `stuck` (no nearer the next point for 6 s), `door_shut: …` (as a journey's: see below), `no_position`, `interrupted`, `stopped`, `replaced` |
 | `nav.follow(object, range)` | never: it keeps within about `range` (default 3) of the object, as [following](#following) says | `lost` (the object out of sight for 3 s), `interrupted`, `stopped`, `replaced` |
 | `nav.face(heading [, { at_once }])` | facing within 5° of the heading; with `at_once`, the frame it is asked, the heading set exactly | `timeout` (3 s), `interrupted`, `stopped`, `replaced` |
-| `nav.jump{ ms, heading, walk, direction }` | a frame after the leap; answers `{ held, heading }` (`held`: the milliseconds charged) | `timeout` (3 s to face the heading), `interrupted`, `stopped`, `replaced` |
+| `nav.jump{ ms, heading, walk, direction }` | a frame after the leap; answers `{ held, heading }` (`held`: the milliseconds charged) | `timeout` (3 s to face the heading), `hidden` (the character not shown for 30 s), `interrupted`, `stopped`, `replaced` |
 | `nav.sit()` | stays pending while seated in peace mode | `interrupted`, `in_combat`, `stopped`, `replaced` |
-| `nav.motion(kind, ms [, { walk }])` | once the control has been held `ms`, or with no `ms` once `nav.release(kind)` lets it go; answers `{ held }` | `interrupted`, `stopped`, `replaced` |
+| `nav.motion(kind, ms [, { walk }])` | once the control has been held `ms`, or with no `ms` once `nav.release(kind)` lets it go; answers `{ held }` | `hidden` (with `ms`: the character not shown for 30 s), `interrupted`, `stopped`, `replaced` |
 | `nav.autorun(on)` | at once | |
 
 **A turn at once** (`nav.face(heading, { at_once = true })`) sets the heading on the spot,
@@ -224,6 +224,10 @@ own movement under any interface, the way a player holds them:
   until they let it go; the plugin's
   `nav.face` meanwhile turns the character as it moves, and leaves the control held (any other
   movement of its own replaces the motion).
+- After a teleport the server keeps the character hidden until the client's portal
+  screen ends, which can be seconds after `session.portal_exit`, and it can't walk, turn or jump until
+  then. A `nav.jump`, or a `nav.motion` with `ms`, asked for meanwhile presses its controls once the
+  character is shown again, and fails with `hidden` if that takes more than 30 s.
 
 Whatever the host holds for a movement it lets go of when the movement ends, however it ends:
 finished, failed, replaced, stopped, interrupted by the player or the server, or the plugin's
@@ -299,6 +303,8 @@ fails `no_path` (nothing known reaches the target), `no_target`, `no_route` (a w
 `door_shut: <door> is locked, the server says` or `door_shut: <door> did not open after 4 uses` (a
 door on the way would not open and no walk goes round it; the last `door` leg names it too, and the
 failure carries the door: see [A shut door](#a-shut-door)),
+`blocked: <creature>` (a creature stands on every way the walk found, or on the only one: see
+[A creature in the way](#a-creature-in-the-way)),
 `refused: …` (a portal on the only way refuses the character, saying why: a level it needs, a quest
 it asks, or what the server said when it refused it before), `only_by_drop: …` (only a drop the body
 would not land from unhurt, or within `max_fall_health_share`, leads on), `drop_blocked: …` (the
@@ -324,6 +330,15 @@ A journey's progress arrives as events, to the plugin whose journey it is:
   meters: a hop off a ledge, taken one way and only where nothing else reaches the target);
 - `nav.journey_learned` `{ id, kind, … }`: `portal` (`name`, `to`), `refusal` (`name`, `reason`) or
   `recall` (`recall`, `to`).
+
+### A creature in the way
+
+A journey goes round a creature standing on its way where another way is not much longer, and
+otherwise up to it, and past it where there is room. A way a creature stops the character on is left
+until the creature moves, so with one on each way both are tried and the journey ends. The failure
+says `blocked:` with the creature's name, and `p.creature` (also the `creature` of its
+`action.failed`) is `{ object, name }`: the creature that stopped the character last. A plugin that
+kills it, or waits for it to go, asks for the journey again.
 
 ### A shut door
 
@@ -585,7 +600,10 @@ character (or `from`, an object or a place) to `target` (an object or a place) i
 a meter above the ground it stands on: `false` where a wall, the ground, a closed door or another
 object that stops a body (a tree, a rock) stands between, what a bolt or an arrow would hit first;
 creatures do not block it unless asked. It is `nil` where the host cannot tell: no world built,
-or either end on ground the host has not loaded. `opts` asks what `nav.sights` does of the line.
+either end on ground the host has not loaded, or a line that starts in a dungeon room it has not
+loaded or gets to one. A dungeon's rooms are loaded as the character's own room sees them, so a line
+between two places farther in is often `nil` until the character is nearer; one from the character
+that a wall stops is `false` whatever lies past it. `opts` asks what `nav.sights` does of the line.
 
 `nav.sights(targets [, opts])` (API 0.12) looks along lines of sight to up to 64 targets (objects
 or places) at once, answering one record per target, in order:
@@ -605,9 +623,9 @@ or places) at once, answering one record per target, in order:
 - `margin`: meters the line keeps from what would block it, 0 to 0.5: a line passing nearer than
   that to a wall's edge or a door is blocked. A plugin asks a cautious verdict this way, so one
   that turns at a wall's edge does not flicker.
-- `creatures`: `true` to have creatures block the line too, the line's own ends aside (the
-  character, `from` and the target). By default the world and closed doors block it, and
-  creatures pass.
+- `creatures`: `true` to have creatures block the line too. The line's own ends (the character,
+  `from` and the target) never do, nor does a player of another world, whom nothing cast or shot
+  stops at. By default the world and closed doors block it, and creatures pass.
 
 A plugin tests at most **128 lines of sight a frame**, `nav.sight` and `nav.sights` together: past
 them `nav.sights` answers `busy` for each target left, and `nav.sight` answers `nil`. A call
@@ -619,7 +637,7 @@ plugin that looks often keeps its own verdicts.
 Four more questions of the world (API 0.13), each answered from the host's own picture of it: a
 plugin never sees its polygons. The first three answer at once from the frame's budget of lines of
 sight, and `{ busy = true }` past it; each is `nil` where the host cannot tell (no world built, or
-a place on ground it has not loaded).
+a place on ground, or in a dungeon room, it has not loaded).
 
 `nav.ray(from, to [, opts])` sweeps a small sphere (`opts.radius`, 0.05 to 0.5 meters, 0.15 by
 default) from one object or place to another, an object where it stands and a place at its own

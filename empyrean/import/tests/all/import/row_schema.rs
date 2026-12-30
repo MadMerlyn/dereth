@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use empyrean_common::world_rules::{Allowed, WorldRules};
+use empyrean_common::world_rules::{Allowed, Properties, Setting, WorldRules};
 use empyrean_content::pack::Pack;
 use serde_json::Value as J;
 use toml::Value as T;
@@ -156,6 +156,20 @@ fn fixture_world() -> empyrean_content::WorldContent {
         max_level: Some(50),
         heritages: Some(Allowed::Only(vec![1, 2])),
         features: [("housing".to_owned(), false)].into(),
+        start: Some(empyrean_common::world_rules::Start::World),
+        formulas: [
+            ("vitae", Setting::Name("before-tod".into())),
+            ("total_xp_cap", Setting::Switch(false)),
+            ("player_corpse_limit", Setting::Number(2)),
+            ("older_melee_damage", Setting::Switch(true)),
+        ]
+        .map(|(name, v)| (name.to_owned(), v))
+        .into(),
+        properties: Properties {
+            bool: [("use_wield_requirements".to_owned(), false)].into(),
+            string: [("popup_welcome".to_owned(), "Welcome!".to_owned())].into(),
+            ..Properties::default()
+        },
         ..WorldRules::default()
     });
     // And a loot pool and kind mix of its own.
@@ -164,6 +178,7 @@ fn fixture_world() -> empyrean_content::WorldContent {
         tier: 1,
         entries: vec![empyrean_content::loot_pools::PoolEntry {
             spell_code: Some(6),
+            script: Some("sword".into()),
             class: c.weenies[0].class_id,
             weight: 2,
             heritage: Some("Aluvian".into()),
@@ -177,8 +192,25 @@ fn fixture_world() -> empyrean_content::WorldContent {
         entries: vec![empyrean_content::loot_pools::MixEntry {
             kind: "Weapon".into(),
             weight: 3,
+            tier: Some(8),
         }],
     });
+    // And whose its weapons may be.
+    let whose = empyrean_content::loot_pools::LootHeritage {
+        kind: "Weapon".into(),
+        chance: 33,
+        draws: vec![
+            empyrean_content::loot_pools::HeritageDraw {
+                heritage: "Aluvian".into(),
+                weight: 1,
+            },
+            empyrean_content::loot_pools::HeritageDraw {
+                heritage: "Sho".into(),
+                weight: 2,
+            },
+        ],
+    };
+    c.loot_heritages.push(whose);
     // And its own mutation script.
     c.loot_mutations
         .push(empyrean_content::loot_pools::LootMutation {
@@ -424,6 +456,10 @@ fn the_row_and_sql_pair_an_editors_view_is_checked_against_is_the_worlds_own() {
     }
     // The schema's names the rows use, and the weenie's rows' description.
     let mut schema = empyrean_import_schema();
+    schema
+        .as_object_mut()
+        .expect("the schema")
+        .retain(|part, _| ["enums", "properties", "rows", "rules"].contains(&part.as_str()));
     for part in ["properties", "enums"] {
         for (_, names) in schema[part].as_object_mut().expect(part).iter_mut() {
             names

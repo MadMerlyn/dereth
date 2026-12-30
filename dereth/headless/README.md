@@ -11,6 +11,12 @@ dereth-headless --daemon --connect <host:port> --account <name> --password-file 
 
 `dereth-headless --help` lists every switch and script command.
 
+For a world between eras, pass the server's profile and switches together.
+For example, `--era launch --era-features spell_tabs=true,trade=false` turns
+spell tabs on and leaves secure trade off. The launcher's `version:hex`
+bitfield also works. The script command `era` prints the profile and every
+system as the game view sees it. Omitted switches follow the profile.
+
 ## A script
 
 One command per line; `#` starts a comment.
@@ -26,6 +32,16 @@ run forever             # until stopped (Ctrl+C) or the connection is lost
 `run <secs>` runs the client for so many seconds; `run forever` runs it until Ctrl+C (or a
 termination request) stops it, or its connection is lost, which ends the script with an error.
 Ctrl+C stops the client at its next frame, and it logs out as it shuts down.
+
+A client on a server runs thirty frames a second. In `run forever`, once the character has stood
+about for a second and a half (not moving, nothing asked of the server, no journey, no plugin
+acting), it runs ten, and thirty again as soon as there is something to do. With a plugin in a
+process of its own it runs sixty all the while, because such a plugin's calls are answered a frame
+at a time.
+
+`track <secs> [<period>]` runs as `run` does and writes a `track` line every `period` seconds (a
+tenth by default): the wall-clock time and where the body stands, and one for each player of
+another world the client holds, with its cell, place and heading.
 
 ## The daemon
 
@@ -76,6 +92,8 @@ machine, each with its own account, store and log.
   they connect, with the token they prove, to `<file>` (readable by you alone). Any plugin that
   proves the token is let in.
 - `--exit-with-plugin <id>`: once that plugin has run, log out and end when it goes.
+- `--nav-hints <dir>`: the portals and places of the world's era (a folder `dereth-places` makes), for
+  journeys until the server gives its own.
 - `--nav-published <file>`: the server's published portal table or places, for journeys and the
   world's places.
 - `--world-status <url>`: the world's status document (`http://`), and the portal table and places

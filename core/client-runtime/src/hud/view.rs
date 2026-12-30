@@ -92,6 +92,10 @@ impl GameView for HudView<'_> {
         self.world.selected_name(id, material.as_deref())
     }
 
+    fn is_from_another_world(&self, id: ObjectId) -> bool {
+        self.world.is_player_of_another_world(id)
+    }
+
     /// The Book panel's whole model, and the title the open-book handler's tail composes.
     ///
     /// The title is the one field this side has to build rather than copy: an **unsigned** book
@@ -2035,8 +2039,9 @@ impl GameView for HudView<'_> {
         let sum = xp.map_or(0, |t| f.experience_proportion_sum(t));
         // The share is held as an `f32` (the panel stores it single precision before the multiply),
         // then widened: that is what makes six members read 44% rather than 45%.
-        let even = f64::from(dereth_rules::fellowship::even_split_xp_percentage(
+        let even = f64::from(dereth_rules::fellowship::evenly_shared_xp(
             f.members.len(),
+            self.era_features().fellowship_bonus,
         ));
         let members = f
             .members
@@ -2476,6 +2481,19 @@ impl GameView for HudView<'_> {
                 )
             })
             .map(ToString::to_string);
+        // A player of another world, or something one holds: the properties of this client's own
+        // page for it, which the world puts where retail's item page never reads them.
+        let other_world = self
+            .world
+            .appraisal
+            .player_of_another_world(id)
+            .map(|player| dereth_client_contract::OtherWorldView {
+                player,
+                level: am::inq::int(p, am::property::LEVEL),
+                heritage: am::inq::string(p, 4),
+                gender: am::inq::int(p, 0x71).and_then(gender_name),
+                title: am::inq::string(p, 5),
+            });
         use dereth_rules::weenie::bitfield as bf;
         let bits = w.map_or(0, |w| w.pwd.bitfield);
         let hook_flags = p.hook_profile.map_or(0, |h| h.bitfield);
@@ -2483,6 +2501,7 @@ impl GameView for HudView<'_> {
 
         Some(dereth_client_contract::AppraisalView {
             launch_wording: self.hud.era.era == dereth_primitives::EraId::Launch,
+            no_nether: !self.era_features().void_magic,
             obj_type: w.map_or(0, |w| w.pwd.obj_type),
             // Something taken off keeps a zero wielder, which is nobody.
             wielded: w.is_some_and(|w| w.pwd.wielder_id.is_some_and(|x| x.0 != 0)),
@@ -2709,9 +2728,10 @@ impl GameView for HudView<'_> {
             fishing_skill: am::inq::int(p, 0xC0),
             // Likewise the same key number as `date_of_birth`, in the **int** table.
             num_deaths: am::inq::int(p, 0x2B),
-            num_character_titles: am::inq::int(p, 0x106),
-            enlightenment: am::inq::int(p, 0x186),
+            num_character_titles: am::inq::int(p, 0x106).filter(|_| self.era_features().titles),
+            enlightenment: am::inq::int(p, 0x186).filter(|_| self.era_features().enlightenment),
             world_rules: self.hud.era.world_rules.clone(),
+            other_world,
         })
     }
 

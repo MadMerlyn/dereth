@@ -258,10 +258,8 @@ function B.wanted()
 	return out
 end
 
--- The character's enchantments by category and by family name. For a category, the time left and
--- the level are those of one enchantment, the strongest (math.huge for one that does not run out);
--- `all` has each, `long` the longest time of any, `endless` the highest level that does not run out
--- (a worn or wielded item's). Read once per look.
+-- The character's enchantments by category and by family name: the longest time left of each
+-- (math.huge for one that does not run out). Read once per look.
 -- A spell's level, by id (the spell table does not change).
 local level_of = {}
 local function spell_level(id)
@@ -275,33 +273,17 @@ local function spell_level(id)
 end
 
 local function effect_index(effects)
-	local index = { cat = {}, fam = {}, lvl = {}, all = {}, long = {}, endless = {} }
+	local by_cat, by_fam, lvl = {}, {}, {}
 	for _, e in ipairs(effects) do
 		local r = e.remaining or math.huge
-		local c = e.category
-		if c ~= nil then
-			local l = spell_level(e.spell)
-			if index.lvl[c] == nil or l > index.lvl[c] or (l == index.lvl[c] and r > index.cat[c]) then
-				index.lvl[c], index.cat[c] = l, r
-			end
-			index.long[c] = math.max(index.long[c] or 0, r)
-			if e.remaining == nil then index.endless[c] = math.max(index.endless[c] or 0, l) end
-			index.all[c] = index.all[c] or {}
-			table.insert(index.all[c], { level = l, left = r })
+		if e.category ~= nil then
+			by_cat[e.category] = math.max(by_cat[e.category] or 0, r)
+			lvl[e.category] = math.max(lvl[e.category] or 0, spell_level(e.spell))
 		end
 		local fam = string.lower(spells.family(e.name or ""))
-		index.fam[fam] = math.max(index.fam[fam] or 0, r)
+		by_fam[fam] = math.max(by_fam[fam] or 0, r)
 	end
-	return index
-end
-
--- The longest time left of an enchantment of category `cat` at `level` or over.
-local function cover(index, cat, level)
-	local most = 0
-	for _, e in ipairs(index.all[cat] or {}) do
-		if e.level >= level then most = math.max(most, e.left) end
-	end
-	return most
+	return { cat = by_cat, fam = by_fam, lvl = lvl }
 end
 
 -- The level of the family's buff on the character now, by its category (0 when none, nil when
@@ -322,23 +304,6 @@ local function left(family, index)
 		return index.cat[cat]
 	end
 	return index.fam[string.lower(family)] or 0
-end
-
--- Seconds left on a stronger buff than the character casts before it is cast under.
-local STRONGER_LEFT = 30
-
--- The skips already logged, so each is said once.
-B.said = {}
-local function say_once(key, fmt, ...)
-	if not B.said[key] then
-		B.said[key] = true
-		B.note(fmt, ...)
-	end
-end
-
-local function left_alone(key, family, on_item, on, best)
-	say_once(key, "buff: %s left alone%s: level %d is on, %d is the best here", family,
-		on_item and (" on " .. on_item) or "", on, best)
 end
 
 -- Buffs skipped for a refusal that casting again cannot mend (the spell not known, a component
@@ -402,30 +367,11 @@ function B.next_self(margin, base)
 			local m = (base ~= nil and recent(w.family)) and base or margin
 			local l = left(w.family, index)
 			local on = level_on(w.family, index)
-			local cat = spells.category_of(w.family)
-			-- A buff of an item worn or wielded does not run out, so one as strong is not recast.
-			if cat and (index.endless[cat] or -1) >= w.spell.level then l = math.huge end
-			local due
-			local stronger = B.force == nil and on ~= nil and on > w.spell.level
-			if stronger then
-				-- Left until it, and any of this level under it, is nearly gone.
-				l = math.max(cover(index, cat, w.spell.level), l == math.huge and l or 0)
-				due = l <= STRONGER_LEFT
-				if not due and l < m then
-					left_alone("self:" .. w.family .. ":" .. on, w.family, nil, on, w.spell.level)
-				end
-				m = STRONGER_LEFT
-			else
-				due = l < m
-			end
-			local lower = not due and not stronger and on ~= nil and on > 0 and on < w.spell.level
-			if due or lower then
+			local lower = l >= m and on ~= nil and on > 0 and on < w.spell.level
+			if l < m or lower then
 				w.upgrade = lower and on or nil
-				w.why = lower and string.format("level %d is on, %d can be cast", on, w.spell.level)
-					or l <= 0 and "not on the character"
-					or string.format("%d s left, recast under %d", math.floor(l), math.floor(m))
 				-- Done once it has more than the usual margin left (not the earlier one).
-				w.margin = stronger and m or base or m
+				w.margin = base or m
 				return w
 			end
 		end
@@ -469,184 +415,46 @@ local function item_entry(lasts)
 	return { time = os.time(), lasts = lasts }
 end
 
--- Set once a cast on the character has not reached the armour worn (a world that does not pass it
--- on): each piece is cast on from then on.
-local per_piece = false
-
--- The level of a spell an appraisal lists as an enchantment on an item, by category.
-local MASK = 0x80000000
-local function item_levels(item)
-	local a = item.appraisal and item:appraisal() or nil
-	local out = {}
-	for _, id in ipairs(a and a.spells or {}) do
-		if id >= MASK then
-			local sp = magic.spell(id - MASK)
-			if sp ~= nil and sp.category ~= nil then
-				out[sp.category] = math.max(out[sp.category] or 0, sp.level or 0)
-			end
-		end
-	end
-	return out
-end
-
--- A buff on an item that Tank did not cast, or a stronger one than it casts, is looked at again
--- after this many seconds. An appraisal tells no time left of it.
-local LOOK_AGAIN = 300
--- An appraisal this many seconds old or newer is cast by; and how long one asked for is waited for
--- before it is done without.
-local FRESH, ANSWER_WAIT, LOOK_WAIT = 30, 5, 4
-
--- The items' buffs left alone (until when), and when each item's appraisal was last asked for.
-local held, asked = {}, {}
-
--- Forget what was looked at and said (a run starting).
-function B.reset()
-	B.said, held, asked = {}, {}, {}
-end
-
--- Whether item `id` can be cast by what is known of it: an appraisal from `since` or after, or one
--- asked for that has not come in time. Asks when there is neither.
-local function known(id, since)
-	local it = game.world:get(id)
-	if it == nil then return true end
-	if it.appraised_at and it.appraised_at >= since then return true end
-	if asked[id] and asked[id] >= since then return os.clock() - asked[id] >= ANSWER_WAIT end
-	asked[id] = os.clock()
-	act.appraise(id)
-	return false
-end
-
--- Look at the items of `wanted` (by id, the time each appraisal must be from), waiting a little
--- when `wait`. Answers those still waited for, by id.
-local function look(wanted, wait)
-	local until_at = os.clock() + LOOK_WAIT
-	while true do
-		local pending = {}
-		for id, since in pairs(wanted) do
-			if not known(id, since) then pending[id] = true end
-		end
-		if next(pending) == nil or not wait or not coroutine.isyieldable() or os.clock() >= until_at then
-			return pending
-		end
-		task.sleep(100)
-	end
-end
-
--- The next item buff that wants casting: `{ family, spell, item }`, or `{ family, spell, pieces }`
--- where two or more pieces of armour want it and one cast on the character does them all
--- (`base` as `next_self` takes it). With `wait`, an appraisal asked for is waited for a little.
-function B.next_item(margin, base, wait)
+-- The next item buff that wants casting: `{ family, spell, item }` (`base` as `next_self`
+-- takes it).
+function B.next_item(margin, base)
 	if not S.get("BuffItems") then
 		return nil
 	end
 	local log = item_log()
 	local me = game.player.id
-	-- The armour worn, and whether a cast on the character may reach it: not where the player
-	-- lists a worn piece as one never to buff.
-	local armor, together = {}, not per_piece
-	for _, it in ipairs(game.inventory.items()) do
-		if it.wielder == me and it.class == "Armor" then
-			if S.listed("NoBuffItems", it.name) then
-				together = false
-			else
-				table.insert(armor, it)
-			end
-		end
-	end
-	local function families(it)
-		if it.class == "MeleeWeapon" or it.class == "MissileWeapon" then return B.WEAPON end
-		if it.class == "WandStaffOrb" then return B.CASTER end
-		if it.class == "Armor" then return B.ARMOR end
-	end
-	-- The buff of `f` Tank's own record says is due on `item`, or nil.
-	local function due_by_record(item, f)
-		local s = not S.listed("ExcludedBuffs", f) and in_profile(f, "Banes")
-			and spells.best(f, S.get("MaxSpellLevel"), S.get("SpellDiffExcessThreshold-Buff")) or nil
-		if s == nil then return nil end
-		local key = tostring(item.id) .. ":" .. f
-		local sk = skipped[key]
-		if (sk ~= nil and os.clock() < sk) or (B.force and B.force.done[key]) then return nil end
-		if not B.force and held[key] and os.clock() < held[key] then return nil end
-		local entry = log[key]
-		local m = (base ~= nil and recent(key)) and base or margin
-		-- Whether Tank's own cast has run out, and how long ago.
-		local over = nil
-		if entry ~= nil then
-			local ran, lasts = item_elapsed(entry)
-			lasts = lasts or S.get("ItemBuffMinutes") * 60
-			if ran <= lasts - m then return nil end
-			if ran >= lasts then over = ran - lasts end
-		end
-		return { family = f, spell = s, item = item, key = key, margin = m,
-			ours = entry ~= nil and over == nil, over = over }
-	end
-	-- What is due is looked at before it is cast: another's buff is in no record of Tank's.
-	local pending = {}
-	if not B.force then
-		local wanted = {}
-		for _, it in ipairs(game.inventory.items()) do
-			if it.wielder == me and not S.listed("NoBuffItems", it.name) then
-				for _, f in ipairs(families(it) or {}) do
-					local d = spells.category_of(f) and due_by_record(it, f)
-					if d then
-						-- One from before Tank's own cast ran out would still show it.
-						local since = math.max(os.clock() - FRESH, d.over and os.clock() - d.over or 0)
-						wanted[it.id] = math.max(wanted[it.id] or since, since)
-					end
-				end
-			end
-		end
-		pending = look(wanted, wait)
-	end
 	local function check(item, fams)
-		if pending[item.id] then return nil end
 		for _, f in ipairs(fams) do
-			local d = due_by_record(item, f)
-			if d then
-				local cat = spells.category_of(f)
-				local now = not B.force and cat and game.world:get(item.id)
-				local on = now and item_levels(now)[cat]
-				local best = d.spell.level or 0
-				if on and (on > best or (on == best and not d.ours)) then
-					held[d.key] = os.clock() + LOOK_AGAIN
-					left_alone(d.key .. ":" .. on, f, item.name, on, best)
-				else
-					return d
-				end
+			local s = not S.listed("ExcludedBuffs", f) and in_profile(f, "Banes")
+				and spells.best(f, S.get("MaxSpellLevel"), S.get("SpellDiffExcessThreshold-Buff")) or nil
+			local key = tostring(item.id) .. ":" .. f
+			local entry = log[key]
+			local sk = skipped[key]
+			local m = (base ~= nil and recent(key)) and base or margin
+			local due = entry == nil
+			if not due then
+				local ran, lasts = item_elapsed(entry)
+				due = ran > (lasts or S.get("ItemBuffMinutes") * 60) - m
+			end
+			if s ~= nil and (sk == nil or os.clock() >= sk) and due and not (B.force and B.force.done[key]) then
+				return { family = f, spell = s, item = item, key = key, margin = m }
 			end
 		end
 		return nil
 	end
-	-- Armour still being looked at: the one cast for all waits for it.
-	local armor_pending = false
-	for _, piece in ipairs(armor) do
-		armor_pending = armor_pending or pending[piece.id] == true
-	end
 	for _, it in ipairs(game.inventory.items()) do
 		-- An item the player listed as one never to buff is left as it is.
 		if it.wielder == me and not S.listed("NoBuffItems", it.name) then
-			local fams = families(it)
-			if fams == B.ARMOR and armor_pending then fams = nil end
+			local fams = nil
+			if it.class == "MeleeWeapon" or it.class == "MissileWeapon" then
+				fams = B.WEAPON
+			elseif it.class == "WandStaffOrb" then
+				fams = B.CASTER
+			elseif it.class == "Armor" then
+				fams = B.ARMOR
+			end
 			local w = fams and check(it, fams)
 			if w ~= nil then
-				local all = "self:" .. w.family
-				if fams == B.ARMOR and together and (skipped[all] == nil or os.clock() >= skipped[all]) then
-					local pieces, wanting = {}, 0
-					for _, piece in ipairs(armor) do
-						if check(piece, { w.family }) then
-							wanting = wanting + 1
-						end
-						local key = tostring(piece.id) .. ":" .. w.family
-						local sk = skipped[key]
-						if (sk == nil or os.clock() >= sk)
-							and (B.force or not held[key] or os.clock() >= held[key]) then
-							table.insert(pieces, piece)
-						end
-					end
-					if wanting >= 2 then
-						return { family = w.family, spell = w.spell, pieces = pieces, key = all, margin = w.margin }
-					end
-				end
 				return w
 			end
 		end
@@ -688,29 +496,25 @@ local function code_of(why)
 	return hex and tonumber(hex, 16) or nil
 end
 
--- The key a piece of armour's buff is logged under.
-local function piece_key(piece, family)
-	return tostring(piece.id) .. ":" .. family
-end
-
--- Whether the step's effect shows on its target, at its level or above. A cast on the character
--- is done once every piece shows it, or some do and the rest have had their time; `st.shown`
--- holds those that do.
-local function confirmed(st)
-	local cat = spells.category_of(st.family)
-	if st.pieces ~= nil then
-		if not st.ended_well then
-			return false
-		end
-		st.shown = {}
-		for _, piece in ipairs(st.pieces) do
-			local lv = cat and item_levels(piece)[cat]
-			if lv ~= nil and lv >= (st.spell.level or 0) then
-				table.insert(st.shown, piece)
+-- The level of a spell an appraisal lists as an enchantment on an item, by category.
+local MASK = 0x80000000
+local function item_levels(item)
+	local a = item.appraisal and item:appraisal() or nil
+	local out = {}
+	for _, id in ipairs(a and a.spells or {}) do
+		if id >= MASK then
+			local sp = magic.spell(id - MASK)
+			if sp ~= nil and sp.category ~= nil then
+				out[sp.category] = math.max(out[sp.category] or 0, sp.level or 0)
 			end
 		end
-		return #st.shown == #st.pieces or (#st.shown > 0 and os.clock() >= (st.wait_until or 0))
 	end
+	return out
+end
+
+-- Whether the step's effect shows on its target, at its level or above.
+local function confirmed(st)
+	local cat = spells.category_of(st.family)
 	if st.item ~= nil then
 		-- Only an appraisal after a cast that ended well tells: one from before shows what was.
 		if not st.ended_well then
@@ -719,23 +523,23 @@ local function confirmed(st)
 		local lv = cat and item_levels(st.item)[cat]
 		return lv ~= nil and lv >= (st.spell.level or 0)
 	end
-	-- Cast again by a force buff: done once the cast ended well. What the character's list shows
-	-- may not change (a longer or stronger buff is on already).
-	if st.margin == math.huge then
-		return st.ended_well == true
-	end
 	local index = effect_index(game.player.enchantments or {})
-	local cat = spells.category_of(st.family)
-	if cat == nil then
-		return left(st.family, index) >= (st.margin or 0)
+	local l = left(st.family, index)
+	if st.margin == math.huge then
+		-- Cast again by a force buff: done once the cast ended well and the buff's time has not
+		-- fallen from what it had at the cast (a cast that took renews it).
+		if not st.ended_well or l < (st.before or 0) then
+			return false
+		end
+	elseif l < (st.margin or 0) then
+		return false
 	end
-	-- By any enchantment at its level or over: a stronger one running out may still lie over it.
-	local l = cover(index, cat, st.spell.level or 0)
-	return l > 0 and l >= (st.margin or 0)
+	local on = level_on(st.family, index)
+	return on == nil or on >= (st.spell.level or 0)
 end
 
 local function label(st)
-	return st.spell.name .. (st.item and (" on " .. st.item.name) or st.pieces and " on the armor worn" or "")
+	return st.spell.name .. (st.item and (" on " .. st.item.name) or "")
 end
 
 -- The step in hand, carried on: done (its effect shows), waiting, or to be cast again. Answers
@@ -746,23 +550,6 @@ local function carry_on()
 		return nil
 	end
 	if st.cast_at ~= nil and confirmed(st) then
-		if st.pieces ~= nil then
-			local log = item_log()
-			for _, piece in ipairs(st.shown) do
-				local key = piece_key(piece, st.family)
-				log[key] = item_entry(spells.duration(st.spell.id))
-				if B.force ~= nil then
-					B.force.done[key] = true
-				end
-			end
-			store.character.tank_item_buffs = log
-			if B.force ~= nil then
-				B.force.cast = B.force.cast + 1
-			end
-			B.note("buff: %s confirmed on %d of %d pieces", label(st), #st.shown, #st.pieces)
-			B.step = nil
-			return nil
-		end
 		if st.item ~= nil then
 			local log = item_log()
 			log[st.key] = item_entry(spells.duration(st.spell.id))
@@ -786,13 +573,6 @@ local function carry_on()
 	end
 	if st.cast_at ~= nil and st.ended_well then
 		-- Cast, ended well, and still nothing on the target: cast again.
-		st.dry = (st.dry or 0) + 1
-		if st.pieces ~= nil and st.dry >= 2 then
-			per_piece = true
-			B.note("buff: %s: no effect showed; casting on each piece instead", label(st))
-			B.step = nil
-			return nil
-		end
 		B.note("buff: %s: no effect showed; casting it again", label(st))
 		st.ended_well = false
 	end
@@ -823,33 +603,12 @@ local last_look, last_answer = nil, nil
 -- spell failed TRIES times.
 local mana_wait = 0
 
--- What the character's spells show of `family` when it reads as missing, for the log: how many
--- spells are on, those of its category or of a weapon aura, and what is held.
-function B.seen_of(family)
-	local cat = spells.category_of(family)
-	local all, found = game.player.enchantments or {}, {}
-	for _, e in ipairs(all) do
-		if (cat ~= nil and e.category == cat) or string.find(e.name or "", "Aura of", 1, true) then
-			table.insert(found, string.format("%s [%s, %s s]", tostring(e.name), tostring(e.category),
-				e.remaining and tostring(math.floor(e.remaining)) or "no end"))
-		end
-	end
-	local held = {}
-	for _, it in ipairs(game.world:find({ wielder = game.player.id })) do
-		if it.class == "MeleeWeapon" or it.class == "MissileWeapon" or it.class == "WandStaffOrb" then
-			table.insert(held, it.name)
-		end
-	end
-	return string.format("category %s; %d spells on; holding %s; weapon spells: %s", tostring(cat), #all,
-		#held > 0 and table.concat(held, ", ") or "nothing", #found > 0 and table.concat(found, "; ") or "none")
-end
-
 -- Whether a buff is in hand: cast and not yet seen to take, or to be cast again.
 function B.busy()
 	return B.step ~= nil and S.get("EnableBuffing") == true
 end
 
-function B.needed(idle, wait)
+function B.needed(idle)
 	if not S.get("EnableBuffing") or os.clock() < mana_wait then
 		return nil
 	end
@@ -876,18 +635,11 @@ function B.needed(idle, wait)
 		margin, base = math.huge, nil
 	end
 	last_look = os.clock()
-	local w = B.next_self(margin, base) or B.next_item(margin, base, wait)
+	local w = B.next_self(margin, base) or B.next_item(margin, base)
 	if w ~= nil then
 		w.key = w.key or w.family
 		w.tries = 0
 		B.step = w
-		-- Why a self buff is cast, for the log (a force buff casts everything).
-		if w.why ~= nil and B.force == nil then
-			B.note("buff: %s wanted: %s", w.spell.name, w.why)
-			if w.why == "not on the character" then
-				B.note("buff: %s", B.seen_of(w.family))
-			end
-		end
 	elseif B.force ~= nil then
 		B.note("force buff: done, %d buffs cast", B.force.cast)
 		B.force = nil
@@ -976,7 +728,7 @@ function B.next_consumable(margin)
 		local worn = it.wielder ~= nil and it.wielder ~= 0
 		if not worn and listed[string.lower(tostring(it.name or ""))] and (used_at[it.id] == nil or os.clock() - used_at[it.id] > 2 * B.SHOW_WAIT) then
 			for _, sp in ipairs(buff_spells_of(it)) do
-				if sp.category ~= nil and not cast[sp.category] and (index.long[sp.category] or 0) < margin then
+				if sp.category ~= nil and not cast[sp.category] and (index.cat[sp.category] or 0) < margin then
 					return it, sp
 				end
 			end
@@ -994,7 +746,10 @@ end
 -- Cast the step's spell. Answers whether the cast ended well, and the line to log.
 function B.cast(w)
 	last_look = nil
-	local target = w.item and w.item.id or w.pieces and game.player.id or nil
+	local target = w.item and w.item.id or nil
+	if w.item == nil then
+		w.before = left(w.family, effect_index(game.player.enchantments or {}))
+	end
 	local ok, why = pawait(magic.cast(w.spell.id, target))
 	local skill = spells.skill(w.spell.school)
 	if ok then
@@ -1010,10 +765,6 @@ function B.cast(w)
 			-- The item's appraisal shows its enchantments.
 			act.appraise(w.item.id)
 		end
-		for _, piece in ipairs(w.pieces or {}) do
-			B.cast_times[piece_key(piece, w.family)] = os.clock()
-			act.appraise(piece.id)
-		end
 		return true, string.format("%s (level %d%s%s)", label(w), w.spell.level or 0,
 			w.upgrade and (", up from " .. w.upgrade) or "",
 			skill and (string.format(", %s %d", spells.SCHOOL_SKILL[w.spell.school] or "skill", skill)) or "")
@@ -1025,11 +776,6 @@ function B.cast(w)
 	if code == 0x0401 and not full then
 		mana_wait = os.clock() + 10
 		return false, string.format("%s: too little mana", label(w))
-	end
-	if w.pieces ~= nil and (code == 0x03FF or string.find(tostring(why), "refused by the client", 1, true)) then
-		per_piece = true
-		B.step = nil
-		return false, string.format("%s: not cast (%s); casting on each piece instead", label(w), tostring(why))
 	end
 	if code ~= nil and HOPELESS[code] then
 		skipped[w.key] = os.clock() + 600

@@ -44,9 +44,10 @@ function T.points(block)
 end
 
 local function update(E, block)
-	local r = E.route
+	local r = E.route()
 	if r and r.rooms and not r.modified and r.dungeon == block then
-		r.traps, r.remap, E.route_done = T.points(block), true, false
+		r.traps, r.remap = T.points(block), true
+		E.set_route_done(false)
 	end
 end
 
@@ -78,7 +79,7 @@ end
 
 local function record(E, spot, lost)
 	local now = os.clock()
-	if last and now - last.at < 10 and near(spot, last) then return nil end
+	if last and now - last.at < 10 and near(spot, last) then return end
 	last = spot
 	spot.at = now
 	local rows, count = read(), 1
@@ -93,31 +94,14 @@ local function record(E, spot, lost)
 	if #rows > LIMIT then table.remove(rows, 1) end
 	save()
 	if count >= 2 then update(E, spot.block) end
-	local what = lost and string.format("%d buffs lost early", lost) or "Teleported from a spot"
-	local message = string.format("%s in %08X at %.1f, %.1f, %.1f. %s",
-		what, spot.cell, spot.x, spot.y, spot.z, count >= 2 and "Marked for patrols." or "Watching for a repeat.")
+	local message = string.format("%d buffs lost early in %08X at %.1f, %.1f, %.1f. %s",
+		lost, spot.cell, spot.x, spot.y, spot.z, count >= 2 and "Marked for patrols." or "Watching for a repeat.")
 	E.note("%s", message)
 	E.trips.loss(message)
-	return count
-end
-
--- A teleport within the dungeon, none of the Tank's, began at `p`. The second from a spot plans
--- the patrol round it; a third means there is no way round, and the patrol stays where it is.
-function T.teleport(E, p)
-	if not p.cell or p.cell % 65536 < 256 or not p.x or not p.y or not p.z then return end
-	local count = record(E, { block = math.floor(p.cell / 65536), cell = p.cell, x = p.x, y = p.y, z = p.z })
-	if count and count >= 3 and E.route then
-		E.route.remap, E.route_done = nil, true
-		nav.stop()
-		local message = string.format("A trap has taken the character %d times and there is no way round it. " ..
-			"Staying here and fighting. /tank traps clear forgets it.", count)
-		E.note("patrol: %s", message)
-		chat.print("[Tank] " .. message)
-	end
 end
 
 local function inside(E)
-	if not E.running or E.paused or E.corpse then return end
+	if not E.running() or E.paused() or E.corpse() then return end
 	local p, h = game.player.position, game.player.health
 	if not p or p.ns or not p.cell or p.cell % 65536 < 256 or not p.x or not p.y or not p.z
 		or not h or not h.current or h.current <= 0 or session.info().portal_space then return end
@@ -140,14 +124,14 @@ function T.sample(E)
 			effects[e.spell] = family(e)
 		end
 	end
-	before = { run = E.tally, block = block, effects = effects, at = os.clock() }
+	before = { run = E.tally(), block = block, effects = effects, at = os.clock() }
 end
 
 -- The host sends one removal per spell. Take the first position, then
 -- allow a short burst to finish and same-family replacements to arrive.
 function T.removed(E, spell)
 	local old = before
-	if pending or not old or not old.effects[spell] or old.run ~= E.tally or os.clock() - old.at > 3 then return end
+	if pending or not old or not old.effects[spell] or old.run ~= E.tally() or os.clock() - old.at > 3 then return end
 	local p, block = inside(E)
 	if not p or old.block ~= block then return end
 	local spot = { block = block, cell = p.cell, x = p.x, y = p.y, z = p.z }
@@ -156,7 +140,7 @@ function T.removed(E, spell)
 		if pending ~= spot then return end
 		pending, before = nil, nil
 		local here, current = inside(E)
-		if not here or current ~= block or E.tally ~= old.run or os.clock() - old.at > 4 then return end
+		if not here or current ~= block or E.tally() ~= old.run or os.clock() - old.at > 4 then return end
 		local missing = {}
 		for _, cat in pairs(old.effects) do missing[cat] = true end
 		for _, e in ipairs(game.player.enchantments or {}) do

@@ -740,6 +740,47 @@ fn xp_curve_helpers() {
     player_xp::earn_xp(&mut h.w, P1, 10, XpType::Kill, ShareType::All);
 }
 
+/// Divergence: V-rewards-to-the-last-point
+/// A large reward is paid to the last point, and a trinket's 4% or 6% adds its part with the
+/// fraction dropped. The amounts are recorded ones; a server's own multiplier still rounds.
+#[test]
+fn a_large_reward_is_paid_to_the_last_point() {
+    let mut h = H::new();
+    h.player(P1, S1, "Tester", 2, 1200);
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    h.place(P1);
+    start_capture();
+    player_xp::earn_xp(
+        &mut h.w,
+        P1,
+        297_235_856,
+        XpType::Quest,
+        ShareType::Allegiance,
+    );
+    h.tick();
+    let said = chats(&sent());
+    assert!(
+        said.contains(&"You've earned 297,235,856 experience.".to_owned()),
+        "{said:?}"
+    );
+    for (amount, bonus, paid) in [
+        (346_775_165, 0.0, 346_775_165),
+        (297_235_856, 0.06, 315_069_990),
+        (160_000_000, 0.06, 169_599_990),
+        (11_000_000, 0.04, 11_439_999),
+        (850_000, 0.04, 883_999),
+        (80_000, 0.06, 84_799),
+    ] {
+        assert_eq!(
+            player_xp::with_bonuses(amount, 1.0 + bonus, 1.0),
+            paid,
+            "{amount} with {bonus}"
+        );
+    }
+    assert_eq!(player_xp::with_bonuses(3, 1.0, 1.5), 4);
+    assert_eq!(player_xp::with_bonuses(100, 1.0, 1.15), 115);
+}
+
 // ------------------------------------------------------------------------------------ player death
 
 /// Player.Die: health 0, NumDeaths, the vitae penalty (DeathLevel, VitaeCpPool, 5% vitae), the
@@ -2346,7 +2387,7 @@ mod launch_corpse_decay {
 
 mod launch_death_rules {
     //! Divergence: V474, V475, V476
-    //! The November 1999 death and corpse rules: what a death loses, how many corpses a character
+    //! The early death and corpse rules: what a death loses, how many corpses a character
     //! keeps in the world, and how long monster and empty corpses lie.
     //! Fixture: the death harness's flat landblock, its memory shard and seeded draws.
     use super::*;
@@ -2459,6 +2500,43 @@ mod launch_death_rules {
                 assert_eq!(h.o(corpse).time_to_rot(), Some(300.0));
             } else {
                 assert!(lost.is_empty(), "{lost:?}");
+            }
+        }
+    }
+
+    /// Divergence: V-slippery-death-items
+    /// Before January 2000 a key that always drops uses a normal death loss slot.
+    /// Extra keys still drop even when they outnumber the slots.
+    #[test]
+    fn a_slippery_key_counts_toward_death_loss_until_dark_thaw() {
+        use empyrean_common::world_rules::{Setting, WorldRules};
+        for (thaw, keys) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
+            let mut h = launch_player(1);
+            if thaw {
+                let mut patch = WorldRules::default();
+                patch.formulas.insert(
+                    "slippery_items_count_toward_loss".into(),
+                    Setting::Switch(false),
+                );
+                h.w.era = patch.apply(h.w.era).expect("the January rule");
+            }
+            let gem = h.item(0x8000_0200, "Gem", ItemType::Gem, 1000);
+            assert!(creature_death::container_try_add_to_inventory(
+                &mut h.w, P1, gem
+            ));
+            for n in 1..=keys {
+                let key = h.item(0x8000_0200 + n, "Key", ItemType::Key, 1);
+                h.o_mut(key).set_bonded(Some(BondedStatus::Slippery));
+                assert!(creature_death::container_try_add_to_inventory(
+                    &mut h.w, P1, key
+                ));
+            }
+            creature_death::create_corpse(&mut h.w, P1, None, false);
+            let corpse = h.find_corpse().expect("a corpse");
+            let lost = creature_death::container_inventory(&h.w, corpse);
+            assert_eq!(lost.contains(&gem), thaw, "ordinary loss with {keys} keys");
+            for n in 1..=keys {
+                assert!(lost.contains(&ObjectGuid::new(0x8000_0200 + n)));
             }
         }
     }
@@ -2587,6 +2665,136 @@ mod launch_death_rules {
                     .is_some_and(|o| o.current_landblock.is_some()),
                 era == EraId::Launch,
                 "{era:?}: the loot on the ground"
+            );
+        }
+    }
+
+    /// Divergence: V-ground-loot
+    /// A creature can drop loot straight to the floor without leaving a corpse.
+    #[test]
+    fn a_low_centered_item_dropped_directly_clears_the_floor() {
+        use empyrean_entity::enums::DestinationType;
+
+        for era in [EraId::Launch, EraId::Eor] {
+            for offset in [-0.5, 0.0] {
+                let mut h = H::new();
+                h.w.era = era.rules();
+                h.creature(Class::Creature, MONSTER, "Elemental", 100);
+                h.o_mut(MONSTER).set_level(Some(1));
+                h.o_mut(MONSTER).set_no_corpse(true);
+                h.o_mut(MONSTER).set_property(PropertyInt::ItemsCapacity, 1);
+                h.place(MONSTER);
+                let floor = h.o(MONSTER).location().unwrap().position_z;
+                let setup = land::TEST_SETUP + 1;
+                let mut geometry = land::test_setup_geometry();
+                geometry.spheres[0].center.z = offset;
+                empyrean_world::physics::phys_ext::register_setup(&mut h.w, setup, geometry);
+                let loot = h.item(0x8000_0200, "Cup", ItemType::Gem, 10);
+                let item = h.o_mut(loot);
+                item.set_property(PropertyDataId::Setup, setup);
+                item.set_obj_scale(Some(0.33));
+                item.wo.world_object.destination_type = DestinationType::Treasure;
+                assert!(creature_death::container_try_add_to_inventory(
+                    &mut h.w, MONSTER, loot
+                ));
+
+                creature_death::create_corpse(&mut h.w, MONSTER, None, false);
+                assert!(h.find_corpse().is_none());
+                assert!(h.o(loot).current_landblock.is_some());
+                let height = h.o(loot).location().unwrap().position_z - floor;
+                if offset < 0.0 {
+                    assert!(height >= -offset, "center below the floor at {height}");
+                } else {
+                    // The flat ground raises the scaled sphere to its resting height.
+                    assert!((height - 0.33 * (0.5 - offset)).abs() < 0.001, "{height}");
+                }
+            }
+        }
+    }
+
+    /// Loot whose first collision sphere hangs below its origin still starts above the floor.
+    #[test]
+    fn a_launch_monster_leaves_even_low_centered_loot_on_the_ground() {
+        let mut h = H::new();
+        h.w.era = EraId::Launch.rules();
+        h.creature(Class::Creature, MONSTER, "Drudge", 100);
+        h.o_mut(MONSTER).set_level(Some(1));
+        h.place(MONSTER);
+        creature_death::create_corpse(&mut h.w, MONSTER, None, false);
+        let corpse = h.find_corpse().unwrap();
+        let floor = h.o(corpse).location().unwrap().position_z;
+
+        let setup = land::TEST_SETUP + 1;
+        let mut geometry = land::test_setup_geometry();
+        geometry.spheres[0].center.z = -0.125;
+        empyrean_world::physics::phys_ext::register_setup(&mut h.w, setup, geometry);
+        let loot = h.item(0x8000_0200, "Jug", ItemType::Gem, 10);
+        h.o_mut(loot).set_property(PropertyDataId::Setup, setup);
+        h.o_mut(loot).set_obj_scale(Some(0.1));
+        assert!(creature_death::container_try_add_to_inventory(
+            &mut h.w, corpse, loot
+        ));
+        world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(90.0));
+        assert!(h.o(loot).current_landblock.is_some());
+        let height = h.o(loot).location().unwrap().position_z - floor;
+        assert!(
+            height >= 0.125,
+            "unscaled center below the floor at {height}"
+        );
+    }
+
+    /// The killer has thirty seconds to loot before and after November 2002, which keeps the
+    /// corpse longer but destroys anything left in it, and ninety from January 2003.
+    #[test]
+    fn the_thirty_second_lock_outlasts_the_change_to_five_minute_corpses_and_then_triples() {
+        use empyrean_common::world_rules::{formula, Setting, WorldRules};
+
+        for (mode, duration, lock, on_ground) in [
+            ("ninety-seconds-lock-30", 90.0, 30.0, true),
+            ("five-minutes-lock-30", 300.0, 30.0, false),
+            ("five-minutes-lock-90", 300.0, 90.0, false),
+        ] {
+            let mut h = H::new();
+            let mut rules = WorldRules::default();
+            let key = "monster_corpses";
+            let setting = Setting::Name(mode.into());
+            rules.formulas.insert(key.into(), setting.clone());
+            h.w.era = rules.apply(EraId::Launch.rules()).unwrap();
+            assert_eq!(formula(&h.w.era.formulas, key), Some(setting));
+            h.player(P1, S1, "Tester", 10, 0);
+            h.player(P2, S2, "Helper", 10, 0);
+            h.creature(Class::Creature, MONSTER, "Drudge", 100);
+            h.o_mut(MONSTER).set_level(Some(1));
+            h.place(MONSTER);
+            let killer = h.info(P1);
+            creature_death::create_corpse(&mut h.w, MONSTER, Some(&killer), false);
+            let corpse = h.find_corpse().unwrap();
+            let loot = h.item(0x8000_0200, "Loot", ItemType::Gem, 10);
+            h.o_mut(loot)
+                .set_property(PropertyDataId::Setup, land::TEST_SETUP);
+            assert!(creature_death::container_try_add_to_inventory(
+                &mut h.w, corpse, loot
+            ));
+            assert_eq!(h.o(corpse).time_to_rot(), Some(duration), "{mode}");
+            world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(lock - 1.0));
+            assert!(corpse::has_permission(&mut h.w, corpse, P1), "{mode}");
+            assert!(!corpse::has_permission(&mut h.w, corpse, P2), "{mode}");
+            world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(2.0));
+            assert!(corpse::has_permission(&mut h.w, corpse, P2), "{mode}");
+            world_object_decay::decay(
+                &mut h.w,
+                corpse,
+                TimeSpan::from_seconds(duration - lock - 2.0),
+            );
+            assert!(!world_object_decay::decay_completed(h.o(corpse)), "{mode}");
+            world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(1.0));
+            assert!(world_object_decay::decay_completed(h.o(corpse)), "{mode}");
+            assert_eq!(
+                h.w.objects
+                    .get(loot)
+                    .is_some_and(|o| o.current_landblock.is_some()),
+                on_ground,
+                "{mode}"
             );
         }
     }

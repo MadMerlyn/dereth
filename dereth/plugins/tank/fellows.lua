@@ -132,7 +132,7 @@ task.every(1000, function()
 		health = vitals("health"),
 		stamina = vitals("stamina"),
 		mana = vitals("mana"),
-		target = E and E.target and E.target.id or nil,
+		target = E and E.target() and E.target().id or nil,
 		debuffs = E and E.debuff_list and E.debuff_list() or {},
 	})
 end)
@@ -243,7 +243,7 @@ function F.help_step()
 		local ok, why = pawait(p)
 		E.note(ok and "help: healed %s with %s" or "help: %s with %s: %s", m.name, h.name, tostring(why))
 		if ok then
-			E.tally.helps = (E.tally.helps or 0) + 1
+			E.count("helps")
 		end
 		return true
 	end
@@ -255,7 +255,7 @@ function F.help_step()
 	E.note(ok and "help: %s on %s (%s %d/%d)" or "help: %s on %s (%s %d/%d): %s", s.name, m.name, vital, v.current, v.max,
 		tostring(why))
 	if ok then
-		E.tally.helps = (E.tally.helps or 0) + 1
+		E.count("helps")
 	elseif string.find(tostring(why), OUT_OF_RANGE, 1, true) and need.object ~= nil and E.can("nav") then
 		-- Beyond the spell's reach: closer, and the help tried again at once.
 		helped[m.id .. ":" .. vital] = nil
@@ -317,13 +317,16 @@ function F.join(name)
 	if name == "" or name:find("[,%c;]") or F.E.same_name(name, game.player.name) then
 		return "Select another player or use /tank join <leader>."
 	end
+	if name:find("@", 1, true) then
+		return name .. " is on another world: no fellowship reaches them."
+	end
 	invitation = nil
 	local settings = game.player.options or {}
 	if settings.ignore_fellowship_requests then
 		return "Turn off Ignore Fellowship Requests before asking to join."
 	end
 	local ok, why = pcall(chat.command, "/t " .. name .. ", xp")
-	if not ok then return "Could not ask " .. name .. " to join: " .. tostring(why) end
+	if not ok then return "Could not ask " .. name .. " to join: " .. F.E.plain_error(why) end
 	if settings.fellowship_auto_accept_requests then
 		return "Sent xp to " .. name .. ". Automatically Accept Fellowship Requests is on for everyone."
 	end
@@ -475,7 +478,11 @@ local function command(name, id, said)
 	local E = F.E
 	E.note("fellow: %s says %s", name, verb)
 	if verb == "xp" then
-		if member(f, name) then
+		-- A tell reaches a player of another world of the Dereth Network, Name@world; a fellowship
+		-- doesn't.
+		if string.find(name, "@", 1, true) then
+			tell(name, "I can only recruit players of my own world.")
+		elseif member(f, name) then
 			tell(name, "You are already in the fellowship.")
 		elseif #(f.members or {}) >= FULL then
 			for _, w in ipairs(line) do

@@ -79,37 +79,32 @@ pub(crate) fn mutate_melee_weapon(
     // scripts, named by its kind (ClassicACE's `GetDamageScript` and `GetOffenseDefenseScript` at
     // its Infiltration ruleset).
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Melee.cs
-    let era_scripts = roll.era_script.map(|script| {
-        (
-            format!("MeleeWeapons.Damage_WieldDifficulty_DamageVariance.Infiltration.{script}.txt"),
-            format!(
-                "MeleeWeapons.WeaponOffense_WeaponDefense.Infiltration.{}_offense_defense.txt",
-                empyrean_tables::logic::era::infiltration::script_short_name(script)
-            ),
-        )
-    });
+    let era_scripts = roll.era_script.map(era_melee_scripts);
+
+    // DIVERGE: V588 a world's own mix may say which tier's column of the scripts makes it.
+    let script_tier = roll.tier_of_scripts(profile.tier);
 
     // mutate Damage / WieldDifficulty / Variance
     let script_name = era_scripts.as_ref().map_or_else(
         || get_damage_script(weapon_skill, roll.weapon_type),
-        |s| s.0.clone(),
+        |s| s[0].clone(),
     );
 
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
 
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // mutate WeaponOffense / WeaponDefense
     let script_name = era_scripts.as_ref().map_or_else(
         || get_offense_defense_script(weapon_skill, roll.weapon_type),
-        |s| s.1.clone(),
+        |s| s[1].clone(),
     );
 
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
 
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // weapon speed
     if let Some(weapon_time) = wo.weapon_time() {
@@ -140,14 +135,18 @@ pub(crate) fn mutate_melee_weapon(
     wo.set_item_workmanship(Some(workmanship_chance::roll(profile.tier)));
 
     // burden
-    mutate_burden(wo, profile, true);
+    mutate_burden(wo, profile);
 
     // missile / magic defense
-    // DIVERGE: an earlier era's weapon rolls neither (ClassicACE: "Infiltration data has these in
-    // the offense_defense.txt files").
-    if roll.era_script.is_none() {
-        wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
-        wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
+    // DIVERGE: an earlier era's weapon has them from its script (ClassicACE: "Infiltration data has
+    // these in the offense_defense.txt files"), and a world may have neither
+    // (`EraRules.weapon_defense_bonuses`).
+    if !w.era.weapon_defense_bonuses {
+        wo.set_weapon_missile_defense(None);
+        wo.set_weapon_magic_defense(None);
+    } else if roll.era_script.is_none() {
+        wo.set_weapon_missile_defense(missile_magic_defense::roll(script_tier).map(f64::from));
+        wo.set_weapon_magic_defense(missile_magic_defense::roll(script_tier).map(f64::from));
     }
 
     // spells
@@ -168,6 +167,18 @@ pub(crate) fn mutate_melee_weapon(
 
     // long description
     wo.set_long_desc(get_long_desc_in(w.era.loot_rules, wo));
+}
+
+/// Not ACE: the two mutation scripts of an earlier era's melee weapon whose kind is `script`: its
+/// damage, and its offense and defense.
+pub(crate) fn era_melee_scripts(script: &str) -> [String; 2] {
+    [
+        format!("MeleeWeapons.Damage_WieldDifficulty_DamageVariance.Infiltration.{script}.txt"),
+        format!(
+            "MeleeWeapons.WeaponOffense_WeaponDefense.Infiltration.{}_offense_defense.txt",
+            empyrean_tables::logic::era::infiltration::script_short_name(script)
+        ),
+    ]
 }
 
 // ACE: LootGenerationFactory.GetDamageScript

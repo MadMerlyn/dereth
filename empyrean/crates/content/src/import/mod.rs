@@ -19,7 +19,7 @@ use empyrean_common::era::EraId;
 
 use crate::error::ImportError;
 use crate::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use crate::loot_pools::{LootCantrips, LootMix, LootMutation, LootPool, LootSpells};
+use crate::loot_pools::{LootCantrips, LootHeritage, LootMix, LootMutation, LootPool, LootSpells};
 use crate::models::world::*;
 use crate::pack::{BuildStats, PackWriter, TableId};
 use crate::records::WeenieIndex;
@@ -65,8 +65,12 @@ pub struct WorldContent {
     pub loot_cantrips: Vec<LootCantrips>,
     /// Not ACE: the world's own mutation scripts, each replacing ACE's of its name.
     pub loot_mutations: Vec<LootMutation>,
+    /// Not ACE: how often its magic loot is for one heritage, by kind of item.
+    pub loot_heritages: Vec<LootHeritage>,
     /// The world's own rules, over its era's ([`empyrean_common::world_rules`]).
     pub rules: Option<empyrean_common::world_rules::WorldRules>,
+    /// Not ACE: the quests counted for the whole server and the events remembered over a restart.
+    pub marks: crate::server_marks::ServerMarks,
     /// The era the content is for, recorded in the pack's header (not a world table).
     pub era: EraId,
 }
@@ -179,6 +183,13 @@ impl WorldContent {
                 return Err(ImportError::Refused(vec![format!("{}: twice", c.item())]));
             }
         }
+        let mut heritage_keys = std::collections::BTreeSet::new();
+        for h in &self.loot_heritages {
+            h.validate().map_err(|e| ImportError::Refused(vec![e]))?;
+            if !heritage_keys.insert(h.key()) {
+                return Err(ImportError::Refused(vec![format!("{}: twice", h.item())]));
+            }
+        }
         let mut w = PackWriter::new(dataset_id, IMPORTER_VERSION).era(self.era);
         for &t in TableId::ALL {
             if matches!(t, TableId::GROUPED_TREASURE | TableId::LOOT_POLICY)
@@ -187,6 +198,9 @@ impl WorldContent {
                 continue;
             }
             if t == TableId::RULES && self.rules.is_none() {
+                continue;
+            }
+            if t == TableId::SERVER_MARKS && self.marks.is_empty() {
                 continue;
             }
             if t == TableId::WORLD_KEYS && keys.is_none() {
@@ -206,6 +220,7 @@ impl WorldContent {
                 || (t == TableId::LOOT_SPELLS && self.loot_spells.is_empty())
                 || (t == TableId::LOOT_CANTRIPS && self.loot_cantrips.is_empty())
                 || (t == TableId::LOOT_MUTATION && self.loot_mutations.is_empty())
+                || (t == TableId::LOOT_HERITAGE && self.loot_heritages.is_empty())
             {
                 continue;
             }
@@ -276,6 +291,12 @@ impl WorldContent {
             r.check().map_err(|e| ImportError::Refused(vec![e]))?;
             w.add(TableId::RULES, 1, r)?;
         }
+        if !self.marks.is_empty() {
+            self.marks
+                .check()
+                .map_err(|e| ImportError::Refused(vec![e]))?;
+            w.add(TableId::SERVER_MARKS, 1, &self.marks)?;
+        }
         for p in &self.loot_pools {
             w.add(TableId::LOOT_POOL, p.key(), p)?;
         }
@@ -291,6 +312,9 @@ impl WorldContent {
         for m in &self.loot_mutations {
             w.add(TableId::LOOT_MUTATION, m.key(), m)?;
         }
+        for h in &self.loot_heritages {
+            w.add(TableId::LOOT_HERITAGE, h.key(), h)?;
+        }
         if let Some(k) = keys {
             k.check().map_err(|e| ImportError::Refused(vec![e]))?;
             w.add(TableId::WORLD_KEYS, 1, k)?;
@@ -303,15 +327,10 @@ impl WorldContent {
             r.check().map_err(|e| ImportError::Refused(vec![e]))?;
             w.add(TableId::TABLE_ROWS, n as u64 + 1, r)?;
         }
-        let mut layers = std::collections::BTreeSet::new();
+        crate::world_migrations::LayerMigrations::check_sequence(migrations)
+            .map_err(|e| ImportError::Refused(vec![e]))?;
         for (n, m) in migrations.iter().enumerate() {
             m.check().map_err(|e| ImportError::Refused(vec![e]))?;
-            if !layers.insert(m.layer.as_str()) {
-                return Err(ImportError::Refused(vec![format!(
-                    "{}: migrations twice",
-                    m.layer
-                )]));
-            }
             w.add(TableId::MIGRATIONS, n as u64 + 1, m)?;
         }
         w.finish()
@@ -414,11 +433,13 @@ pub fn import_for<R: Read>(dump: R, era: EraId) -> Result<(Vec<u8>, Imported), I
                     | "empyrean_grouped_treasure"
                     | "empyrean_loot_policy"
                     | "empyrean_rules"
+                    | "empyrean_server_marks"
                     | "empyrean_loot_pool"
                     | "empyrean_loot_mix"
                     | "empyrean_loot_spells"
                     | "empyrean_loot_cantrips"
                     | "empyrean_loot_mutation"
+                    | "empyrean_loot_heritage"
             ) && !rows.declared.iter().any(|d| d == t)
         })
         .collect();
@@ -514,11 +535,13 @@ pub fn build_from_for<R: Read>(
                     | "empyrean_grouped_treasure"
                     | "empyrean_loot_policy"
                     | "empyrean_rules"
+                    | "empyrean_server_marks"
                     | "empyrean_loot_pool"
                     | "empyrean_loot_mix"
                     | "empyrean_loot_spells"
                     | "empyrean_loot_cantrips"
                     | "empyrean_loot_mutation"
+                    | "empyrean_loot_heritage"
             ) && !rows.declared.iter().any(|d| d == t)
         })
         .collect();

@@ -27,14 +27,14 @@
     .map(([role, file_name]) => ({ role, file_name, size: 512 * 1048576, modified: 0, read_only: false, iterations: it[role] }));
 
   // The client's era table, as the backend sends it.
-  const NAMES = ["ratings", "consolidated_weapon_skills", "item_spell_auras", "assessed_armor_and_ratings", "swear_to_lower_level", "pre_order_items_and_rares", "dual_wield", "weapon_masteries", "innate_augmentations", "aetheria", "luminance", "contracts", "titles", "cloaks", "trinkets", "journal", "trade", "housing", "apartments", "tinkering", "cantrips", "spell_research", "chess", "swear_xp_cost", "lifestone_protection", "creation_credit_carry_over", "skill_alteration", "augmentations", "pk_lite", "marketplace_recall", "endurance_benefits", "lifestone_recall", "pk_arena_recalls", "player_corpse_hour_minimum", "component_burn_skill_discount", "war_and_life_projectile_criticals", "war_magic_skill_damage_bonus", "transfer_overflow_reduces_source", "item_enchantment_redirection", "spell_tabs", "fellowship_options", "corpse_permissions", "corpse_location_notices", "chat_log", "corpse_command", "allegiance_messages", "allegiance_oath_confirmation", "allegiance_boot", "appraisal_without_skills", "trade_notes_cash_anywhere", "allegiance_officers_and_bans", "allegiance_name", "fellowship_share_loot", "fellowship_auto_accept", "fellowship_open", "allegiance_chat", "creation_skill_bonus_as_experience", "global_chat_rooms", "spell_charge", "spell_economy", "allegiance_titles_and_lock", "allegiance_house_commands", "heritage_viamontian", "heritage_umbraen", "heritage_gear_knight", "heritage_tumerok", "heritage_lugian", "heritage_empyrean", "heritage_penumbraen", "heritage_undead", "heritage_olthoi", "heritage_olthoi_spitter", "character_restore", "squelch_filters", "multi_strike_attacks", "salvaging", "two_handed_combat", "void_magic", "shield_skill", "recklessness", "sneak_attack", "dirty_fighting", "summoning"];
+  const NAMES = ["ratings", "consolidated_weapon_skills", "item_spell_auras", "assessed_armor_and_ratings", "swear_to_lower_level", "pre_order_items_and_rares", "dual_wield", "weapon_masteries", "innate_augmentations", "aetheria", "luminance", "contracts", "titles", "cloaks", "trinkets", "journal", "trade", "housing", "apartments", "tinkering", "cantrips", "spell_research", "chess", "swear_xp_cost", "lifestone_protection", "creation_credit_carry_over", "skill_alteration", "augmentations", "pk_lite", "marketplace_recall", "endurance_benefits", "lifestone_recall", "pk_arena_recalls", "player_corpse_hour_minimum", "component_burn_skill_discount", "war_and_life_projectile_criticals", "war_magic_skill_damage_bonus", "transfer_overflow_reduces_source", "item_enchantment_redirection", "spell_tabs", "fellowship_options", "corpse_permissions", "corpse_location_notices", "chat_log", "corpse_command", "allegiance_messages", "allegiance_oath_confirmation", "allegiance_boot", "appraisal_without_skills", "trade_notes_cash_anywhere", "allegiance_officers_and_bans", "allegiance_name", "fellowship_share_loot", "fellowship_auto_accept", "fellowship_open", "allegiance_chat", "creation_skill_bonus_as_experience", "global_chat_rooms", "spell_charge", "spell_economy", "allegiance_titles_and_lock", "allegiance_house_commands", "heritage_viamontian", "heritage_umbraen", "heritage_gear_knight", "heritage_tumerok", "heritage_lugian", "heritage_empyrean", "heritage_penumbraen", "heritage_undead", "heritage_olthoi", "heritage_olthoi_spitter", "character_restore", "squelch_filters", "multi_strike_attacks", "salvaging", "two_handed_combat", "void_magic", "shield_skill", "recklessness", "sneak_attack", "dirty_fighting", "summoning", "mansion_recall", "house_available", "allegiance_storage", "still_creatures_on_radar", "fellowship_bonus", "seven_spell_tabs", "eighth_spell_tab", "level_eight_filter", "enlightenment"];
   const SECOND = NAMES.slice(24, 62);
   const SEVENTH = NAMES.slice(72, 76);
   const table = (on) => Object.fromEntries(NAMES.map((n) => [n, on(n)]));
   const eras = [
     { name: "eor", label: "End of Retail", needs: "modern", offered: true, features: table((n) => n !== "spell_research" && n !== "swear_xp_cost" && n !== "creation_skill_bonus_as_experience") },
-    { name: "infiltration", label: "Infiltration (February 2005)", needs: "classic", offered: true, features: table((n) => (SECOND.includes(n) && n !== "creation_skill_bonus_as_experience") || SEVENTH.includes(n) || ["trade", "housing", "apartments", "tinkering", "cantrips", "chess", "swear_xp_cost"].includes(n)) },
-    { name: "launch", label: "Launch (1999)", needs: "classic", offered: true, pair: { portal: [2021, 4294967295], cell: [1537, 4294967295] }, features: table((n) => n === "spell_research" || n === "swear_xp_cost" || n === "creation_skill_bonus_as_experience") },
+    { name: "infiltration", label: "Infiltration (February 2005)", needs: "classic", offered: true, features: table((n) => (SECOND.includes(n) && n !== "creation_skill_bonus_as_experience") || SEVENTH.includes(n) || ["trade", "housing", "apartments", "tinkering", "cantrips", "chess", "swear_xp_cost", "mansion_recall", "house_available", "allegiance_storage", "still_creatures_on_radar", "fellowship_bonus", "seven_spell_tabs"].includes(n)) },
+    { name: "launch", label: "Launch (1999)", needs: "classic", offered: true, pair: { portal: [2021, 4294967295], cell: [1537, 4294967295] }, features: table((n) => n === "spell_research" || n === "swear_xp_cost" || n === "still_creatures_on_radar" || n === "fellowship_bonus" || n === "creation_skill_bonus_as_experience") },
   ];
   eras[1].pair = { portal: [2021, 4294967295], cell: [1537, 4294967295] };
   const classic_pairs = [
@@ -74,6 +74,10 @@
       emulator_version: "0.1.2", development_status: "Development",
       era: "infiltration", era_source: "world", features_source: "world",
       era_features: "ratings=false,trade=true,aetheria=true,housing=true,apartments=true,tinkering=true,cantrips=true,chess=true,swear_xp_cost=true",
+    }),
+    world("longroad", "The Long Road", "empyrean", "online", 64, "PvE", {
+      description: "Launch to the end, a month of the game at a time.", emulator_version: "0.6.3", development_status: "Stable",
+      era: "launch", era_source: "world", features_source: "world", month: { id: "2002-11-the-iron-coast", title: "The Iron Coast", date: "2002-11-12" },
     }),
     world("harvestgain", "Harvestgain", "ace", "high", 342, "PvE", {
       description: "End of retail, as it was. Free buff bot at the Holtburg lifestone.",
@@ -215,7 +219,8 @@
   let chosenInterface = location.hash === "#interface" ? null : "Horizon";
   const interfaceOffers = [
     { name: "Horizon", line: "Dereth's own interface, with hotbars, a minimap and nameplates." },
-    { name: "Modern", line: "The interface the game had from its 2005 redesign to the end of retail." },
+    { name: "Modern", line: "The interface the game had from 2013 to the end of retail, with windows you can move." },
+    { name: "Fixed", line: "The interface the game had from its 2005 redesign until 2013, with panels in fixed places." },
     { name: "Classic", line: "The interface the game had before its 2005 redesign; it needs Classic data files." },
   ];
   let message = null;
@@ -535,6 +540,32 @@
     };
   };
   const hosts = [];
+  // A few of the game's months, one not finished, and a hosted world put on one.
+  const month = (id, title, date, era, written = true) => {
+    const [y, m] = date.split("-").map(Number);
+    return { id, era, written, title, date, when: `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1]} ${y}` };
+  };
+  const months = [
+    month("base", "Launch", "1999-11-23", "launch"),
+    month("2000-01-dark-thaw", "Dark Thaw", "2000-01-20", "launch"),
+    month("2001-06-chains-of-command", "Chains of Command", "2001-06-19", "launch"),
+    month("2001-10-dark-majesty", "Dark Majesty", "2001-10-23", "launch"),
+    month("2002-09-verdict", "Verdict", "2002-09-10", "launch"),
+    month("2002-10-festivus", "Festivus", "2002-10-15", "launch", false),
+    month("2002-11-the-iron-coast", "The Iron Coast", "2002-11-12", "launch"),
+    month("2002-12-the-hall-of-the-tusker-king", "The Hall of the Tusker King", "2002-12-10", "launch"),
+    month("2005-02-infiltration", "Infiltration", "2005-02-15", "infiltration"),
+    month("2005-07-throne-of-destiny", "Throne of Destiny", "2005-07-17", "eor"),
+    month("2005-08-friend-and-foe", "Friend and Foe", "2005-08-16", "eor"),
+    month("2014-03-spring-2014", "Spring 2014", "2014-03-11", "eor"),
+    month("2014-05-may-patch", "May Patch", "2014-05-08", "eor"),
+  ];
+  const makeMonth = (h, id) => {
+    const { title, date } = months.find((m) => m.id === id);
+    Object.assign(h, { busy: "Getting its month ready...", making: { step: "downloading", what: "the game, month by month", done: 48e6, total: 592e6 },
+      plays: { ...h.plays, month_systems: { ...eras.find((e) => e.name === h.settings.era)?.features, squelch_filters: true } },
+      world_release: { name: "Dereth", layer: id, release: "v0.3.0", month: id, named: { id, title, date }, notes: "", offered: null, offered_notes: "", pending: null, undo: null, movable: null, movable_notes: "", moved_from: null, message: null, checked: null, releases_from: null } });
+  };
   const hostBy = (id) => hosts.find((h) => h.id === id);
   // The other worlds on this computer, once the page has looked: an ACE world a Windows service
   // runs, an Empyrean world the launcher has seen run from a folder, stopped now, and an Empyrean
@@ -582,6 +613,38 @@
         plays: { database: "era", pack: "world.pack", dat_overlay: null, content_overlay: null, published: null, network_key: false, base: null, era_bases: [] }, unpublished_changes: null, game: "dereth" });
       return id;
     },
+    // As the backend: the months of the newest release, some of them here, by the eras players name.
+    // `#server=offline`: they can't be read.
+    world_months: () => {
+      if (window.demoOffline) throw "Could not reach GitHub. Check your internet connection and try again.";
+      const own = (from, to) => months.filter((m) => m.date >= from && m.date < to && m.written).map((m) => m.id);
+      return { release: "v0.3.0", months, eras: [
+        { name: "Launch", span: "Nov 1999 to Oct 2001", months: own("1999", "2001-10-23") },
+        { name: "Dark Majesty", span: "Oct 2001 to Feb 2005", months: own("2001-10-23", "2005-07") },
+        { name: "Throne of Destiny", span: "Jul 2005 to Mar 2014", months: own("2005-07", "2014-05") },
+        { name: "End of Retail", span: "May 2014", months: own("2014-05", "2020") }] };
+    },
+    month_needs: ({ month }) => {
+      const m = months.find((x) => x.id === month);
+      const own = month === "2014-05-may-patch";
+      const downloads = own ? [{ kind: "world", what: "End of Retail's world", bytes: 49e6 }]
+        : [{ kind: "months", what: "the game, month by month", bytes: 131e6 }, { kind: "capture", what: "cell-2001-03-26", bytes: 44e6 }, { kind: "capture", what: "portal-2001-04-02", bytes: 51e6 }];
+      return { month: m, data_files: m.era === "eor" ? "End of Retail" : "Infiltration", dats: m.era === "eor" ? "C:\\Turbine\\Asheron's Call" : null, downloads,
+        bytes: downloads.reduce((sum, d) => sum + d.bytes, 0), disk: 14e8, free: 213e9, fits: true };
+    },
+    create_month_host: ({ settings, month }) => {
+      const id = handlers.create_host({ settings: { ...settings, era: months.find((m) => m.id === month).era } });
+      makeMonth(hostBy(id), month);
+      return id;
+    },
+    host_moves: ({ id }) => {
+      const named = hostBy(id).world_release?.named ?? months[months.length - 1];
+      return { on: months.find((m) => m.id === named.id), to: months.filter((m) => m.written && m.date > named.date), characters: true, why: null };
+    },
+    move_host_month: ({ id, month }) => makeMonth(hostBy(id), month),
+    cancel_host_month: ({ id }) => { Object.assign(hostBy(id), { busy: null, making: null, message: "Stopped." }); },
+    // The month being made is ready.
+    demo_month_made: ({ id }) => { const h = hostBy(id); Object.assign(h, { busy: null, making: null, prepared: true, message: `This world plays ${h.world_release.named.title}.` }); },
     // A Yalain world, kept as an Empyrean one: its settings are the hosted world's own.
     create_yalain_host: ({ settings }) => {
       const id = handlers.create_host({ settings });

@@ -208,10 +208,11 @@ pub const SECTIONS: &[Section] = &[
             e(
                 "publish_portals",
                 "PublishPortals",
-                "Also serve GET /portals on the status endpoint: every portal placed in the world,\n\
-                 with its destination and level limits, as a tab-separated table that clients use to\n\
-                 route through portals; and GET /places: its lifestones, portals, vendors and people,\n\
-                 for clients' maps. Off by default; it needs status_address.",
+                "Send Dereth clients every portal placed in the world, with its destination and level\n\
+                 limits, to route through portals, and its lifestones, portals, vendors and people,\n\
+                 for their maps. With status_address set, the status endpoint also serves both, as\n\
+                 GET /portals and GET /places. Off by default, because it shows the hidden portals\n\
+                 too; `empyrean-import world host` turns it on for the months it hosts.",
             ),
             e(
                 "interactive_console",
@@ -555,8 +556,9 @@ pub const SECTIONS: &[Section] = &[
         array: false,
         help: "The status ping: a launcher that knows only the world's host and port asks, in two small\n\
                datagrams on the game port and with no login, whether the world is open, how many are on,\n\
-               its era and systems, the server software and the world's name. The first step answers\n\
-               with a short-lived token only, never more bytes than it was sent; the second must carry it.",
+               its era, month and systems, the server software and the world's name. The first step\n\
+               answers with a short-lived token only, never more bytes than it was sent; the second must\n\
+               carry it.",
         keys: &[
             Key {
                 unset: "true",
@@ -659,6 +661,54 @@ pub const SECTIONS: &[Section] = &[
                     "Seconds a character must have played before it sends to the network: tells, room lines, channels.",
                 )
             },
+            Key {
+                unset: "false",
+                ..e(
+                    "phasing",
+                    "Phasing",
+                    "Players of other phasing worlds who stand where this world's players stand are seen here,\n\
+                     where nobody can touch them, and heard as they speak aloud; this world's players are seen\n\
+                     and heard there. @dn phase off takes one character out, dn admin phase off the world.",
+                )
+            },
+            Key {
+                unset: "0.0",
+                ..e(
+                    "phasing_translucency",
+                    "PhasingTranslucency",
+                    "How see-through a player of another world is: 0.0, solid, to 1.0, unseen.",
+                )
+            },
+            Key {
+                unset: "7",
+                ..e(
+                    "phasing_radar_color",
+                    "PhasingRadarColor",
+                    "The radar color of a player of another world, 1 to 10. The game shows lifestones 1 blue,\n\
+                     creatures 2 gold, players 3 white, portals 4 purple, player killers 5 red, PK-lite\n\
+                     players 6 pink, NPCs and vendors 8 yellow, staff 9 cyan and fellows 10 bright green,\n\
+                     and 7 green for nothing else.",
+                )
+            },
+            Key {
+                unset: "30",
+                ..e(
+                    "phasing_most",
+                    "PhasingMost",
+                    "The most players of other worlds one player is shown at once, the nearest first: 1 to 2000.\n\
+                     Of a crowd the hub sends this world at most 50 standing in one block, 2000 in all.",
+                )
+            },
+            Key {
+                unset: "[]",
+                ..e(
+                    "phasing_off_blocks",
+                    "PhasingOffBlocks",
+                    "Blocks of the map kept out of phasing, as [\"0xA9B4\"]: a character standing in one\n\
+                     neither sees players of other worlds nor is seen by them. @loc shows a block as the\n\
+                     first four digits of where you stand.",
+                )
+            },
         ],
     },
     Section {
@@ -717,9 +767,8 @@ pub const SECTIONS: &[Section] = &[
                 toml: "max_characters_per_account",
                 ace: "MaxCharactersPerAccount",
                 in_ace: false,
-                help: "The characters an account may hold, up to 20. Left out, the era's own: 5 on a Launch\n\
-                       world, 11 otherwise. Characters already over the limit keep playing; only creating a\n\
-                       new one is refused.",
+                help: "The characters an account may hold, up to 20. Left out, 11, whatever the era. Characters\n\
+                       already over the limit keep playing; only creating a new one is refused.",
                 unset: "11",
                 written: true,
             },
@@ -1098,6 +1147,55 @@ pub const SECTIONS: &[Section] = &[
                 "Summoning",
                 "The Summoning skill.",
             ),
+            system(
+                "mansion_recall",
+                "MansionRecall",
+                "@house mansion_recall, to the monarch's villa or mansion. Also needs housing.",
+            ),
+            system(
+                "house_available",
+                "HouseAvailable",
+                "@house available, the list of houses for sale. Also needs housing.",
+            ),
+            system(
+                "allegiance_storage",
+                "AllegianceStorage",
+                "Opening a house's storage to an allegiance. Also needs housing.",
+            ),
+            system(
+                "still_creatures_on_radar",
+                "StillCreaturesOnRadar",
+                "A creature that stands still shows on the radar.",
+            ),
+            system(
+                "fellowship_bonus",
+                "FellowshipBonus",
+                "Fellows who share evenly each take more than an even part of the experience.",
+            ),
+            system(
+                "seven_spell_tabs",
+                "SevenSpellTabs",
+                "Seven tabs on the spellcasting panel instead of five (the client only; the server\n\
+                 announces it). Also needs spell_tabs.",
+            ),
+            system(
+                "eighth_spell_tab",
+                "EighthSpellTab",
+                "The spellcasting panel's eighth tab (the client only; the server announces it). Also\n\
+                 needs seven_spell_tabs.",
+            ),
+            system(
+                "level_eight_filter",
+                "LevelEightFilter",
+                "The spellbook's filter for spells of the eighth level (the client only; the server\n\
+                 announces it).",
+            ),
+            system(
+                "enlightenment",
+                "Enlightenment",
+                "The Enlightenment line on an appraised character (the client only; the server\n\
+                 announces it).",
+            ),
             e(
                 "any_dat_files",
                 "AnyDatFiles",
@@ -1427,13 +1525,69 @@ pub fn from_toml_str_with_renames(text: &str, renames: &[Renamed]) -> Result<Par
             None => report.unknown.push(renamed.old.to_owned()),
         }
     }
-    let config: MasterConfiguration = Value::Table(ace).try_into().map_err(ConfigError::Toml)?;
+    let phasing_wrong = wrong_phasing(&mut ace);
+    let mut config: MasterConfiguration =
+        Value::Table(ace).try_into().map_err(ConfigError::Toml)?;
+    config.federation.phasing_wrong = phasing_wrong;
     Ok(Parsed {
         config,
         unknown_keys: report.unknown,
         ignored: report.ignored,
         deprecated,
     })
+}
+
+/// The phasing settings of `ace` (its ACE-named table) of the wrong kind, each taken out so that the
+/// rest of the file still loads: a wrong one keeps phasing off and nothing else
+/// ([`crate::federation_configuration::FederationConfiguration::phasing_wrong`]). Blocks are written
+/// as quoted hex, as `"0xA9B4"`: a bare number may have been meant in tens.
+fn wrong_phasing(ace: &mut Table) -> Option<String> {
+    type Fits = fn(&Value) -> bool;
+    // Numbers may be written as strings, as everywhere else in the file.
+    fn text(v: &Value) -> Option<&str> {
+        v.as_str()
+    }
+    fn whole(v: &Value) -> bool {
+        v.as_integer().is_some_and(|i| u32::try_from(i).is_ok())
+            || text(v).is_some_and(|s| s.parse::<u32>().is_ok())
+    }
+    fn number(v: &Value) -> bool {
+        v.as_float().is_some_and(f64::is_finite)
+            || v.is_integer()
+            || text(v).is_some_and(|s| s.parse::<f64>().is_ok_and(f64::is_finite))
+    }
+    let federation = ace.get_mut("Federation")?.as_table_mut()?;
+    let kinds: [(&str, &str, &str, Fits); 5] = [
+        ("Phasing", "phasing", "true or false", Value::is_bool),
+        (
+            "PhasingTranslucency",
+            "phasing_translucency",
+            "a number",
+            number,
+        ),
+        (
+            "PhasingRadarColor",
+            "phasing_radar_color",
+            "a whole number",
+            whole,
+        ),
+        ("PhasingMost", "phasing_most", "a whole number", whole),
+        (
+            "PhasingOffBlocks",
+            "phasing_off_blocks",
+            "a list of quoted blocks, as [\"0xA9B4\"]",
+            |v| v.as_array().is_some_and(|a| a.iter().all(Value::is_str)),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (key, name, kind, fits) in kinds {
+        if federation.get(key).is_some_and(|v| !fits(v)) {
+            if let Some(v) = federation.remove(key) {
+                wrong.push(format!("federation.{name} = {v} is not {kind}"));
+            }
+        }
+    }
+    (!wrong.is_empty()).then(|| wrong.join("; "))
 }
 
 /// The warnings a loaded `empyrean.toml` at `file` gives at start-up, one line each: every unknown

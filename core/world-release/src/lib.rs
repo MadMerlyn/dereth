@@ -76,6 +76,11 @@ pub struct WorldSql {
 pub struct Layer {
     /// `base`, or the patch's id, `<yyyy-mm>-<name>`.
     pub id: String,
+    /// What a person calls its month (`The Iron Coast`); `None` in a manifest from before layers had
+    /// one, and for a base that is no month of the game's.
+    pub title: Option<String>,
+    /// The day its month began, `YYYY-MM-DD`, when it has a title.
+    pub date: Option<String>,
     /// Its world, by the hash of its rows as the builder writes them.
     pub dataset_id: String,
     pub era: String,
@@ -178,6 +183,8 @@ impl Manifest {
             };
             layers.push(Layer {
                 id: s(l, "id")?,
+                title: opt(l, "title"),
+                date: opt(l, "date"),
                 dataset_id: s(l, "dataset_id")?,
                 era: s(l, "era")?,
                 written: l["written"].as_bool().unwrap_or(false),
@@ -232,17 +239,17 @@ impl Manifest {
             .map_or_else(|| self.release.clone(), |v| format!("v{v}"))
     }
 
-    /// The layer a host serves for `wanted`: the one it names, or the newest written layer.
+    /// The layer a host serves for `wanted`: the one it names, or the newest written layer that has
+    /// a pack (a release may name written layers it holds no pack of).
     ///
     /// # Errors
     /// A layer the world doesn't have, or a world with no written layer.
     pub fn layer(&self, wanted: &str) -> Result<&Layer, String> {
         if wanted.is_empty() {
-            return self
-                .layers
-                .iter()
-                .rev()
-                .find(|l| l.written)
+            let newest = || self.layers.iter().rev().filter(|l| l.written);
+            return newest()
+                .find(|l| l.pack.is_some())
+                .or_else(|| newest().next())
                 .ok_or_else(|| format!("{} {} has no written layer", self.world, self.release));
         }
         self.layers

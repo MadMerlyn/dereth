@@ -2,6 +2,7 @@
 //! Port of `Source/ACE.Server/Factories/LootGenerationFactory_Caster.cs`.
 
 use empyrean_common::dotnet::CsCast;
+use empyrean_common::era::LootRules;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_entity::enums::{DamageType, Skill, Usable, WieldRequirement};
@@ -21,6 +22,7 @@ use crate::factories::loot_generation_factory::{
     world_object_factory_create_new_world_object,
 };
 use crate::factories::loot_generation_factory_magic::assign_magic;
+use crate::factories::loot_generation_factory_spells::loot_spell_at_level;
 use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
@@ -59,10 +61,13 @@ pub(crate) fn mutate_caster(
     is_magical: bool,
     roll: &mut TreasureRoll,
 ) {
+    // DIVERGE: V588 a world's own mix may say which tier's column of the scripts makes it.
+    let script_tier = roll.tier_of_scripts(profile.tier);
+
     // mutate ManaConversionMod
     let mutation_filter = mutation_cache::get_mutation(w, "Casters.caster.txt")
         .expect("NullReferenceException: no mutation script");
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // mutate ElementalDamageMod / WieldRequirements
     let is_elemental = wo.w_damage_type() != DamageType::Undef;
@@ -70,21 +75,14 @@ pub(crate) fn mutate_caster(
     // elemental script (ClassicACE's `GetCasterScript` at its Infiltration ruleset).
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Caster.cs
     let script_name = if roll.era_script.is_some() {
-        format!(
-            "Casters.Infiltration.caster_{}.txt",
-            if is_elemental {
-                "elemental"
-            } else {
-                "non_elemental"
-            }
-        )
+        era_caster_script(is_elemental)
     } else {
         get_caster_script(is_elemental)
     };
 
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // this part was not handled by mutation filter
     if wo.wield_requirements() == WieldRequirement::RawSkill {
@@ -96,9 +94,12 @@ pub(crate) fn mutate_caster(
     }
 
     // mutate WeaponDefense
-    let mutation_filter = mutation_cache::get_mutation(w, "Casters.weapon_defense.txt")
-        .expect("NullReferenceException: no mutation script");
-    mutation_filter.try_mutate(wo, profile.tier);
+    // DIVERGE: a world's casters may have none (`EraRules.weapon_defense_bonuses`).
+    if w.era.weapon_defense_bonuses {
+        let mutation_filter = mutation_cache::get_mutation(w, "Casters.weapon_defense.txt")
+            .expect("NullReferenceException: no mutation script");
+        mutation_filter.try_mutate(wo, script_tier);
+    }
 
     // material type
     let material_type = get_material_type(w, wo, profile.tier);
@@ -124,10 +125,17 @@ pub(crate) fn mutate_caster(
     // burden?
 
     // missile defense / magic defense
-    // DIVERGE: an earlier era's caster rolls neither (ClassicACE at its Infiltration ruleset).
-    if roll.era_script.is_none() {
-        wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
-        wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
+    // DIVERGE: under an earlier era's loot rules its caster rolls as its melee weapons' scripts
+    // do, at most 2.5% (Turbine's treasure notes of March 2004: every type of weapon), and a world
+    // may have neither (`EraRules.weapon_defense_bonuses`).
+    if w.era.weapon_defense_bonuses {
+        let tier = if w.era.loot_rules == LootRules::Infiltration && roll.era_script.is_some() {
+            script_tier.min(6)
+        } else {
+            script_tier
+        };
+        wo.set_weapon_missile_defense(missile_magic_defense::roll(tier).map(f64::from));
+        wo.set_weapon_magic_defense(missile_magic_defense::roll(tier).map(f64::from));
     }
 
     // spells
@@ -173,10 +181,14 @@ fn mutate_caster_spell_did(w: &World, wo: &mut WorldObject, profile: &TreasureDe
     let spell_level =
         crate::factories::loot_generation_factory_spells::roll_spell_level(w, profile.tier);
 
-    let spell_did = spell_levels[usize::try_from(spell_level - 1).expect("levels 1-8")].0;
-    wo.set_spell_did(Some(spell_did));
+    let Some(id) = loot_spell_at_level(w, spell_levels, spell_level) else {
+        wo.set_spell_did(None);
+        wo.set_item_mana_cost(None);
+        return;
+    };
+    wo.set_spell_did(Some(id.0));
 
-    let spell = Spell::new(w, spell_did, true);
+    let spell = Spell::from_spell_id(w, id, true);
 
     let castable_mod = if caster_slot_spells::is_orb(wo) {
         5.0f32
@@ -199,4 +211,16 @@ fn get_caster_script(is_elemental: bool) -> String {
     };
 
     format!("Casters.caster_{elemental_str}.txt")
+}
+
+/// Not ACE: the mutation script of an earlier era's caster.
+pub(crate) fn era_caster_script(is_elemental: bool) -> String {
+    format!(
+        "Casters.Infiltration.caster_{}.txt",
+        if is_elemental {
+            "elemental"
+        } else {
+            "non_elemental"
+        }
+    )
 }

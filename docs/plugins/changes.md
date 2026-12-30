@@ -6,13 +6,41 @@ What each version of the plugin API added and changed, newest first. A plugin de
 version whose items it uses (`api` in its manifest, [API versions](manifest.md#api-versions)), and
 the reference gives every operation, event, action and capability the version that added it.
 
-Dereth 0.4.7 to 0.5.5 ran 0.7, and 0.5.6 through 0.5.8 ran
-0.16. The versions between were steps on the way to 0.16 and were never in a release; a plugin may
+Dereth 0.4.7 to 0.5.5 ran 0.7, 0.5.6 through 0.5.8 ran 0.16, and 0.5.9
+and 0.5.10 ran 0.17. The versions between were steps on the way to 0.16 and were never in a release; a plugin may
 still declare any of them, and a 0.16 host runs it.
 
 From 0.7 on, a minor version only adds ([the promise](manifest.md#the-promise)). Under **Changed**
 is what a plugin can still notice: a host doing something in more cases or at a better time, a
 message that reads differently, or a limit the spec now states as hosts always kept it.
+
+## API 0.18
+
+### Added
+
+- `session.logout` takes a `notice`, a short text the character screen shows after the plugin's name
+  ([pregame.md](pregame.md#a-notice-with-the-log-out)), on a host with the capability
+  `session.notice`. Other hosts log out without it.
+- A journey creatures stop fails with `blocked: <creature>`, and its promise's `creature` says which
+  ([nav.md](nav.md#a-creature-in-the-way)).
+
+### Changed
+
+- A journey no longer goes back and forth between two ways with a creature on each; and one a
+  creature stopped, which failed with `stuck`, `no_route` or `too_many_replans`, fails with `blocked`.
+- A `nav.jump`, or a `nav.motion` with `ms`, asked for just after a teleport waits for the character
+  to be shown again, and fails with `hidden` after 30 s ([nav.md](nav.md)). It used to answer `true` with the character not having moved.
+- A `magic.cast`, or a wielded caster's own spell cast with `act.use_on`, that the server refuses in
+  words fails `refused (words)`; it answered as cast. One refused with an error in the same frame as
+  its acknowledgement fails too, and a spell that links with a lifestone or a portal no longer fails
+  for the server saying that it worked.
+- After a cast refused once the character had said its words, the next busy-gated action waits for the
+  server to be done with it, two seconds at most ([actions.md](actions.md)). The next `magic.cast`
+  could answer as cast before the server had begun it.
+- In a dungeon, `nav.sight`, `nav.sights`, `nav.ray`, `nav.shot` and `nav.stand` answer that they
+  cannot tell where a line starts in a room the client has not loaded or gets to one
+  ([nav.md](nav.md)). Between two places away from the character they could answer clear through a
+  wall.
 
 ## API 0.17
 
@@ -54,6 +82,9 @@ message that reads differently, or a limit the spec now states as hosts always k
   of the plugin's share of the next frames. Only an entry still running at 100 ms (or its budget,
   if longer) is stopped. The desktop client checks the game thread's CPU time before stopping
   Lua after a scheduling pause. A plugin is no longer suspended for using more than its share of frames.
+- After Dereth 0.5.10, `net.fetch` fails when `headers` names a header the client writes itself, such
+  as `Host` ([peers.md](peers.md)), and Lua's own searches, splits, sorts and moves are stopped
+  partway once an entry has run too long.
 - `vendor.buy` and `vendor.sell` start from empty carts, submit only the items they were given, and
   clear only their own rows afterward, a refusal included. They fail with `vendor changed` when the
   shop they were meant for closed or was replaced before their turn, and with `vendor has a pending

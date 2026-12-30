@@ -24,6 +24,9 @@
 pub struct AppraisalView {
     /// The world words an item's requirements as they read at Launch.
     pub launch_wording: bool,
+    /// The world has no nether damage (before November 2010), so its armor names no protection
+    /// against it.
+    pub no_nether: bool,
     /// The item's type bits.
     pub obj_type: u32,
     /// Someone wields or wears the item.
@@ -436,6 +439,32 @@ pub struct AppraisalView {
     /// The rules the world plays by: what its own client showed in a shield's slot, how it
     /// worded the texts a world may word differently.
     pub world_rules: dereth_primitives::WorldRules,
+
+    // ---- a player of another world -------------------------------------------------------------
+    /// The examined object is a player of another world, or something one holds: this client
+    /// shows it on a page of its own ([`OtherWorldView`]); `None` for anything else.
+    pub other_world: Option<OtherWorldView>,
+}
+
+/// What this client's own page for a player of another world shows, beyond the title and the
+/// text every page reads (string `0x34` and string `0x0F`).
+///
+/// A world answers the examination of a player of another world with an item's page for the
+/// retail client, and puts what the player's world shares of it in properties that page never
+/// reads; this is those properties.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OtherWorldView {
+    /// The player of another world the page shows the figure of: the examined object itself, or
+    /// the player who holds it.
+    pub player: dereth_primitives::ObjectId,
+    /// `InqInt(0x19)` `Level`.
+    pub level: Option<i32>,
+    /// String property `4` `HeritageGroup`, the heritage group by name.
+    pub heritage: Option<String>,
+    /// `InqInt(0x71)` `Gender`, by name.
+    pub gender: Option<String>,
+    /// String property `5` `Template`, the title the character shows.
+    pub title: Option<String>,
 }
 
 /// One `(requirement, skill/attribute, difficulty)` triple of the wield-requirements block.

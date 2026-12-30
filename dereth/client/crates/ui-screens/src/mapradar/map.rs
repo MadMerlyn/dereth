@@ -11,8 +11,7 @@ use dereth_primitives::num::to_i32_f64;
 use dereth_primitives::DataId;
 use dereth_ui::{ElemHandle, ElementId, UiSystem};
 
-pub use dereth_client_contract::panels::map::{notes, MapFrame, MapNote};
-use dereth_primitives::EraId;
+pub use dereth_client_contract::panels::map::{notes, GameMap, MapFrame, MapNote};
 
 /// A location row is `ulong X, Y, Width, Height; wchar_t* Name` = 20 bytes.
 pub const LOCATION_ROLLOVER_INFO_SIZE: usize = 20;
@@ -211,7 +210,15 @@ pub const NOTE_ROLLOVER_STATE: u32 = 2;
 ///
 /// Returns the notes it created, in [`notes`] order. An empty vector is one of the client's
 /// two skip arms: the map image carries neither attribute, or the layout will not load.
-pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, profile: EraId) -> Vec<ElemHandle> {
+///
+/// On the drawn map (`drawn`) each note carries the mark the game's picture has under it
+/// ([`MapNote::mark_runs`]), since the drawn land has none.
+pub fn create_map_notes(
+    ui: &mut UiSystem,
+    map: ElemHandle,
+    notes: impl IntoIterator<Item = MapNote>,
+    drawn: bool,
+) -> Vec<ElemHandle> {
     let Some(element) = crate::bind::attr_enum(ui, map, attr::NOTE_ELEMENT_ENUM) else {
         return Vec::new();
     };
@@ -219,9 +226,54 @@ pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, profile: EraId) -> V
         return Vec::new();
     };
     let element = ElementId(element);
-    notes(profile)
-        .filter_map(|n| add_map_note(ui, map, layout, element, n))
+    notes
+        .into_iter()
+        .filter_map(|n| {
+            let h = add_map_note(ui, map, layout, element, n)?;
+            if drawn {
+                mark_note(ui, h, n.mark_runs());
+            }
+            Some(h)
+        })
         .collect()
+}
+
+/// Draw `runs`, a mark's pixels from its note's top-left corner, on the note `h`.
+fn mark_note(ui: &mut UiSystem, h: ElemHandle, runs: Vec<(i32, i32, i32, u32)>) {
+    if let Some(node) = ui.node_mut(h) {
+        node.region.surface_fills = runs
+            .into_iter()
+            .map(|(x, y, w, color)| dereth_ui::UiFill {
+                x,
+                y,
+                w,
+                h: 1,
+                color,
+            })
+            .collect();
+    }
+}
+
+/// Lay the drawn land over `map`'s picture, on the area its marks are placed in and under every
+/// mark: the client's own picture for the map ([`dereth_ui::region::ImageSource::Drawn`]).
+pub fn create_land(ui: &mut UiSystem, map: ElemHandle, area: MarkerArea) -> ElemHandle {
+    let marks: Vec<ElemHandle> = ui
+        .node(map)
+        .map(|n| n.region.children.clone())
+        .unwrap_or_default();
+    let land = ui.create_hollow(Some(map));
+    let (w, h) = (area.x1 - area.x0 + 1, area.y1 - area.y0 + 1);
+    ui.move_to(land, area.x0, area.y0);
+    ui.resize_to(land, w, h);
+    if let Some(n) = ui.node_mut(land) {
+        let mut g = dereth_ui::region::GraphicRef::opaque_surface(graphic::MAP_IMAGE, w, h);
+        g.source = dereth_ui::region::ImageSource::Drawn;
+        n.region.image = Some(g);
+    }
+    for mark in marks {
+        ui.bring_child_to_top(map, mark);
+    }
+    land
 }
 
 /// The notes of a world's own `places`, made as [`create_map_notes`] makes the game's: each where
@@ -248,18 +300,7 @@ pub fn create_own_notes(
         .into_iter()
         .filter_map(|n| {
             let h = add_note(ui, map, layout, element, (n.x, n.y, n.w, n.h), &n.name)?;
-            if let Some(node) = ui.node_mut(h) {
-                node.region.surface_fills = mark_runs(n.kind)
-                    .into_iter()
-                    .map(|(x, y, w, color)| dereth_ui::UiFill {
-                        x,
-                        y,
-                        w,
-                        h: 1,
-                        color,
-                    })
-                    .collect();
-            }
+            mark_note(ui, h, mark_runs(n.kind));
             Some(h)
         })
         .collect()
@@ -376,6 +417,24 @@ pub fn framed_coords_at(
 ) -> Option<(f64, f64)> {
     let at = map_coords_at(area, x, y)?;
     Some(frame.map_or(at, |frame| frame.unstretched(PAGE_WORLD, at)))
+}
+
+/// The notes of one of the game's maps as `view`'s page shows them
+/// ([`dereth_client_contract::panels::map::page_notes`]): on the drawn map zoomed in, where it
+/// shows their places.
+pub fn shown_notes(
+    view: &dyn dereth_client_contract::GameView,
+    map: GameMap,
+    area: MarkerArea,
+) -> Vec<MapNote> {
+    use dereth_client_contract::panels::map::{map_frame, page_notes};
+    let frame = map_frame(view);
+    page_notes(
+        view,
+        map,
+        |x, y| map_coords_at(area, f64::from(x) + 0.5, f64::from(y) + 0.5),
+        |ns, ew| framed_marker(area, frame, ew, ns, (0, 0)),
+    )
 }
 
 /// How the map image, `size` across and down, is drawn for `frame`: the frame's part of the
@@ -510,7 +569,7 @@ mod tests {
     /// rows, and the alphabetical ordering are all checked.
     #[test]
     fn there_are_exactly_fifty_three_markers_in_the_dumped_order() {
-        let map_notes: Vec<_> = notes(EraId::Eor).collect();
+        let map_notes: Vec<_> = notes(GameMap::LAST).collect();
         assert_eq!(map_notes.len(), 53);
         assert_eq!(map_notes[0], n(178, 20, 11, 12, "Aerlinthe Island"));
         assert_eq!(map_notes[26], n(235, 220, 7, 6, "MacNiall's Freehold"));
@@ -531,7 +590,7 @@ mod tests {
     fn the_marker_rectangles_come_in_the_four_dumped_sizes() {
         use std::collections::BTreeMap;
         let mut hist: BTreeMap<(i32, i32), usize> = BTreeMap::new();
-        for m in notes(EraId::Eor) {
+        for m in notes(GameMap::LAST) {
             *hist.entry((m.w, m.h)).or_default() += 1;
         }
         assert_eq!(
@@ -545,7 +604,7 @@ mod tests {
             ])
         );
         // Every marker is inside the 256-pixel map image.
-        for m in notes(EraId::Eor) {
+        for m in notes(GameMap::LAST) {
             assert!(
                 (0..256).contains(&m.x) && (0..256).contains(&m.y),
                 "{}",

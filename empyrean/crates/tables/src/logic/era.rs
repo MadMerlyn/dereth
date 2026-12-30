@@ -16,13 +16,15 @@ pub mod infiltration {
     use empyrean_entity::enums::{Skill, SpellId};
 
     /// A weapon rolled from the era's tables: its weenie, the weapon type whose mutation applies
-    /// (melee, missile or caster, as ACE's are), and the name the era's mutation scripts give its
-    /// kind (`sword_ms`, `bow_short`, `atlatl_regular`, ...).
+    /// (melee, missile or caster, as ACE's are), the name the era's mutation scripts give its
+    /// kind (`sword_ms`, `bow_short`, `atlatl_regular`, ...), and the heritage it was rolled for,
+    /// when its kind has a table for each.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct EraWeapon {
         pub wcid: WeenieClassName,
         pub weapon_type: TreasureWeaponType,
         pub script: &'static str,
+        pub heritage: Option<TreasureHeritageGroup>,
     }
 
     /// The weapon type of a random weapon: melee, missile or caster by the era's chances (no
@@ -92,6 +94,7 @@ pub mod infiltration {
             wcid,
             weapon_type,
             script,
+            heritage: None,
         }
     }
 
@@ -119,20 +122,29 @@ pub mod infiltration {
     ) -> Option<EraWeapon> {
         use TreasureHeritageGroup as H;
         use TreasureWeaponType as W;
-        let melee = |wcid: WeenieClassName, wt: W| weapon(wcid, wt, script_name(wt));
-        Some(match weapon_type {
+        let of_kind = |wcid: WeenieClassName| {
+            let (kind, script) = weapon_kind(weapon_type, wcid);
+            weapon(wcid, kind, script)
+        };
+        let mut rolled = None;
+        let mut heritage = || {
+            let h = roll_heritage(heritage_profile);
+            rolled = Some(h);
+            h
+        };
+        let made = match weapon_type {
             W::Sword => {
-                let tables = match roll_heritage(heritage_profile) {
+                let tables = match heritage() {
                     H::Aluvian => &t::sword_wcids_aluvian::WEAPON_TIERS,
                     H::Gharundim => &t::sword_wcids_gharundim::WEAPON_TIERS,
                     H::Sho => &t::sword_wcids_sho::WEAPON_TIERS,
                     _ => return None,
                 };
                 let wcid = at(tables, tier.clamp(1, 6) - 1).roll(0.0);
-                melee(wcid, sword_type(wcid))
+                of_kind(wcid)
             }
             W::Mace => {
-                let wcid = match roll_heritage(heritage_profile) {
+                let wcid = match heritage() {
                     H::Aluvian => by_first_tier(
                         tier,
                         &t::mace_wcids::MACE_WCIDS_ALUVIAN_T1,
@@ -150,10 +162,10 @@ pub mod infiltration {
                     ),
                     _ => return None,
                 };
-                melee(wcid, W::Mace)
+                of_kind(wcid)
             }
             W::Axe => {
-                let wcid = match roll_heritage(heritage_profile) {
+                let wcid = match heritage() {
                     H::Aluvian => by_first_tier(
                         tier,
                         &t::axe_wcids::AXE_WCIDS_ALUVIAN_T1,
@@ -171,10 +183,10 @@ pub mod infiltration {
                     ),
                     _ => return None,
                 };
-                melee(wcid, W::Axe)
+                of_kind(wcid)
             }
             W::Spear => {
-                let wcid = match roll_heritage(heritage_profile) {
+                let wcid = match heritage() {
                     H::Aluvian => by_first_tier(
                         tier,
                         &t::spear_wcids::SPEAR_WCIDS_ALUVIAN_T1,
@@ -192,10 +204,10 @@ pub mod infiltration {
                     ),
                     _ => return None,
                 };
-                melee(wcid, W::Spear)
+                of_kind(wcid)
             }
             W::Unarmed => {
-                let wcid = match roll_heritage(heritage_profile) {
+                let wcid = match heritage() {
                     H::Aluvian => by_first_tier(
                         tier,
                         &t::unarmed_wcids::UNARMED_WCIDS_ALUVIAN_T1,
@@ -213,10 +225,10 @@ pub mod infiltration {
                     ),
                     _ => return None,
                 };
-                melee(wcid, W::Unarmed)
+                of_kind(wcid)
             }
             W::Staff => {
-                let wcid = match roll_heritage(heritage_profile) {
+                let wcid = match heritage() {
                     H::Aluvian => by_first_tier(
                         tier,
                         &t::staff_wcids::STAFF_WCIDS_ALUVIAN_T1,
@@ -234,59 +246,67 @@ pub mod infiltration {
                     ),
                     _ => return None,
                 };
-                melee(wcid, W::Staff)
+                of_kind(wcid)
             }
             W::Dagger => {
-                let tables = match roll_heritage(heritage_profile) {
+                let tables = match heritage() {
                     H::Aluvian | H::Sho => &t::dagger_wcids_aluvian_sho::WEAPON_TIERS,
                     H::Gharundim => &t::dagger_wcids_gharundim::WEAPON_TIERS,
                     _ => return None,
                 };
                 let wcid = at(tables, tier.clamp(1, 6) - 1).roll(0.0);
-                melee(wcid, dagger_type(wcid))
+                of_kind(wcid)
             }
             W::Bow => {
-                let tables = match roll_heritage(heritage_profile) {
+                let tables = match heritage() {
                     H::Aluvian => &t::bow_wcids_aluvian::BOW_TIERS,
                     H::Gharundim => &t::bow_wcids_gharundim::BOW_TIERS,
                     H::Sho => &t::bow_wcids_sho::BOW_TIERS,
                     _ => return None,
                 };
-                let wcid = at(tables, tier - 1).roll(0.0);
-                // the short bow has its own mutations
-                let script = if wcid == WeenieClassName::bowshort {
-                    "bow_short"
-                } else {
-                    "bow"
-                };
-                weapon(wcid, W::Bow, script)
+                of_kind(at(tables, tier - 1).roll(0.0))
             }
-            W::Crossbow => {
-                let wcid = at(&t::crossbow_wcids::CROSSBOW_TIERS, tier - 1).roll(0.0);
-                let script = if wcid == WeenieClassName::crossbowlight {
-                    "crossbow_light"
-                } else {
-                    "crossbow"
-                };
-                weapon(wcid, W::Crossbow, script)
-            }
-            W::Atlatl => {
-                let wcid = at(&t::atlatl_wcids::ATLATL_TIERS, tier - 1).roll(0.0);
-                let script = if wcid == WeenieClassName::atlatl {
-                    "atlatl_regular"
-                } else {
-                    "atlatl"
-                };
-                weapon(wcid, W::Atlatl, script)
-            }
+            W::Crossbow => of_kind(at(&t::crossbow_wcids::CROSSBOW_TIERS, tier - 1).roll(0.0)),
+            W::Atlatl => of_kind(at(&t::atlatl_wcids::ATLATL_TIERS, tier - 1).roll(0.0)),
             W::Caster => {
                 let tables = &t::caster_wcids::CASTER_TIERS;
                 // ClassicACE rolls the tier's table twice and keeps the second.
                 let _ = at(tables, tier - 1).roll(0.0);
-                weapon(at(tables, tier - 1).roll(0.0), W::Caster, "caster")
+                of_kind(at(tables, tier - 1).roll(0.0))
             }
             _ => return None,
+        };
+        Some(EraWeapon {
+            heritage: rolled,
+            ..made
         })
+    }
+
+    /// The weapon type and the mutation-script name of the class `wcid` rolled as a `weapon_type`
+    /// (as [`roll_weapon_type`] rolls it), as [`roll_weapon`] gives them.
+    #[must_use]
+    pub fn weapon_kind(
+        weapon_type: TreasureWeaponType,
+        wcid: WeenieClassName,
+    ) -> (TreasureWeaponType, &'static str) {
+        use TreasureWeaponType as W;
+        match weapon_type {
+            W::Sword => {
+                let t = sword_type(wcid);
+                (t, script_name(t))
+            }
+            W::Dagger => {
+                let t = dagger_type(wcid);
+                (t, script_name(t))
+            }
+            // the short bow, the light crossbow and the plain atlatl have their own mutations
+            W::Bow if wcid == WeenieClassName::bowshort => (weapon_type, "bow_short"),
+            W::Crossbow if wcid == WeenieClassName::crossbowlight => {
+                (weapon_type, "crossbow_light")
+            }
+            W::Atlatl if wcid == WeenieClassName::atlatl => (weapon_type, "atlatl_regular"),
+            _ => (weapon_type, script_name(weapon_type)),
+        }
     }
 
     /// Short swords, simis and yaojis strike twice (their own mutations); every other sword is a
@@ -380,17 +400,20 @@ pub mod infiltration {
         }
     }
 
-    /// A piece of clothing for the heritage the profile rolls (no Viamontian clothing).
+    /// A piece of clothing for the heritage the profile rolls (no Viamontian clothing), and that
+    /// heritage.
     // ClassicACE: ClothingWcids.Roll
     #[must_use]
-    pub fn roll_clothing(heritage_profile: i32) -> WeenieClassName {
+    pub fn roll_clothing(heritage_profile: i32) -> (WeenieClassName, TreasureHeritageGroup) {
         use t::clothing_wcids as c;
-        match roll_heritage(heritage_profile) {
+        let heritage = roll_heritage(heritage_profile);
+        let wcid = match heritage {
             TreasureHeritageGroup::Aluvian => c::CLOTHING_WCIDS_ALUVIAN.roll(0.0),
             TreasureHeritageGroup::Gharundim => c::CLOTHING_WCIDS_GHARUNDIM.roll(0.0),
             TreasureHeritageGroup::Sho => c::CLOTHING_WCIDS_SHO.roll(0.0),
             _ => WeenieClassName::undef,
-        }
+        };
+        (wcid, heritage)
     }
 
     /// A piece of jewelry for the tier (tiers above 6 as 6).

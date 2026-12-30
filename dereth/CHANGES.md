@@ -74,6 +74,50 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: an option makes one narrow window of your gear and packs, attributes and skills, on tabs.
 - Phosphor's chat window drops the same glyphs as the rest of the code rain.
 - Horizon can wear a skin: put its folder in `skins` beside your settings and name it in `horizon.txt`.
+## 0.5.11 (2026-12-30)
+
+- New interface, Fixed: the fixed panels the game had from 2005 to 2013.
+- Modern: the keys for hotbar slots 10 to 18 are on the key page.
+- Modern and Fixed: older worlds now show the map of their time.
+- Modern, Fixed and Classic: turn off Use Original Map for a map you can zoom and drag.
+- New Players of Other Worlds option: show visitors solid, faded or hidden.
+- Fixed players and creatures facing exactly south sometimes showing as facing west.
+- AC1999: items show which heritage can use their magic.
+- Fixed other characters sometimes staying out of place.
+- Fixed clicks missing the edges of large creatures and landing beside small ones.
+- Letting go of a key or mouse button no longer stops you on the way to something you used.
+- Vendors with their own currency now show prices and what you have in it.
+- Horizon: the packs inside a chest are now shown and can be opened.
+- Horizon: a chest with more items than its window fits now scrolls.
+- Horizon: its labels now use American spelling throughout.
+- Horizon: typing /r now fills in the name of who you are replying to.
+- Horizon: the character list no longer draws the level over a long name.
+- Horizon: the map says when it is still being drawn, instead of showing only sea.
+- Horizon: the world map is sharper, with smooth coasts, roads and buildings.
+- Horizon: a portal's own arch no longer hides part of its name.
+- The chat now says why an interface you chose cannot be shown.
+- Mac and Linux: Shift and Control no longer stay held after switching windows.
+- Older worlds no longer show nether protection on armor before Void Magic exists.
+- Fixed walking through some walls and objects after changing characters.
+- Fixed standing on the side of round rocks and bushes, and walking into some large rocks.
+- Fixed some dungeon rooms staying dark as they came into view.
+- The sounds outside go on when you walk into a building.
+- Fixed losing a shortcut when something that can't be one is dropped on it.
+- The chat now says when your keys can't be saved because the key map is read-only.
+- Classic: a key set by a plugin is no longer forgotten at the next start.
+- Fixed the tops of some trees standing too low.
+- Classic: the Field of View slider now works.
+- Classic: taking a pack out of a chest now shows the chest's own items again.
+- Ultrawide screens now show more to the sides, instead of less above and below.
+- Fixed a very slow join to some worlds with a very large patch.
+- Travel no longer walks back and forth between two creatures in its way.
+- Fixed falling through some rocks and ledges in dungeons.
+- Fixed floors, walls and rocks missing from some dungeon rooms.
+- Travel now finds its way in dungeons you walk into.
+- The headless client uses less memory, and less processor time while a character stands idle.
+- Fixed some dungeon rooms being lit differently depending on how you got there.
+- Fixed nearby snow and smoke missing when a lot of it is in view.
+- Fixed travel finding no way inside a few dungeons you walk into.
 
 ## 0.5.10 (2026-12-24)
 

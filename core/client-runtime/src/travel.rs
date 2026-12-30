@@ -45,8 +45,10 @@ use dereth_world_data::land_source::DatLandSource;
 use crate::planning::{Answer, Goal, Job, Planning};
 
 pub mod feed;
+mod lists;
 mod places;
 mod recalls;
+pub use lists::{Did, Errand, Errands, Got, Kept, KeptCopy, ListReading, Packed, Table};
 pub use places::{PlaceSeen, PlacesFrame, RECALL_KINDS};
 pub use recalls::{recall_set_off, TIES};
 mod published;
@@ -448,6 +450,8 @@ pub enum TravelEvent {
         reason: String,
         stats: TripStats,
         door: Option<ShutDoor>,
+        /// The creature that stood in the way, by id and name, when a creature stopped it.
+        creature: Option<(ObjectId, String)>,
     },
 }
 
@@ -514,6 +518,17 @@ pub enum TravelCommand {
 pub struct WorldObstacle {
     pub obstacle: Obstacle,
     pub name: String,
+}
+
+/// An object in sight, solid or not, as a lever is looked for among them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThingSeen {
+    pub id: ObjectId,
+    pub position: Position,
+    /// Its weenie class; `0` unknown.
+    pub wcid: u32,
+    /// Whether it can be used; a pressure plate, which is stepped on, says it cannot.
+    pub useable: bool,
 }
 
 /// A portal the character can see, with its object id.
@@ -680,11 +695,16 @@ const USEABLE_NO: u32 = 0x0000_0001;
 pub fn door_state(open: bool, useability: Option<u32>) -> DoorState {
     if open {
         DoorState::Open
-    } else if useability.is_some_and(|u| u & USEABLE_NO != 0) {
-        DoorState::Locked
-    } else {
+    } else if useable(useability) {
         DoorState::Closed
+    } else {
+        DoorState::Locked
     }
+}
+
+/// Whether an object with this `useability` can be used: any that does not say it cannot.
+fn useable(useability: Option<u32>) -> bool {
+    useability.is_none_or(|u| u & USEABLE_NO == 0)
 }
 
 /// How far from a portal a walk that is not taking it ends when what the portal's body is is not
@@ -775,6 +795,8 @@ const PORTAL_FALLBACK_REACH: f32 = 1.5;
 
 /// What a journey fails with when its walk has no route and a door on the way would not open.
 const DOOR_SHUT: &str = "door_shut";
+/// What a journey fails with when creatures stand on every way its walk found.
+const BLOCKED: &str = "blocked";
 
 /// How near the door a lever's place names a door stands to be that door, metres; and how near
 /// the lever's place an object stands to be the lever.
@@ -1042,6 +1064,13 @@ struct Trip {
     unwalkable: Vec<Position>,
     /// Something solid appeared near the route since it was planned.
     route_dirty: Option<String>,
+    /// The creatures the walk turned away from, where each was last seen: they are planned round
+    /// from any distance, so that the way one stands on doesn't look free again once the body
+    /// has gone far enough for another.
+    turned_from: BTreeMap<u32, WorldObstacle>,
+    /// The creatures that stopped the body, and where each stood, the last one's id last: while
+    /// one stands there no walk goes through it.
+    stopped_by: Vec<(ObjectId, String, Vec3)>,
     stats: TripStats,
     started: f64,
     started_wall: f64,
@@ -1106,6 +1135,10 @@ impl Trip {
 const MAX_REPLANS: u32 = 8;
 /// A creature farther than this from the body is not planned round: it will have moved.
 const CREATURE_REACH: f32 = 20.0;
+/// How near a creature stands to the body, across, when it is taken to have stopped it.
+const STOPPED_REACH: f32 = 3.0;
+/// How far a creature that stopped the body moves before the way it stood on is tried again.
+const STOPPED_MOVED: f32 = 1.0;
 /// A creature moving faster than this (metres per second of game time) is not planned round.
 const CREATURE_SLOW: f32 = 1.5;
 /// Wall seconds a portal has to land before it counts as refused.
@@ -1411,6 +1444,8 @@ const CACHE_FILES: usize = 1024;
 /// How near the way ahead a new obstacle has to come, metres, for the walk to be planned again
 /// round it: a body's width and a little more.
 const IN_THE_WAY: f32 = 1.0;
+/// How near the way ahead a creature stands to be in it.
+const IN_THE_WAY_CREATURE: f32 = 2.0;
 
 /// The longest step a journey's shown way takes between two places along a planned walk,
 /// metres: a long straight stretch of a route is shown as places this far apart at most, so what
@@ -1614,6 +1649,8 @@ pub struct Travel {
     /// When the character was first seen in the magic stance, while getting ready to cast.
     magic_since: Option<f64>,
     obstacles: Vec<WorldObstacle>,
+    /// Every object in sight, those a walk passes through among them ([`Self::set_things`]).
+    things: Vec<ThingSeen>,
     /// Every creature seen this frame, for the log.
     creatures_seen: Vec<(String, Vec3)>,
     /// Where the body last stood, as the objects were last set: a portal it stands at is not kept
@@ -1685,6 +1722,7 @@ impl Travel {
             walk_held: false,
             magic_since: None,
             obstacles: Vec::new(),
+            things: Vec::new(),
             creatures_seen: Vec::new(),
             body_at: None,
             creature_track: HashMap::new(),
@@ -1944,7 +1982,14 @@ impl Travel {
             .obstacles
             .iter()
             .filter(|o| self.kept_off(o))
-            .map(|o| o.obstacle.clone())
+            .map(|o| {
+                let mut o = o.obstacle.clone();
+                let stops = |t: &Trip| t.stopped_by.iter().any(|(id, ..)| *id == o.id);
+                if o.kind == ObstacleKind::Creature && self.trip.as_ref().is_some_and(stops) {
+                    o.kind = ObstacleKind::Solid;
+                }
+                o
+            })
             .collect();
         let Some(planning) = self.planning.as_mut() else {
             return;
@@ -2021,6 +2066,7 @@ impl Travel {
         }
         self.portals.merge(self.hinted.iter().cloned());
         self.portals.merge(self.published.iter().cloned());
+        self.drop_portal_hints();
         let learned = self
             .portals
             .portals()
@@ -2042,10 +2088,15 @@ impl Travel {
     /// # Errors
     /// The text is neither.
     pub fn take_published(&mut self, text: &str) -> Result<usize, String> {
-        if text.starts_with("dereth-places-store") {
-            self.set_published_places(text)
-        } else {
-            self.set_published(text)
+        Ok(self.take_published_table(Table::of(text)?))
+    }
+
+    /// Take in what the server publishes, read already ([`Table::of`]), so that only the merge
+    /// is left to the frame. How many portals or places it holds.
+    pub fn take_published_table(&mut self, table: Table) -> usize {
+        match table {
+            Table::Portals(t) => self.take_published_portals(&t),
+            Table::Places(t) => self.take_published_places(&t),
         }
     }
 
@@ -2090,6 +2141,7 @@ impl Travel {
             })
             .collect();
         self.portals.merge(self.hinted.iter().cloned());
+        self.drop_portal_hints();
         tracing::info!(
             target: "travel",
             "the era's portals: {} as hints",
@@ -2099,25 +2151,38 @@ impl Travel {
     }
 
     /// Take in the portal table the server publishes (the store's text form, its edges of
-    /// source `published`): merged now, and into each world's store as it loads.
+    /// source `published`): merged now, and into each world's store as it loads. The era's hints
+    /// give way to it: they are another build's of the same world, or another month's.
     ///
     /// # Errors
     /// The text is not a store.
     pub fn set_published(&mut self, text: &str) -> Result<usize, String> {
         let table = PortalStore::from_text(text).map_err(|e| e.to_string())?;
+        Ok(self.take_published_portals(&table))
+    }
+
+    fn take_published_portals(&mut self, table: &PortalStore) -> usize {
         self.published = table
             .portals()
             .iter()
             .filter(|e| e.source == EdgeSource::Published)
             .cloned()
             .collect();
+        self.drop_portal_hints();
         self.portals.merge(self.published.iter().cloned());
         tracing::info!(
             target: "travel",
             "the server publishes {} portals",
             self.published.len()
         );
-        Ok(self.published.len())
+        self.published.len()
+    }
+
+    /// Lets go of the hinted portals once the server's own table is held.
+    fn drop_portal_hints(&mut self) {
+        if !self.published.is_empty() {
+            self.portals.drop_source(EdgeSource::Hint);
+        }
     }
 
     fn save_store(&mut self) {
@@ -2166,6 +2231,11 @@ impl Travel {
         if let Some(t) = self.trip.as_mut() {
             t.lock_answers.insert(door.0);
         }
+    }
+
+    /// The objects in sight now, solid or not. Replaces the last list.
+    pub fn set_things(&mut self, list: Vec<ThingSeen>) {
+        self.things = list;
     }
 
     /// The objects the world holds now: doors with whether they stand open, other solid objects,
@@ -2223,12 +2293,29 @@ impl Travel {
                     let h = global(a);
                     hypotf(h.x - g.x, h.y - g.y) < CREATURE_REACH
                 });
-                if !self.creatures || !near || speed > CREATURE_SLOW {
+                // One the walk turned away from stays planned round, near or far, until it is seen
+                // to run; one just come back into sight has no speed yet, and stands where it did.
+                let turned = self.trip.as_mut().and_then(|t| {
+                    let was = t.turned_from.get_mut(&o.obstacle.id.0)?;
+                    let q = global(&was.obstacle.position);
+                    let stays = speed <= CREATURE_SLOW
+                        || (speed == f32::MAX
+                            && hypotf(g.x - q.x, g.y - q.y) < IN_THE_WAY_CREATURE);
+                    if stays {
+                        was.clone_from(&o);
+                    } else {
+                        t.turned_from.remove(&o.obstacle.id.0);
+                    }
+                    Some(stays)
+                });
+                let keep = turned.unwrap_or(near && speed <= CREATURE_SLOW);
+                if !self.creatures || !keep {
                     continue;
                 }
             }
             kept.push(o);
         }
+        self.keep_creatures_out_of_sight(&mut kept, at);
         self.creature_track = seen.into_iter().collect();
         // A new obstacle in the way of the route ahead, or a door that has closed on it, sends the
         // body round by a new route before it walks into it.
@@ -2265,14 +2352,18 @@ impl Travel {
                     // where they cross it.
                     let in_the_way = if o.obstacle.kind == ObstacleKind::Creature {
                         let q = global(&o.obstacle.position);
-                        route
-                            .iter()
-                            .any(|r| hypotf(r.x - q.x, r.y - q.y) < 2.0 && (r.z - q.z).abs() < 3.0)
+                        route.iter().any(|r| {
+                            hypotf(r.x - q.x, r.y - q.y) < IN_THE_WAY_CREATURE
+                                && (r.z - q.z).abs() < 3.0
+                        })
                     } else {
                         o.obstacle.near_way(&way, IN_THE_WAY)
                     };
                     if in_the_way {
                         t.route_dirty = Some(format!("{} {:08X}", o.name, o.obstacle.id.0));
+                        if o.obstacle.kind == ObstacleKind::Creature {
+                            t.turned_from.insert(o.obstacle.id.0, o.clone());
+                        }
                         break;
                     }
                 }
@@ -2280,6 +2371,66 @@ impl Travel {
         }
         self.obstacles = kept;
         self.send_obstacles();
+    }
+
+    /// Add to `kept` the creatures the walk turned away from that are out of the client's sight,
+    /// where they were last seen; one the body at `at` is near enough to see, and doesn't, is
+    /// gone. A creature that stopped the body and has since moved or gone no longer closes its
+    /// way.
+    fn keep_creatures_out_of_sight(
+        &mut self,
+        kept: &mut Vec<WorldObstacle>,
+        at: Option<&Position>,
+    ) {
+        let Some(t) = self.trip.as_mut() else { return };
+        t.turned_from.retain(|id, o| {
+            if kept.iter().any(|k| k.obstacle.id.0 == *id) {
+                return true;
+            }
+            let far = at.is_none_or(|a| {
+                let (h, q) = (global(a), global(&o.obstacle.position));
+                hypotf(h.x - q.x, h.y - q.y) >= CREATURE_REACH
+            });
+            if far {
+                kept.push(o.clone());
+            }
+            far
+        });
+        t.stopped_by.retain(|(id, _, p)| {
+            kept.iter().any(|k| {
+                let q = global(&k.obstacle.position);
+                k.obstacle.id == *id && hypotf(p.x - q.x, p.y - q.y) < STOPPED_MOVED
+            })
+        });
+    }
+
+    /// Remember the creature that stopped the body at `p` on its way `toward` a place, if one
+    /// stands there: the nearest within reach of it, on that side of it.
+    fn stopped_by_a_creature(&mut self, p: &Position, toward: Option<&Position>) {
+        let here = global(p);
+        let way = toward.map(|w| {
+            let g = global(w);
+            (g.x - here.x, g.y - here.y)
+        });
+        let found = self
+            .obstacles
+            .iter()
+            .filter(|o| o.obstacle.kind == ObstacleKind::Creature)
+            .filter_map(|o| {
+                let q = global(&o.obstacle.position);
+                let (x, y) = (q.x - here.x, q.y - here.y);
+                let d = hypotf(x, y);
+                let ahead = way.is_none_or(|(wx, wy)| x * wx + y * wy > 0.0);
+                (d < STOPPED_REACH && (q.z - here.z).abs() < 3.0 && ahead).then_some((d, o, q))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, o, q)| (o.clone(), q));
+        let (Some((o, q)), Some(t)) = (found, self.trip.as_mut()) else {
+            return;
+        };
+        t.stopped_by.retain(|(id, ..)| *id != o.obstacle.id);
+        t.stopped_by.push((o.obstacle.id, o.name.clone(), q));
+        t.turned_from.insert(o.obstacle.id.0, o);
     }
 
     /// The cells a house's barrier keeps the character out of now, replacing the last. A newly
@@ -2406,12 +2557,21 @@ impl Travel {
                 });
             }
             Some(reason) => {
+                // A walk that found no way, or got no nearer, with a creature standing where it
+                // stopped the body: that is what is in the way.
+                let creature = t.stopped_by.last().filter(|_| {
+                    let reason = reason.split(':').next().unwrap_or(reason);
+                    ["stuck", "no_route", "no_path", "too_many_replans"].contains(&reason)
+                });
+                let blocked = creature.map(|(_, name, _)| format!("{BLOCKED}: {name}"));
+                let reason = blocked.as_deref().unwrap_or(reason);
                 tracing::warn!(target: "travel", "journey {} failed: {reason}; {:?}", t.id, t.stats);
                 self.events.push(TravelEvent::Failed {
                     id: t.id,
                     reason: reason.to_owned(),
                     stats: t.stats,
                     door: t.shut_door.filter(|_| reason.starts_with(DOOR_SHUT)),
+                    creature: creature.map(|(id, name, _)| (*id, name.clone())),
                 });
             }
         }
@@ -2475,8 +2635,12 @@ impl Travel {
 
     /// The teleports the character can use now under `allow`, less those that failed on `trip`.
     /// The spells that send to a fixed place, as the place package and the server's places say
-    /// them: where a recall spell or item the character has never used lands it.
+    /// them: where a recall spell or item the character has never used lands it. The package's
+    /// give way to the server's, as its places do.
     fn sendings(&self) -> Vec<dereth_navigation::Sending> {
+        if !self.published_places.is_empty() {
+            return self.published_sendings.clone();
+        }
         self.package_sendings
             .iter()
             .chain(&self.hinted_sendings)
@@ -3048,16 +3212,25 @@ impl Travel {
         }
     }
 
-    /// The object standing where the lever at `lever` stands (not the door it works); `None` for
-    /// one that is no object in sight, or is stepped on rather than used (a pressure plate).
+    /// The object to use for the lever at `lever`, which works `door`: the nearest one in sight of
+    /// the lever's class standing there, whether or not a walk passes through it. `None` when none
+    /// is in sight, or it is stepped on rather than used (a pressure plate).
     fn lever_object(&self, lever: &Position, door: ObjectId) -> Option<ObjectId> {
-        self.obstacles
+        let class = self
+            .places
+            .store()
+            .places()
             .iter()
-            .filter(|o| o.obstacle.id != door && o.obstacle.kind != ObstacleKind::Creature)
-            .map(|o| (global_distance(&o.obstacle.position, lever), o.obstacle.id))
+            .find(|p| p.kind == dereth_navigation::PlaceKind::Lever && p.at == *lever)
+            .and_then(|p| p.wcid);
+        self.things
+            .iter()
+            .filter(|o| o.id != door && class.is_none_or(|c| o.wcid == c))
+            .map(|o| (global_distance(&o.position, lever), o))
             .filter(|(d, _)| *d < LEVER_NEAR)
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id)| id)
+            .filter(|(_, o)| o.useable)
+            .map(|(_, o)| o.id)
     }
 
     /// At a door no use opens whose levers are known: off to the nearest of them, unless the
@@ -4909,6 +5082,7 @@ impl Travel {
                     p.frame.origin,
                     self.near(p, 4.0)
                 );
+                self.stopped_by_a_creature(p, toward.as_ref());
                 if give_up {
                     self.end(out, Some(p), Some("stuck"));
                     return;
@@ -5070,6 +5244,8 @@ impl Trip {
             disabled: BTreeSet::new(),
             unwalkable: Vec::new(),
             route_dirty: None,
+            turned_from: BTreeMap::new(),
+            stopped_by: Vec::new(),
             stats: TripStats::default(),
             started: now,
             started_wall: wall,
@@ -6238,6 +6414,24 @@ mod tests {
         pub(super) const DOOR: ObjectId = ObjectId(0x701A_E06F);
         pub(super) const LEVER: ObjectId = ObjectId(0x701A_E06A);
         pub(super) const FAR_LEVER: ObjectId = ObjectId(0x701A_E070);
+        /// A bookcase that works the door as a lever does, which the body walks through, with a
+        /// book lying in it.
+        pub(super) const BOOKCASE: ObjectId = ObjectId(0x701A_E071);
+        pub(super) const BOOK: ObjectId = ObjectId(0x701A_E072);
+        /// A pressure plate on the body's side of the door.
+        pub(super) const PLATE: ObjectId = ObjectId(0x701A_E073);
+
+        /// Places whose one lever for the door is the bookcase, and whose one is the plate.
+        pub(super) const BY_BOOKCASE: &str = concat!(
+            "dereth-places-store\t1\nworld\tHere\n",
+            "place\tlever\tpublished\t51413\tBookcase\t0x01AE0361 -7.000 0.000 0.000\t0\t0\t-\t",
+            "0x01AE0361 5.000 0.000 0.000\n",
+        );
+        pub(super) const BY_PLATE: &str = concat!(
+            "dereth-places-store\t1\nworld\tHere\n",
+            "place\tlever\tpublished\t298\tPressure Plate\t0x01AE0361 -10.000 0.000 0.000\t0\t0\t-\t",
+            "0x01AE0361 5.000 0.000 0.000\n",
+        );
 
         pub(super) fn at(x: f32) -> Position {
             Position::new(
@@ -6290,8 +6484,13 @@ mod tests {
         impl Walk {
             /// A journey on foot to x = 9, stopped at the shut door its route goes through.
             pub fn new() -> Self {
+                Self::among(PLACES)
+            }
+
+            /// The same, with the levers as `places` publishes them.
+            pub fn among(places: &str) -> Self {
                 let mut travel = Travel::new(StoreFiles::default());
-                assert_eq!(travel.take_published(PLACES), Ok(2));
+                travel.take_published(places).expect("places that read");
                 travel.note_world("Here@127.0.0.1:9000");
                 travel.planning = Some(Planning::held());
                 let mut trip = Trip::new(
@@ -6336,8 +6535,23 @@ mod tests {
                     object(DOOR, 5.0, ObstacleKind::Door(self.door), "Door"),
                     object(LEVER, -4.0, ObstacleKind::Solid, "Lever"),
                     object(FAR_LEVER, 7.0, ObstacleKind::Solid, "Pressure Plate"),
+                    object(PLATE, -10.0, ObstacleKind::Solid, "Pressure Plate"),
                 ];
                 self.travel.set_obstacles(list, Some(&at(self.body)));
+                let thing = |id: ObjectId, x: f32, wcid: u32, useable: bool| ThingSeen {
+                    id,
+                    position: at(x),
+                    wcid,
+                    useable,
+                };
+                self.travel.set_things(vec![
+                    thing(DOOR, 5.0, 14_563, false),
+                    thing(LEVER, -4.0, 2609, true),
+                    thing(FAR_LEVER, 7.0, 298, false),
+                    thing(BOOKCASE, -7.0, 51_413, true),
+                    thing(BOOK, -7.0, 365, true),
+                    thing(PLATE, -10.0, 298, false),
+                ]);
             }
 
             /// The door as the travel takes it now.
@@ -6436,6 +6650,45 @@ mod tests {
         assert!(
             !walk.uses.contains(&at_a_lever_door::DOOR),
             "the door is never used"
+        );
+    }
+
+    /// Behaviour: plugins.nav.a-door-no-use-opens-is-opened-by-its-lever
+    /// A lever the body walks through (a bookcase, no obstacle to the walk) is used like any
+    /// other, from beside it; nothing else lying there is.
+    #[test]
+    fn a_lever_the_body_walks_through_is_used() {
+        let mut walk = at_a_lever_door::Walk::among(at_a_lever_door::BY_BOOKCASE);
+        walk.frame(at_a_lever_door::anywhere);
+        assert!(walk.uses.is_empty(), "nothing used on the way");
+        walk.body = -4.5;
+        walk.frame(at_a_lever_door::anywhere);
+        walk.frame(at_a_lever_door::anywhere);
+        assert_eq!(walk.uses, [at_a_lever_door::BOOKCASE]);
+    }
+
+    /// Behaviour: plugins.nav.a-door-no-use-opens-is-opened-by-its-lever
+    /// A pressure plate is stood on, not used from beside it.
+    #[test]
+    fn a_pressure_plate_is_walked_onto_and_never_used() {
+        let mut walk = at_a_lever_door::Walk::among(at_a_lever_door::BY_PLATE);
+        let worked = |walk: &at_a_lever_door::Walk| {
+            matches!(walk.step(), Some(Step::Lever { used: Some(_), .. }))
+        };
+        walk.frame(at_a_lever_door::anywhere);
+        walk.body = -8.0;
+        walk.frame(at_a_lever_door::anywhere);
+        assert!(
+            !worked(&walk),
+            "still on the way, two meters short of the plate"
+        );
+        walk.body = -10.0;
+        walk.frame(at_a_lever_door::anywhere);
+        assert!(worked(&walk), "on the plate");
+        assert!(
+            walk.uses.is_empty(),
+            "a plate is never used: {:?}",
+            walk.uses
         );
     }
 
@@ -6763,6 +7016,185 @@ mod tests {
         assert_eq!(
             travel.near(&body, 4.0),
             ["creature Scrivener of War Magic at 1.0 m"]
+        );
+    }
+
+    /// A journey between two ways, a creature standing on each 21 m from where it starts, so
+    /// that from the one's side the other is out of reach. The way east is the shorter. `gone`
+    /// says when, in seconds, the eastern creature is gone. What the journey ended with, by when,
+    /// and how often it turned away from a creature.
+    fn between_two_creatures(gone: f64) -> (Option<TravelEvent>, f64, u32) {
+        use at_a_lever_door::at;
+        // Straight there, by the places a metre apart.
+        let route = |from: f32, to: f32| NavPath {
+            waypoints: [from, to]
+                .map(|x| dereth_navigation::Waypoint {
+                    position: at(x),
+                    action: None,
+                })
+                .to_vec(),
+            legs: vec![(0..=30_u8)
+                .map(|n| at(from + (to - from) * f32::from(n) / 30.0))
+                .collect()],
+            goal_offset: 0.0,
+            cuts: Vec::new(),
+        };
+        const EAST: u32 = 1;
+        const WEST: u32 = 2;
+        let mut travel = Travel::new(StoreFiles::default());
+        travel.planning = Some(Planning::held());
+        let target = at(30.0);
+        let mut trip = Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(target),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        );
+        trip.step = Some(Step::Walk { target, last: true });
+        travel.trip = Some(trip);
+        let creature = |id: u32, x: f32| WorldObstacle {
+            obstacle: Obstacle {
+                id: ObjectId(id),
+                position: at(x),
+                setup: Arc::new(SetupGeometry::default()),
+                scale: 1.0,
+                kind: ObstacleKind::Creature,
+            },
+            name: String::from(if id == EAST { "Eviscerator" } else { "Soldier" }),
+        };
+        travel.follow_route(route(0.0, 30.0), true);
+        let (mut body, mut east) = (0.0_f32, true);
+        let mut turns = 0;
+        for tick in 1..=1200_u32 {
+            let now = f64::from(tick) * 0.25;
+            (travel.now, travel.wall) = (now, now);
+            let mut there = vec![creature(WEST, -21.0)];
+            if now < gone {
+                there.push(creature(EAST, 21.0));
+            }
+            let standing: Vec<f32> = there
+                .iter()
+                .map(|o| if o.obstacle.id.0 == EAST { 21.0 } else { -21.0 })
+                .collect();
+            // The client knows of those within 20.5 m, so of one at a time.
+            there.retain(|o| (o.obstacle.position.frame.origin.x - body).abs() < 20.5);
+            travel.set_obstacles(there, Some(&at(body)));
+            let mut out = Vec::new();
+            // Facing the way it goes.
+            let mut here = at(body);
+            dereth_primitives::frame::set_heading(&mut here.frame, if east { 90.0 } else { 270.0 });
+            travel.trip_frame(&here, true, &mut out);
+            while let Some((_, toward)) = travel.trip.as_mut().and_then(|t| t.walking.take()) {
+                // The planner's answer: the cheaper way, 30 m dearer through a creature it was
+                // told of, and none through one it was told is solid.
+                let cost = |id: u32, length: f32| match travel
+                    .obstacles_sent
+                    .iter()
+                    .find(|o| o.0 == id)
+                    .map(|o| o.1)
+                {
+                    Some(ObstacleKind::Creature) => Some(length + 30.0),
+                    Some(_) => None,
+                    None => Some(length),
+                };
+                let (e, w) = (cost(EAST, 30.0 - body), cost(WEST, 35.0 + body));
+                let way = match (e, w) {
+                    (None, None) => Err(NoPath::Unreachable),
+                    (Some(e), Some(w)) => Ok(e <= w),
+                    (e, _) => Ok(e.is_some()),
+                };
+                let answer = way.map(|to_the_east| {
+                    if to_the_east != east {
+                        turns += 1;
+                    }
+                    east = to_the_east;
+                    (route(body, if east { 30.0 } else { -30.0 }), true)
+                });
+                travel.walked(&at(body), toward, answer, 0.0, &mut out);
+            }
+            if let Some(end) = travel
+                .events
+                .iter()
+                .find(|e| matches!(e, TravelEvent::Arrived { .. } | TravelEvent::Failed { .. }))
+            {
+                return (Some(end.clone()), now, turns);
+            }
+            // The body runs on, and stops at a creature in its way.
+            let next = body + if east { 1.0 } else { -1.0 };
+            if !standing.iter().any(|c| (next - c).abs() < 1.5) {
+                body = next;
+            }
+        }
+        (None, f64::MAX, turns)
+    }
+
+    /// Behaviour: plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth
+    /// A creature the walk turned away from is planned round where it is seen now, though it is
+    /// farther than others are; once it is seen to run it is not.
+    #[test]
+    fn a_creature_turned_away_from_is_planned_round_where_it_is_seen_until_it_runs() {
+        use at_a_lever_door::at;
+        let creature = |x: f32| WorldObstacle {
+            obstacle: Obstacle {
+                id: ObjectId(1),
+                position: at(x),
+                setup: Arc::new(SetupGeometry::default()),
+                scale: 1.0,
+                kind: ObstacleKind::Creature,
+            },
+            name: String::from("Soldier"),
+        };
+        let mut travel = Travel::new(StoreFiles::default());
+        travel.planning = Some(Planning::held());
+        let mut trip = Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(at(40.0)),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        );
+        trip.turned_from.insert(1, creature(25.0));
+        travel.trip = Some(trip);
+        let mut seen = |now: f64, x: f32| {
+            (travel.now, travel.wall) = (now, now);
+            travel.set_obstacles(vec![creature(x)], Some(&at(0.0)));
+            travel
+                .obstacles
+                .iter()
+                .map(|o| o.obstacle.position.frame.origin.x)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(1.0, 25.0), [25.0]);
+        assert_eq!(seen(2.0, 25.5), [25.5], "a step in a second");
+        assert!(seen(3.0, 31.0).is_empty(), "five metres in a second");
+    }
+
+    /// Behaviour: plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth
+    /// With a creature on each of two ways, out of reach of each other's, the walk doesn't go
+    /// back and forth between them: it tries each way once, finds neither lets it by, and fails
+    /// `blocked` with the creature that stopped it last. When one of them has gone, its way is
+    /// walked.
+    #[test]
+    fn a_journey_with_a_creature_on_each_way_tries_each_and_says_what_blocks_it() {
+        let (end, at, turns) = between_two_creatures(f64::MAX);
+        let Some(TravelEvent::Failed {
+            reason, creature, ..
+        }) = end
+        else {
+            panic!("the journey fails: {end:?}, {turns} turns");
+        };
+        assert_eq!(reason, "blocked: Eviscerator");
+        assert_eq!(creature, Some((ObjectId(1), String::from("Eviscerator"))));
+        assert!(turns <= 4 && at < 120.0, "{turns} turns in {at} s");
+
+        // The eastern one goes while the body is at the other, out of sight of it.
+        let (end, at, turns) = between_two_creatures(10.0);
+        assert!(
+            matches!(end, Some(TravelEvent::Arrived { .. })),
+            "{end:?} at {at} s, {turns} turns"
         );
     }
 

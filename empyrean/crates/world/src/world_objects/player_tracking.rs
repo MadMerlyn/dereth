@@ -168,6 +168,15 @@ pub fn track_object(w: &mut World, this: ObjectGuid, world_object: ObjectGuid, d
     }
 }
 
+/// Not ACE's (retail, V287; the retail captures): sends the player whose body is `player` the
+/// updates it missed of an object it still knew ([`object_maint::enter_create_set`]).
+pub(crate) fn send_missed_updates(w: &mut World, player: PhysHandle, missed: Vec<GameMessage>) {
+    let session = world_object_of(w, player).and_then(|p| shims::player_session(w, p));
+    if let Some(session) = session {
+        game_message::enqueue_send_many(w, session, missed);
+    }
+}
+
 // ACE: Player.AddTrackedObject
 /// Adds `world_object` to this player's known and visible objects and sends it (`TrackObject`);
 /// false when the player already knows it.
@@ -443,8 +452,9 @@ pub fn enqueue_action_broadcast_remove_tracked_object(
     }
     let snapshot = TrackedObjectSnapshot::take(w, wo);
     // Not ACE's (retail captures, V286): the delete (or pickup) goes to
-    // every player in the object's 3×3 landblocks, whether or not each knows it (retail's corpse
-    // decay deletes reached players who had forgotten the corpse); ACE told the known players only.
+    // every player in the object's reach, whether or not each knows it (retail's corpse decay
+    // deletes reached players who had forgotten the corpse), and to every player who knows it; ACE
+    // told the known players only.
     world_object_networking::enqueue_action_broadcast_to_reach(
         w,
         wo,
@@ -471,7 +481,7 @@ pub fn enqueue_action_broadcast_remove_tracked_equipped_object(
     let snapshot = EquippedObjectSnapshot::take(w, world_object)
         .expect("ACE: worldObject is null (NullReferenceException)");
     // Not ACE's (retail captures, V286): the item's delete goes to the
-    // former wielder's 3×3 landblock reach, as other deletes do.
+    // former wielder's reach, as other deletes do.
     world_object_networking::enqueue_action_broadcast_to_reach(
         w,
         former_wielder,

@@ -794,6 +794,124 @@ fn try_mutate_matches_ace() {
     });
 }
 
+/// Divergence: V-moonstone-mana
+/// Moonstone adds the world's number to an item's maximum mana, 500 unless the world says otherwise,
+/// and one world's number never answers for another's.
+#[test]
+fn a_world_can_say_what_moonstone_adds() {
+    use empyrean_common::era::{EraExt as _, EraId};
+    let item = &vectors::load_named("crafting", "try_mutate").cases[0].input;
+    let mut w = world();
+    let p = player_only(&mut w);
+    let s = build(&mut w, &item["source"]);
+    let t = build(&mut w, &item["target"]);
+    let eor = *EraId::Eor.rules();
+    let with = |n: i32| {
+        let mut rules = eor;
+        rules.formulas.moonstone_mana = n;
+        &*Box::leak(Box::new(rules))
+    };
+    for (rules, adds) in [
+        (&*Box::leak(Box::new(eor)), 500),
+        (with(100), 100),
+        (with(250), 250),
+        (with(500), 500),
+    ] {
+        w.era = rules;
+        let o = w.objects.get_mut(t).expect("the target");
+        o.set_property(PropertyInt::ItemMaxMana, 1000);
+        o.set_num_times_tinkered(0);
+        assert!(rm::try_mutate(
+            &mut w,
+            p,
+            s,
+            t,
+            &Recipe::default(),
+            0x3800_002F,
+            &mut DotNetHashSet::new()
+        ));
+        let o = w.objects.get(t).expect("the target");
+        assert_eq!(o.get_property(PropertyInt::ItemMaxMana), Some(1000 + adds));
+        assert_eq!(o.num_times_tinkered(), 1);
+    }
+}
+
+/// Divergence: V-first-tinkering-effects
+/// Until October 2002 tinkering does less: a tenth off burden and value, a tenth more armor against
+/// each kind of damage, a flat 0.2 off damage variance and 5 off speed. What October left alone, such
+/// as steel's armor and iron's damage, is the same either way.
+#[test]
+#[allow(clippy::cast_possible_truncation)] // small whole numbers
+fn a_world_can_give_tinkering_its_first_smaller_effects() {
+    use empyrean_common::era::{EraExt as _, EraId};
+    use PropertyFloat as F;
+    use PropertyInt as I;
+    enum P {
+        Int(PropertyInt),
+        Float(PropertyFloat),
+    }
+    let cases = [
+        (0x3800_0012, P::Float(F::ArmorModVsAcid), 1.0, 1.1, 1.4),
+        (0x3800_0013, P::Float(F::ArmorModVsBludgeon), 1.0, 1.1, 1.2),
+        (0x3800_0014, P::Float(F::ArmorModVsCold), 1.0, 1.1, 1.4),
+        (0x3800_0015, P::Float(F::ArmorModVsElectric), 1.0, 1.1, 1.4),
+        (0x3800_0016, P::Float(F::ArmorModVsFire), 1.0, 1.1, 1.4),
+        (0x3800_0017, P::Float(F::ArmorModVsPierce), 1.0, 1.1, 1.2),
+        (0x3800_0018, P::Float(F::ArmorModVsSlash), 1.0, 1.1, 1.2),
+        (0x3800_0019, P::Int(I::EncumbranceVal), 1000.0, 900.0, 750.0),
+        (0x3800_001C, P::Float(F::DamageVariance), 0.5, 0.3, 0.4),
+        (0x3800_001C, P::Float(F::DamageVariance), 0.1, 0.0, 0.08),
+        (0x3800_001D, P::Int(I::WeaponTime), 60.0, 55.0, 10.0),
+        (0x3800_001D, P::Int(I::WeaponTime), 3.0, 0.0, 0.0),
+        (0x3800_001E, P::Int(I::Value), 1000.0, 900.0, 750.0),
+        (0x3800_001F, P::Int(I::Value), 1000.0, 1100.0, 1250.0),
+        (0x3800_0011, P::Int(I::ArmorLevel), 100.0, 120.0, 120.0),
+        (0x3800_001A, P::Int(I::Damage), 10.0, 11.0, 11.0),
+    ];
+    let item = &vectors::load_named("crafting", "try_mutate").cases[0].input;
+    let mut w = world();
+    let p = player_only(&mut w);
+    let s = build(&mut w, &item["source"]);
+    let t = build(&mut w, &item["target"]);
+    let eor = *EraId::Eor.rules();
+    let mut early = eor;
+    early.formulas.first_tinkering_effects = true;
+    let (eor, early) = (Box::leak(Box::new(eor)), Box::leak(Box::new(early)));
+    // The later rule again after the first: neither set of effects answers for the other.
+    for (rules, first) in [(&*eor, false), (&*early, true), (&*eor, false)] {
+        w.era = rules;
+        for (id, property, before, small, large) in &cases {
+            let o = w.objects.get_mut(t).expect("the target");
+            match property {
+                P::Int(k) => o.set_property(*k, *before as i32),
+                P::Float(k) => o.set_property(*k, *before),
+            }
+            o.set_num_times_tinkered(0);
+            let mut modified = DotNetHashSet::new();
+            assert!(rm::try_mutate(
+                &mut w,
+                p,
+                s,
+                t,
+                &Recipe::default(),
+                *id,
+                &mut modified
+            ));
+            let o = w.objects.get(t).expect("the target");
+            let after = match property {
+                P::Int(k) => f64::from(o.get_property(*k).expect("an int")),
+                P::Float(k) => o.get_property(*k).expect("a float"),
+            };
+            let expected = if first { small } else { large };
+            assert!(
+                (after - expected).abs() < 1e-6,
+                "{id:08X} first {first}: {after}, not {expected}"
+            );
+            assert_eq!(o.num_times_tinkered(), 1, "{id:08X}");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ ACE vectors: salvage
 
 /// The salvage-bag weenies of `salvage_bags`' first case (and the new_recipe targets and recipes).
@@ -1415,9 +1533,44 @@ fn a_refused_or_expired_craft_confirmation_crafts_nothing() {
     confirmation_manager::enqueue_abort(&mut w, p, craft, ctx);
     assert_eq!(
         sent_kinds(),
-        [0x0276, 0xF7E0],
-        "ConfirmationDone, then the message"
+        [0x0276, 0xF7E0, 0x028A],
+        "ConfirmationDone, the message, YouChickenOut"
     );
+}
+
+/// Divergence: V-questions-close-on-the-server
+/// A craft question nobody answers is closed by the server itself, so the next one can be asked,
+/// and the client's late answer to the first neither crafts, nor says anything, nor closes the
+/// next.
+#[test]
+fn an_unanswered_craft_question_makes_room_for_the_next() {
+    let (mut w, p) = flow_world();
+    let a = give(&mut w, p, COAT);
+    let b = give(&mut w, p, SHIRT);
+    let craft = ConfirmationType::CraftInteraction;
+    let ask = |w: &mut World| {
+        confirmation_manager::enqueue_send(w, p, Confirmation::craft_interation(p, a, b), "sure?")
+    };
+    let open = |w: &World| {
+        let player = w.objects.get(p).unwrap().player.as_ref().unwrap();
+        let manager = &player.player.confirmation_manager;
+        manager.get(craft).map(|c| c.context_id)
+    };
+
+    assert!(ask(&mut w));
+    let first = open(&w).unwrap();
+    confirmation_manager::enqueue_abort(&mut w, p, craft, first);
+    assert_eq!(open(&w), None);
+
+    for next in [None, Some(first + 1)] {
+        assert!(next.is_none() || ask(&mut w));
+        start_capture();
+        let late = confirmation_manager::handle_response(&mut w, p, craft, first, true, false);
+        assert!(!late);
+        assert_eq!(sent_kinds(), Vec::<u32>::new());
+        assert_eq!(open(&w), next);
+    }
+    assert!(w.objects.get(a).is_some() && w.objects.get(b).is_some());
 }
 
 /// `RecipeManager.UseObjectOnTarget`'s refusals before any recipe: busy (YoureTooBusy), an item on

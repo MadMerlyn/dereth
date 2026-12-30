@@ -149,8 +149,7 @@ impl<S: Shell> App<S> {
         let phase = self.game_phase();
         if phase != self.host_state.phase {
             tracing::debug!("game phase {:?} -> {phase:?}", self.host_state.phase);
-            self.host_state.phase = phase;
-            self.host_state.phase_changes = self.host_state.phase_changes.wrapping_add(1);
+            self.host_state.enter_phase(phase);
         }
     }
 
@@ -809,11 +808,17 @@ impl<S: Shell> App<S> {
                         } else {
                             dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK
                         };
+                        // The world's manifest at the stream's head, from a server that knows it.
+                        response.flags |=
+                            dereth_protocol::admin::DddInterrogationResponse::FLAG_MANIFEST_STREAM;
                     }
                     // A server that answers recipe queries says so (`0xF7EF`); one that does not
                     // reads the bit as nothing.
                     response.flags |=
                         dereth_protocol::admin::DddInterrogationResponse::FLAG_RECIPES;
+                    // One that publishes the world's lists says so the same way.
+                    response.flags |= dereth_protocol::admin::DddInterrogationResponse::FLAG_LISTS;
+                    self.world_lists.connecting();
                     tracing::debug!(
                         "0xF7E6 answering with {} iteration list(s): {:?}",
                         response.iters_with_keys.len(),
@@ -940,14 +945,30 @@ impl<S: Shell> App<S> {
                                     .cloned()
                                     .unwrap_or_else(|| (*self.store).clone().without_overlay());
                                 let dir = self.ddd.target().map(|t| t.dir().clone());
-                                let (fresh, refused) = crate::world_overlay::lay_folder(
-                                    base,
-                                    dir.as_ref(),
-                                    &crate::world_overlay::blocklist(&self.cfg),
-                                );
-                                match refused {
-                                    Some(refusal) => self.ddd.refuse_for(refusal),
-                                    None => adopt_store_into(
+                                let selected = match dir.as_ref() {
+                                    Some(next) if self.ddd.waiting_for_interrogation() => {
+                                        crate::assets::switched_base(
+                                            &self.cfg,
+                                            base,
+                                            &mut self.base_store,
+                                            next,
+                                        )
+                                    }
+                                    _ => Some(base),
+                                };
+                                let laid = selected.map(|store| {
+                                    crate::world_overlay::lay_folder(
+                                        store,
+                                        dir.as_ref(),
+                                        &crate::world_overlay::blocklist(&self.cfg),
+                                    )
+                                });
+                                match laid {
+                                    None => self
+                                        .ddd
+                                        .refuse_for(crate::world_overlay::Refusal::OtherFiles),
+                                    Some((_, Some(refusal))) => self.ddd.refuse_for(refusal),
+                                    Some((fresh, None)) => adopt_store_into(
                                         StoreHolders {
                                             store: &mut self.store,
                                             anim_assets: &mut self.anim_assets,
@@ -982,8 +1003,15 @@ impl<S: Shell> App<S> {
                         // comes while a stream is read is left alone.
                         // The recipe extension's: the world model takes them where it takes the
                         // frame's other messages.
-                        dereth_client_net::client_session::DddEvent::ExtensionOffer(_)
-                        | dereth_client_net::client_session::DddEvent::RecipeAnswer(_) => None,
+                        dereth_client_net::client_session::DddEvent::ExtensionOffer(offer) => {
+                            self.world_lists.offered(offer);
+                            None
+                        }
+                        dereth_client_net::client_session::DddEvent::RecipeAnswer(_) => None,
+                        dereth_client_net::client_session::DddEvent::WorldList(answer) => {
+                            self.world_lists.answered(answer);
+                            None
+                        }
                         // The world's own places document, which a client the server patched
                         // does not have beside the world's data: its towns and landmarks name
                         // the maps, as the folder's would.
@@ -1196,17 +1224,46 @@ impl<S: Shell> App<S> {
         );
     }
 
-    /// CD-bulk-patch: apply the records the patch stream has brought, as the `0xF7E2`s they stand
-    /// for, for as long as this frame's share of them lasts (the frame's whole spacing, at least
-    /// [`App::patch_share`]: [`crate::bulk_patch::frame_share`], by
+    /// The patch stream being read, whichever kind it is.
+    fn patch_source(&mut self) -> Option<&mut dyn crate::bulk_patch::PatchSource> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(d) = self.bulk.as_mut() {
+            return Some(d);
+        }
+        self.bulk_feed.as_mut().map(|f| f as _)
+    }
+
+    /// CD-bulk-patch: the parts of the world's manifest the patch stream has brought ahead of its
+    /// records, as the messages they are, to be taken where the game connection's are.
+    pub(super) fn streamed_manifest(
+        &mut self,
+    ) -> Vec<dereth_client_net::client_session::SessionEvent> {
+        let Some(stream) = self.patch_source() else {
+            return Vec::new();
+        };
+        std::iter::from_fn(|| stream.next_manifest())
+            .map(|m| {
+                dereth_client_net::client_session::SessionEvent::Ddd(
+                    dereth_client_net::client_session::DddEvent::OverlayManifest(m),
+                )
+            })
+            .collect()
+    }
+
+    /// CD-bulk-patch: apply the records the patch stream has brought, as the `0xF7E2`s they
+    /// stand for, for as long as this frame's share of them lasts (the frame's whole
+    /// spacing, at least [`App::patch_share`]: [`crate::bulk_patch::frame_share`], by
     /// [`App::patch_clock`]), so the screens go on drawing the patch's progress while it is
-    /// written. They wait for the world's manifest and its `0xF7E7`: the server sends both ahead of
-    /// its offer, but the manifest is large and can come after the stream has begun, and a record
-    /// saved before it would be kept for a world the client had not yet been told of; a stream
-    /// that has brought all it can and still waits for them after
-    /// [`crate::bulk_patch::PATCH_START_WAIT`] is declined. Once a stream has ended and every
-    /// record it brought is applied, one that broke, or ended with records still pending, is
-    /// declined, and the server sends what is pending as `0xF7E2`s.
+    /// written. They wait for the world's manifest and its `0xF7E7`: the server sends both
+    /// ahead of its offer, but the manifest is large and can come after the stream has
+    /// begun, and a record saved before it would be kept for a world the client had not yet
+    /// been told of; a stream that has brought all it can and still waits for them after
+    /// [`crate::bulk_patch::PATCH_START_WAIT`], with no part of the manifest coming in, is
+    /// declined. A stream that carries the manifest itself and ends before all of it has
+    /// come is declined at once, and the server sends the manifest over the game
+    /// connection. Once a stream has ended and every record it brought is applied, one that
+    /// broke, or ended with records still pending, is declined, and the server sends what
+    /// is pending as `0xF7E2`s.
     pub(super) fn apply_bulk_records(&mut self) {
         use crate::bulk_patch::PatchSource;
         use dereth_client_contract::pregame::DddEvent as UiDdd;
@@ -1222,21 +1279,41 @@ impl<S: Shell> App<S> {
         let tcp = self.bulk.as_mut().map(|d| d as &mut dyn PatchSource);
         #[cfg(target_arch = "wasm32")]
         let tcp: Option<&mut dyn PatchSource> = None;
+        let refused = self.ddd.refusal().is_some();
         let Some(download) =
             tcp.or_else(|| self.bulk_feed.as_mut().map(|f| f as &mut dyn PatchSource))
         else {
             return;
         };
-        let ready = (self.ddd.manifest_seen() || self.ddd.refusal().is_some())
+        // The manifest the stream was to bring, and has not.
+        let lacking = download.carries_manifest() && !self.ddd.manifest_seen() && !refused;
+        if let Some(end) = download.ended().cloned().filter(|_| lacking) {
+            self.end_bulk();
+            let pending = self.ddd.pending_wire();
+            tracing::warn!(
+                "the patch stream ended before the world's manifest was in ({}): the manifest and \
+                 the {} records pending come over the game's connection",
+                end.err().unwrap_or_else(|| "it brought none".to_owned()),
+                pending.len()
+            );
+            if let Some(link) = self.link.as_mut() {
+                link.net.session.send_ddd_bulk_decline(&pending, true);
+            }
+            return;
+        }
+        let ready = (self.ddd.manifest_seen() || refused)
             && self.ddd.phase() == crate::ddd::DddPhase::Patching;
         if !ready {
             // A stream that has brought all it can, and whose records still wait after
             // [`crate::bulk_patch::PATCH_START_WAIT`], is declined: what is pending comes as
-            // `0xF7E2`s, which wait for neither. With no start of the patch, nothing is pending, and
-            // the decline names nothing: the whole offer.
+            // `0xF7E2`s, which wait for neither. Each part of a manifest sent in parts starts the
+            // wait again. With no start of the patch, nothing is pending, and the decline names
+            // nothing: the whole offer.
             let now = self.patch_clock.now();
+            let quiet = self.ddd.parts_quiet_for(now);
             let Some(held) = download
                 .held_for(now)
+                .map(|h| quiet.map_or(h, |q| q.min(h)))
                 .filter(|h| *h >= crate::bulk_patch::PATCH_START_WAIT)
             else {
                 return;
@@ -1255,7 +1332,7 @@ impl<S: Shell> App<S> {
                 pending.len()
             );
             if let Some(link) = self.link.as_mut() {
-                link.net.session.send_ddd_bulk_decline(&pending);
+                link.net.session.send_ddd_bulk_decline(&pending, lacking);
             }
             return;
         }
@@ -1304,7 +1381,7 @@ impl<S: Shell> App<S> {
         }
         if !pending.is_empty() {
             if let Some(link) = self.link.as_mut() {
-                link.net.session.send_ddd_bulk_decline(&pending);
+                link.net.session.send_ddd_bulk_decline(&pending, false);
             }
         }
     }
@@ -1319,7 +1396,7 @@ impl<S: Shell> App<S> {
     }
 
     /// A patch whose `0xF7EA` has waited [`crate::bulk_patch::PATCH_START_WAIT`] by
-    /// [`App::patch_clock`] for the rest of a manifest sent in parts, with no part coming in, sends
+    /// [`App::patch_clock`] for the manifest or the rest of its parts, with none coming in, sends
     /// it: the parts that came are dropped, and the world is patched without the manifest's checks
     /// and deletions, as a stream declined for want of the manifest is. A minute is the stream's
     /// own wait, and the parts were sent ahead of the patch's start.
@@ -2009,20 +2086,28 @@ fn on_bulk_offer(
     let reading = bulk.is_some() || feed.is_some();
     #[cfg(target_arch = "wasm32")]
     let reading = feed.is_some();
-    match offer_choice(true, asked, reading) {
+    // One that carries the manifest is declined with the manifest still wanted.
+    let carries = offer.version != dereth_protocol::admin::BULK_VERSION;
+    let can_stream = crate::bulk_patch::reads_version(offer.version);
+    match offer_choice(can_stream, asked, reading) {
         OfferChoice::Ignore => {
             tracing::warn!("a second patch stream was offered while one is read; it is left");
         }
         OfferChoice::Decline => {
-            tracing::info!("a patch stream was offered and not asked for; declined");
-            net.session.send_ddd_bulk_decline(&[]);
+            tracing::info!(
+                "a patch stream of version {} was offered, asked for: {asked}; declined",
+                offer.version
+            );
+            net.session.send_ddd_bulk_decline(&[], carries);
         }
         OfferChoice::Take => {
             #[cfg(target_arch = "wasm32")]
             {
                 *feeds = feeds.wrapping_add(1);
                 *feed = Some(
-                    crate::bulk_patch::BulkFeed::new(offer.token, *feeds).expecting(offer.bytes),
+                    crate::bulk_patch::BulkFeed::new(offer.token, *feeds)
+                        .of_version(offer.version)
+                        .expecting(offer.bytes),
                 );
                 tracing::info!(
                     "the patch comes as a stream over the WebSocket: {} records, {} kB",
@@ -2038,7 +2123,7 @@ fn on_bulk_offer(
                     .zip(u16::try_from(offer.port).ok().filter(|&p| p != 0))
                     .map(|(a, port)| std::net::SocketAddr::new(a.ip(), port));
                 let start = |at| {
-                    crate::bulk_patch::BulkDownload::start(at, offer.token)
+                    crate::bulk_patch::BulkDownload::start(at, offer.token, offer.version)
                         .map(|d| d.expecting(offer.bytes))
                 };
                 match at.map(|at| (at, start(at))) {
@@ -2055,7 +2140,7 @@ fn on_bulk_offer(
                             "the patch stream on port {} cannot be opened; it comes as 0xF7E2s",
                             offer.port
                         );
-                        net.session.send_ddd_bulk_decline(&[]);
+                        net.session.send_ddd_bulk_decline(&[], carries);
                     }
                 }
             }
@@ -2224,6 +2309,7 @@ fn adopt_files(holders: &mut StoreHolders<'_>, fresh: std::sync::Arc<dereth_dat:
     holders.ddd.set_bases(&fresh);
     holders.hud.era.own_places = crate::hud::tables::own_places(&fresh);
     holders.hud.era.own_map_picture = crate::hud::tables::own_map_picture(&fresh);
+    holders.hud.era.game_map = crate::hud::tables::game_map(&fresh);
     *holders.store = fresh;
     *holders.generation += 1;
 }

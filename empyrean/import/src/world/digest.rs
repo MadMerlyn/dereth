@@ -58,7 +58,8 @@ use sha2::{Digest, Sha256};
 
 use dereth_pack::lineage::Lineage;
 use dereth_pack::store::DiskStore;
-use empyrean_world_db::world::Ac1World;
+use empyrean_content::world_migrations::Month;
+use empyrean_world_db::world::{month_of, Ac1World};
 
 use super::release::hex;
 
@@ -75,11 +76,19 @@ const BASE_FILES: [&str; 3] = ["world.lock", "FEATURES.toml", "restore.toml"];
 /// `.toml` files.
 const ART: &str = "art";
 
-/// One layer as its files make it: its id, whether its rows are written, and its digest.
+/// One layer as its files make it: its id, whether its rows are written, whether a release packs
+/// its world, and its digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerInputs {
     pub id: String,
+    /// What its month is called and when it began; `None` for a base that is no month of the
+    /// game's.
+    pub month: Option<Month>,
     pub written: bool,
+    /// Whether a release holds its world as a pack: the base, a checkpoint, and in a world without
+    /// checkpoints every written patch. The months between checkpoints are built where they are
+    /// hosted, from their rows: a pack for each would be most of a release's size.
+    pub packed: bool,
     pub digest: String,
     /// The digest of the world's own table rows up to the layer, which its pack carries
     /// ([`super::table_rows_digest`]); `None` when there are none.
@@ -117,6 +126,46 @@ pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
                     json!({ "up_to": iteration, "held": held })
                 }
                 RestoreStep::Records { ids, from } => json!({ "records": ids, "from": from }),
+                RestoreStep::BaseRecords(ids) => json!({ "base_records": ids }),
+                RestoreStep::RegionSwaps(swaps) => json!({ "swaps": swaps }),
+                RestoreStep::Swaps { swaps, blocks } => {
+                    json!({ "swaps": swaps, "blocks": blocks })
+                }
+                RestoreStep::Landblocks { blocks, from } => {
+                    json!({ "landblocks": blocks, "from": from })
+                }
+                RestoreStep::Image {
+                    id,
+                    url,
+                    sha256,
+                    cut,
+                    or,
+                } => {
+                    let mut step = json!({ "image": id, "url": url, "sha256": sha256, "or": or });
+                    if let Some(cut) = cut {
+                        step["cut"] = json!(cut);
+                    }
+                    step
+                }
+                RestoreStep::LayoutPicture {
+                    layout,
+                    picture,
+                    becomes,
+                } => json!({ "layout": layout, "picture": picture, "becomes": becomes }),
+                RestoreStep::AddSpells { ids, from } => json!({ "add_spells": ids, "from": from }),
+                RestoreStep::TakeSpells { ids, from } => {
+                    json!({ "take_spells": ids, "from": from })
+                }
+                RestoreStep::TakeSets { ids, from } => json!({ "take_sets": ids, "from": from }),
+                RestoreStep::TakeTemplates { from } => {
+                    json!({ "take_templates": true, "from": from })
+                }
+                RestoreStep::TerrainPalettes { types, from } => {
+                    json!({ "terrain_palettes": types, "from": from })
+                }
+                RestoreStep::TerrainTextures { types, from } => {
+                    json!({ "terrain_textures": types, "from": from })
+                }
             })
             .collect();
         files.insert(name.clone(), json!({ "base": f.base, "steps": steps }));
@@ -193,7 +242,10 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
     let mut layers = Vec::with_capacity(lineage.layers.len());
     let mut owns = Vec::with_capacity(lineage.layers.len());
     let mut below: Option<String> = None;
+    let checkpoints = lineage.layers.iter().any(|l| l.is_checkpoint());
     for def in &lineage.layers {
+        let written =
+            below.is_none() || def.is_checkpoint() || def.patch.as_ref().is_some_and(|p| p.written);
         let head = format!("{LAYER}\nlayer {}\n", def.id);
         let mut own = String::new();
         let mut text = head.clone();
@@ -228,9 +280,9 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
         let digest = hex(&Sha256::digest(text.as_bytes()));
         layers.push(LayerInputs {
             id: def.id.clone(),
-            written: below.is_none()
-                || def.is_checkpoint()
-                || def.patch.as_ref().is_some_and(|p| p.written),
+            month: month_of(def, &file).map_err(|e| format!("{}: {e}", world.display()))?,
+            written,
+            packed: written && (!checkpoints || below.is_none() || def.is_checkpoint()),
             digest: digest.clone(),
             table_rows: super::table_rows_digest(&super::table_rows_of(world, Some(&def.id))?),
             restore: def.restore.as_ref().map(restore_of),

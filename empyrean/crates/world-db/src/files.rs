@@ -9,6 +9,7 @@ use std::path::Path;
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::era::EraId;
 use empyrean_content::models::world::{TreasureMaterialGroups, TreasureWielded};
+use empyrean_content::server_marks::{RememberedEvent, ServerQuest};
 use empyrean_content::WorldContent;
 use toml::Table;
 
@@ -109,12 +110,13 @@ enum Part {
     LootSpells,
     LootCantrips,
     LootMutation,
+    LootHeritage,
     Rules,
     Version,
 }
 
 /// Every kind of row, in the order their files' paths sort.
-const PARTS: [Part; 26] = [
+const PARTS: [Part; 27] = [
     Part::CookBook,
     Part::Encounter,
     Part::Event,
@@ -122,6 +124,7 @@ const PARTS: [Part; 26] = [
     Part::HousePortal,
     Part::Placement,
     Part::LootCantrips,
+    Part::LootHeritage,
     Part::LootMix,
     Part::LootMutation,
     Part::LootPolicy,
@@ -214,13 +217,18 @@ fn add_part(content: &WorldContent, part: Part, stamp: DotNetDateTime, o: &mut O
         Part::Quest => {
             for q in &content.quests {
                 let path = o.named("quest", &q.name);
-                o.add(path, "quest", kinds::plain_row(q, stamp));
+                let mark = content.marks.quest(&q.name);
+                let mark = mark.map(|m| ("server", kinds::name_of_mark(m, ServerQuest::NAMES)));
+                o.add(path, "quest", kinds::marked_row(q, mark, stamp));
             }
         }
         Part::Event => {
             for e in &content.events {
                 let path = o.named("event", &e.name);
-                o.add(path, "event", kinds::plain_row(e, stamp));
+                let mark = content.marks.events.get(&e.name.to_lowercase());
+                let mark =
+                    mark.map(|&m| ("remembered", kinds::name_of_mark(m, RememberedEvent::NAMES)));
+                o.add(path, "event", kinds::marked_row(e, mark, stamp));
             }
         }
         Part::Poi => {
@@ -358,6 +366,15 @@ fn add_part(content: &WorldContent, part: Part, stamp: DotNetDateTime, o: &mut O
                 );
             }
         }
+        Part::LootHeritage => {
+            for h in &content.loot_heritages {
+                o.add(
+                    format!("loot_heritage/{}.toml", h.kind.trim().to_lowercase()),
+                    "loot_heritage",
+                    kinds::serde_row(h)?,
+                );
+            }
+        }
         Part::LootCantrips => {
             for k in &content.loot_cantrips {
                 o.add(
@@ -408,6 +425,7 @@ fn release(content: &mut WorldContent, part: Part) {
         Part::LootSpells => content.loot_spells = Vec::new(),
         Part::LootCantrips => content.loot_cantrips = Vec::new(),
         Part::LootMutation => content.loot_mutations = Vec::new(),
+        Part::LootHeritage => content.loot_heritages = Vec::new(),
         Part::Rules => content.rules = None,
         Part::Version => content.versions = Vec::new(),
     }
@@ -541,6 +559,7 @@ pub fn read(files: &BTreeMap<String, String>) -> R<WorldContent> {
         "loot_spells",
         "loot_cantrips",
         "loot_mutation",
+        "loot_heritage",
         "rules",
         "version",
         "name_table",

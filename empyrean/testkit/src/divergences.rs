@@ -1494,7 +1494,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V185",
         kind: "retail",
-        headline: "The direct-visibility probe sweeps without a projectile-target filter.",
+        headline: "Retired: the direct-visibility probe has the creature it looks for as its target, \
+                   as in ACE.",
         tests: "",
     },
     Divergence {
@@ -2240,11 +2241,17 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V286",
         kind: "retail",
         headline: "Object updates and deletes go to every player in the object's landblock and \
-                   its neighbours, as retail broadcast them; a teleport's position also reaches \
-                   the players around its destination.",
+                   its neighbours, as retail broadcast them; in a dungeon or a cellar only to \
+                   players who can see its room. A teleport's position also reaches the players \
+                   around its destination.",
         tests: "`empyrean-world::all::physics::server_physics::an_update_reaches_every_player_in_the_3x3_landblocks_known_or_not`, \
                 `empyrean-world::all::physics::server_physics::a_create_broadcast_stays_with_the_players_who_know_the_object`, \
                 `empyrean-world::all::physics::server_physics::a_delete_reaches_players_in_the_reach_who_never_knew_or_forgot_the_object`, \
+                `empyrean-world::all::physics::server_physics::a_door_opened_out_of_sight_in_a_dungeon_is_not_told_to_the_player`, \
+                `empyrean-world::all::physics::server_physics::a_door_opened_while_the_player_was_out_of_its_sight_is_told_as_they_come_back`, \
+                `empyrean-world::all::physics::server_physics::an_object_that_walks_out_of_sight_in_a_dungeon_is_followed_one_position_further`, \
+                `empyrean-world::all::physics::server_physics::a_delete_in_a_dungeon_reaches_a_player_who_still_knows_the_object`, \
+                `empyrean-world::all::physics::server_physics::a_cellar_and_the_land_above_it_are_not_told_of_each_other`, \
                 `empyrean-world::all::physics::server_physics::a_ranged_motion_broadcast_reaches_players_in_range_who_do_not_know_the_object`, \
                 `empyrean-world::all::physics::server_physics::a_ranged_broadcast_goes_to_the_known_players_within_range`, \
                 `empyrean-world::all::physics::server_physics::a_ranged_broadcast_does_not_reach_a_player_in_range_who_was_never_sent_the_speaker`, \
@@ -2256,13 +2263,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V287",
         kind: "retail",
         headline: "A player is created the objects in a round window of outdoor cells around them \
-                   (and in the rooms they can see), as retail decides.",
+                   (and in the rooms they can see), as retail decides. One still known on a \
+                   return is not created again; the player is sent the updates they missed.",
         tests: "`empyrean-world::all::physics::server_physics::the_outdoor_create_set_is_the_round_cell_window_across_landblock_edges`, \
                 `empyrean-world::all::physics::server_physics::rooms_seen_outside_are_created_at_landblock_reach_with_the_diagonal_near_side_test`, \
                 `empyrean-world::all::physics::server_physics::cellars_and_dungeons_follow_the_visible_cell_list`, \
                 `empyrean-world::all::physics::server_physics::an_object_in_the_window_beyond_112_5_m_is_created`, \
                 `empyrean-world::all::physics::server_physics::an_object_walking_into_a_standing_players_window_is_created`, \
-                `empyrean-world::all::physics::server_physics::a_monster_outside_the_window_still_targets_and_is_in_the_players_view`; \
+                `empyrean-world::all::physics::server_physics::a_monster_outside_the_window_still_targets_and_is_in_the_players_view`, \
+                `empyrean-world::all::physics::server_physics::a_player_who_follows_another_is_sent_the_state_they_took_on_while_apart`, \
+                `empyrean-world::all::physics::server_physics::an_update_missed_of_an_object_since_forgotten_is_not_sent_beside_its_create`; \
                 re-pinned: \
                 `empyrean-world::all::physics::server_physics::a_player_sees_objects_in_ace_order_and_the_clamp_holds_back_far_ones` \
                 (2 creates, was 3), empyrean-testkit \
@@ -3181,10 +3191,12 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V387",
         kind: "era",
-        headline: "On an Infiltration world, loot that rolls a weenie the content lacks is rolled \
-                   again.",
+        headline: "Pack-only loot rerolls missing items. Magic uses the nearest available level \
+                   up to the one rolled and skips spells missing from the world or its data files.",
         tests: "empyrean-world \
                 `empyrean-world::all::content::loot::a_rolled_weenie_the_world_lacks_is_rolled_again_only_under_the_pack_only_rule`, \
+                `empyrean-world::all::content::loot::pack_only_gems_stay_plain_when_the_world_has_no_spells`, \
+                `empyrean-world::all::content::loot::pack_only_loot_needs_both_spell_records_and_never_raises_the_level`, \
                 `empyrean-world::all::content::loot::a_world_without_a_types_weenies_drops_nothing_of_it_under_the_pack_only_rule`, \
                 `empyrean-world::all::content::loot::real_content::loot_rolled_under_the_packs_era_creates_every_item_of_tiers_1_to_6` \
                 (on both packs; ACE's loot vectors unchanged on the end-of-retail pack)",
@@ -3343,10 +3355,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V403",
         kind: "era",
-        headline: "On an Infiltration world, a creature's war-magic projectile does half its base \
-                   damage.",
-        tests: "empyrean-world \
-                `empyrean-world::all::magic::spellcasting::an_era_halves_a_creatures_war_projectile`",
+        headline: "Retired: creatures' war spells do full damage in every era, as in ACE.",
+        tests: "",
     },
     Divergence {
         id: "V404",
@@ -3416,6 +3426,9 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "empyrean-world \
                 `empyrean-world::all::content::loot::the_infiltration_loot_scripts_compile_over_six_tiers`, \
                 `empyrean-world::all::content::loot::an_infiltration_weapon_roll_names_its_eras_script_and_is_never_two_handed`, \
+                `empyrean-world::all::content::loot_pools::a_world_says_whether_its_weapons_have_missile_and_magic_defense`, \
+                `empyrean-world::all::content::loot_pools::a_world_can_keep_an_earlier_eras_amounts_of_loot_with_the_end_of_retails_tables`, \
+                `empyrean-world::all::content::loot_pools::an_earlier_eras_amounts_of_loot_leave_coalesced_mana_and_aetheria_as_common`, \
                 `empyrean-world::all::content::loot::an_infiltration_armor_roll_is_one_of_its_eras_kinds`, \
                 `empyrean-world::all::content::loot::an_infiltration_pyreal_drop_is_its_eras_tier_range`, \
                 real-content \
@@ -3494,10 +3507,11 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V420",
         kind: "era",
-        headline: "A world without housing or apartments refuses buying, renting, entering and \
-                   recalling to houses it lacks, and allegiance storage.",
+        headline: "A world without housing or apartments refuses buying, renting and entering the \
+                   houses it lacks and recalling to them. The mansion recall, the list of houses \
+                   for sale and allegiance storage can each be left out as well.",
         tests: "empyrean-testkit \
-                `empyrean-testkit::all::housing::housing::a_world_without_housing_refuses_the_cottage_and_one_without_apartments_the_recall`",
+                `empyrean-testkit::all::housing::housing::a_world_without_housing_refuses_the_cottage_and_an_early_one_the_later_house_commands`",
     },
     Divergence {
         id: "V421",
@@ -3677,9 +3691,9 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V442",
         kind: "dereth",
         headline: "A launcher can ask a world on its game port whether it is open, how many are \
-                   on, its era and systems, its software and its name, with no login, through a \
-                   two-step token exchange that other servers ignore; `[status] udp_ping` turns \
-                   it off.",
+                   on, its era, month and systems, its software and its name, with no login, \
+                   through a two-step token exchange that other servers ignore; `[status] \
+                   udp_ping` turns it off.",
         tests: "empyrean-net \
                 `empyrean-net::all::net::status_ping::a_hello_gets_a_token_and_the_ask_with_it_gets_the_status_without_a_session`, \
                 `empyrean-net::all::net::status_ping::an_ask_without_a_token_or_with_a_stale_one_gets_nothing`, \
@@ -4219,7 +4233,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V475",
         kind: "era",
         headline: "In Launch, a character has at most two corpses in the world; a third makes the \
-                   oldest decay and drop its items.",
+                   oldest decay and drop its items. Infiltration and later worlds have no limit, \
+                   where retail had one.",
         tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_third_launch_corpse_makes_the_oldest_decay_and_leave_its_items`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::a_saved_corpse_on_a_landblock_not_loaded_counts_and_decays_when_it_loads`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::later_eras_keep_a_third_corpse_and_its_elders`",
@@ -4227,10 +4242,12 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V476",
         kind: "era",
-        headline: "In Launch, monster corpses lie 90 seconds, locked 15, and leave their loot \
-                   behind; empty corpses last their full time.",
+        headline: "Launch gives the killer 15 seconds and keeps empty corpses. Later worlds can \
+                   reserve loot for 30 or 90 seconds and change when unclaimed items disappear.",
         tests: "`empyrean-world::all::players::death_xp::launch_death_rules::launch_monster_corpses_lie_ninety_seconds_and_leave_their_loot`; \
+                `empyrean-world::all::players::death_xp::launch_death_rules::a_launch_monster_leaves_even_low_centered_loot_on_the_ground`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::a_launch_monster_corpse_is_its_killers_for_fifteen_seconds`; \
+                `empyrean-world::all::players::death_xp::launch_death_rules::the_thirty_second_lock_outlasts_the_change_to_five_minute_corpses_and_then_triples`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::launch_empty_corpses_last_their_full_time`",
     },
     Divergence {
@@ -4292,8 +4309,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V485",
         kind: "era",
-        headline: "In Launch, every fellowship shares experience, as before December 2000.",
-        tests: "`empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_shares_experience_whatever_its_founder_asks`",
+        headline: "In Launch, every fellowship shares experience by level and takes only those within \
+                   ten levels of its leader, as before December 2000.",
+        tests: "`empyrean-world::all::social::fellowship::an_early_fellowship_shares_by_level_and_takes_those_within_ten_levels`, \
+                `empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_shares_experience_whatever_its_founder_asks`",
     },
     Divergence {
         id: "V486",
@@ -4330,8 +4349,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V491",
         kind: "era",
-        headline: "In Launch, a fellowship can't be opened.",
-        tests: "`empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_cannot_be_opened`",
+        headline: "In Launch, a fellowship can't be opened or handed to another leader, and ends when \
+                   its leader leaves.",
+        tests: "`empyrean-world::all::social::fellowship::a_fellowship_ends_with_its_leader_before_leadership_could_pass_on`, \
+                `empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_cannot_be_opened`",
     },
     Divergence {
         id: "V492",
@@ -4361,16 +4382,16 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V496",
         kind: "era",
-        headline: "In Launch, an account holds five characters unless the operator sets another \
-                   number.",
-        tests: "`empyrean-world::all::world::server_properties::a_launch_account_holds_five_characters_unless_the_operator_says_otherwise`",
+        headline: "The configuration file sets how many characters an account holds. Without it, \
+                   every era has 11, where retail began with five.",
+        tests: "`empyrean-world::all::world::server_properties::an_account_holds_eleven_characters_in_every_era_unless_the_operator_says_otherwise`",
     },
     Divergence {
         id: "V497",
         kind: "era",
-        headline: "On a world from before Throne of Destiny, sounds and effects play the right \
-                   records.",
-        tests: "",
+        headline: "On a world whose files number sounds and effects differently, the right \
+                   records play.",
+        tests: "`empyrean-world::all::world::effect_numbers::a_world_speaks_the_numbers_its_own_later_files_hold`",
     },
     Divergence {
         id: "V498",
@@ -4462,13 +4483,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V511",
         kind: "era",
         headline: "In Launch, a missile loses attack skill as its target nears the limit of the \
-                   weapon's reach.",
+                   weapon's reach. In Infiltration it loses less, and only past half the outdoor \
+                   radar's range.",
         tests: "`empyrean-world::all::monsters::monster_ai::a_shot_loses_14_percent_of_its_skill_at_85_percent_of_reach_and_half_at_the_limit`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_monsters_long_shot_has_less_attack_skill`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_players_long_shot_has_less_attack_skill`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_shot_at_half_its_reach_keeps_nearly_all_its_skill`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_monsters_arrow_records_the_range_it_left_the_bow_at`, \
-                `empyrean-world::all::monsters::monster_ai::a_long_shot_outside_launch_keeps_all_its_attack_skill`",
+                `empyrean-world::all::monsters::monster_ai::a_long_shot_at_the_end_of_retail_keeps_all_its_attack_skill`, \
+                `empyrean-world::all::monsters::monster_ai::the_reduced_penalty_starts_at_half_the_radar_and_ends_at_a_fifth`, \
+                `empyrean-world::all::monsters::monster_ai::an_infiltration_long_shot_pays_the_reduced_penalty`",
     },
     Divergence {
         id: "V512",
@@ -4584,8 +4608,9 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V519",
         kind: "dereth",
         headline: "A Dereth client is sent a world's data patch over one stream when it asks and \
-                   can reach it (over TCP, or in the browser over a second WebSocket), and as \
-                   before when it cannot.",
+                   can reach it (over TCP, or in the browser over a second WebSocket), with the \
+                   world's manifest ahead of the records when it takes it there, and as before \
+                   when it cannot.",
         tests: "`empyrean-world::all::net::bulk_patch::a_client_that_asks_is_offered_the_patch_as_a_stream_that_opens_once`, \
                 `empyrean-world::all::net::bulk_patch::a_client_that_does_not_ask_is_patched_over_udp_as_before`, \
                 `empyrean-world::all::net::bulk_patch::a_world_with_the_stream_off_patches_a_client_that_asks_as_before`, \
@@ -4593,6 +4618,10 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::net::bulk_patch::an_offer_nobody_collects_goes_over_udp`, \
                 `empyrean-world::all::net::bulk_patch::the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_came`, \
                 `empyrean-world::all::net::bulk_patch::an_overlay_record_is_compressed_once_and_every_client_is_sent_that_copy`, \
+                `empyrean-world::all::net::bulk_patch::a_client_that_takes_the_manifest_from_the_stream_reads_it_there_ahead_of_every_record`, \
+                `empyrean-world::all::net::bulk_patch::a_client_that_does_not_take_the_manifest_from_the_stream_is_served_as_before`, \
+                `empyrean-world::all::net::bulk_patch::a_client_that_lacks_the_streams_manifest_is_sent_it_over_udp_once_ahead_of_its_records`, \
+                `empyrean-world::all::net::bulk_patch::a_manifest_whose_stream_is_not_collected_not_offered_or_off_goes_over_udp`, \
                 `empyrean-world::all::net::bulk_patch_load::a_connection_past_the_cap_is_closed_unread_and_its_token_still_opens_the_stream_later`, \
                 `empyrean-world::all::net::bulk_patch_load::many_clients_at_once_stay_within_the_cap_and_every_thread_ends`, \
                 `empyrean-world::all::net::bulk_patch_load::a_ticket_opens_once_only_with_its_token_and_from_its_sessions_address`, \
@@ -4606,6 +4635,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::lib::managers::bulk_patch::tests::a_hello_from_another_address_opens_nothing_and_leaves_the_ticket`, \
                 `empyrean-world::lib::managers::bulk_patch::tests::what_is_no_hello_takes_no_stream_and_past_the_cap_a_ticket_is_kept`, \
                 `empyrean-server::all::websocket::patch_stream::the_websocket_stream_carries_the_tcp_streams_bytes_and_its_ticket_opens_once`, \
+                `empyrean-server::all::websocket::patch_stream::the_websocket_stream_carries_the_manifest_ahead_of_the_records_as_the_tcp_stream_does`, \
                 `empyrean-server::all::websocket::patch_stream::a_ticket_opens_over_the_websocket_only_from_its_sessions_address`, \
                 `empyrean-server::all::websocket::patch_stream::a_connection_whose_hello_is_none_is_closed_and_holds_no_stream`",
     },
@@ -4811,7 +4841,7 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-testkit::all::movement::position_cadence::far_observers::outdoors_an_observer_outside_the_window_gets_a_players_position_only_in_a_new_cell`, \
                 `empyrean-testkit::all::movement::position_cadence::far_observers::the_window_is_round_in_cells_not_a_distance`, \
                 `empyrean-testkit::all::movement::position_cadence::far_observers::an_observer_whose_window_the_player_enters_gets_every_position_again`, \
-                `empyrean-testkit::all::movement::position_cadence::far_observers::indoors_every_observer_gets_every_position`",
+                `empyrean-testkit::all::movement::position_cadence::far_observers::indoors_an_observer_who_can_see_the_room_gets_every_position_however_far`",
     },
     Divergence {
         id: "V550",
@@ -4820,10 +4850,12 @@ pub static DIVERGENCES: &[Divergence] = &[
                    sending the players around a moving player's position each second and the \
                    player its own every half second; it moves the player's body to each report \
                    through the world's collision as retail's server did and sends back a player \
-                   whose report it cannot reach (options turn each of these off); movement \
+                   whose report it can reach neither from there nor from the player's last report \
+                   (options turn each of these off); movement \
                    reports that are not numbers are ignored. Running stops through a teleport \
                    even if more movement arrives before the player materializes.",
-        tests: "`empyrean-testkit::all::combat::player_combat::a_report_during_the_run_to_an_attacked_creature_is_not_swept_against_it`, \
+        tests: "`empyrean-world::all::movement::player_movement::a_player_whose_body_is_in_no_cell_is_put_back_by_the_next_report`, \
+                `empyrean-testkit::all::combat::player_combat::a_report_during_the_run_to_an_attacked_creature_is_not_swept_against_it`, \
                 `empyrean-world::all::movement::player_movement::with_server_movement_a_climb_up_a_steep_hillside_is_not_snapped_back`, \
                 `empyrean-world::all::movement::player_movement::with_server_movement_a_report_floating_high_above_the_ground_is_snapped_back`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::others_get_where_the_server_has_moved_a_running_player_each_second`, \
@@ -4832,6 +4864,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::movement::position_cadence::server_movement::by_default_a_player_running_60_m_gets_its_own_position_every_half_second`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_the_sweep_cannot_reach_sends_the_player_back_to_where_the_sweep_stopped`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_sweep_is_not_held_by_a_wall_the_body_slid_along_before`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_reached_from_the_last_one_is_taken_though_the_body_ran_on_past_the_turn`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_taken_puts_the_body_on_the_ground_where_it_is_now`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_body_in_the_air_takes_the_report_unswept`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::the_sweep_comes_half_a_second_after_the_report`, \
@@ -4849,11 +4882,14 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_teleport_taken_while_running_leaves_the_body_standing_at_the_destination`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_running_report_still_on_the_way_at_a_teleport_does_not_restart_the_runner_at_arrival`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_where_there_is_no_room_stands_there_and_walks_out_but_not_back`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_pressed_against_a_creature_never_gets_through_it`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_while_walking_a_move_to_is_taken_wherever_it_is`, \
                 `empyrean-testkit::all::movement::player_movement::with_motion_correction_on_a_speed_hack_sends_the_player_back`, \
                 `empyrean-testkit::all::combat::player_combat::a_player_who_walked_into_another_cell_can_shoot`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::an_honest_client_running_and_turning_through_holtburg_is_never_sent_back`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::an_honest_client_running_and_turning_through_the_academy_is_never_sent_back`, \
+                `empyrean-testkit::all::movement::server_movement_on_real_content::real::an_honest_client_climbing_an_uneven_spiral_stair_is_never_sent_back`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_claiming_to_be_30_m_under_holtburg_is_sent_back_to_the_ground`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_hunter_stays_beside_the_life_stone_after_dying_on_the_run`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_player_who_is_not_a_player_killer_killed_mid_run_stops_on_the_server_at_once`; \
@@ -4962,7 +4998,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V560",
         kind: "arch",
         headline: "Fixed a quest stamp being lost when the object giving it deletes itself first.",
-        tests: "`empyrean-world::all::content::emotes::a_set_that_deletes_its_object_still_stamps_the_quest_after_it`",
+        tests: "`empyrean-world::all::content::emotes::a_set_that_deletes_its_object_still_stamps_the_quest_after_it`, \
+                `empyrean-world::all::content::object_use::an_item_that_gives_and_deletes_itself_still_gives_its_gift`",
     },
     Divergence {
         id: "V561",
@@ -5121,12 +5158,14 @@ pub static DIVERGENCES: &[Divergence] = &[
         kind: "retail",
         headline: "Outdoor encounters spawn only where retail's world leaves a spot for one, at \
                    that spot, once: no longer at every row's grid point, and never twice on a \
-                   landblock edge.",
+                   landblock edge. What they make faces the way that spot does, not north.",
         tests: "`dereth-terrain::lib::scenery::tests::a_server_slot_is_a_scene_object_the_client_never_grows`, \
+                `dereth-terrain::lib::scenery::tests::a_server_slot_is_turned_as_a_tree_in_its_place_would_be`, \
                 `dereth-terrain::lib::scenery::tests::a_slot_on_a_shared_edge_belongs_to_the_landblock_its_point_lands_in`, \
-                `empyrean-world::all::world::encounter_slots::an_encounter_stands_at_its_slots_placed_point_not_at_its_vertex`, \
+                `empyrean-world::all::world::encounter_slots::an_encounter_stands_at_its_slots_placed_point_and_turn_not_at_its_vertex`, \
                 `empyrean-world::all::world::encounter_slots::an_edge_vertex_row_fires_once_in_the_landblock_that_holds_its_slot`, \
                 `empyrean-world::all::world::encounter_slots::a_row_whose_vertex_has_no_slot_fires_nowhere`, \
+                `empyrean-world::all::world::encounter_slots::real_content::on_the_end_of_retail_dats_a_slot_is_turned_as_what_stood_there_on_retail`, \
                 `empyrean-world::all::world::encounter_slots::real_content::on_the_end_of_retail_dats_aces_rows_fire_only_where_a_slot_survives`, \
                 `empyrean-world::all::world::launch_content::encounters::on_the_launch_world_a_row_fires_only_where_a_slot_survives`, \
                 `empyrean-world::all::world::terrain::an_encounter_in_a_cell_with_a_building_is_destroyed`",
@@ -5222,7 +5261,12 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-world::all::content::loot_pools::a_worlds_own_pool_is_what_drops_of_its_kind_at_its_tier_by_weight`, \
                 `empyrean-world::all::content::loot_pools::a_world_without_a_pool_of_the_kind_and_tier_rolls_as_aces_tables_do`, \
                 `empyrean-world::all::content::loot_pools::a_treasure_types_group_draws_its_kinds_from_the_worlds_own_mix`, \
+                `empyrean-world::all::content::loot_pools::a_mix_can_give_a_kind_the_tier_its_items_are_drawn_and_made_at`, \
                 `empyrean-world::all::content::loot_pools::a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out`, \
+                `empyrean-world::all::content::loot_pools::a_pools_weapon_is_made_with_the_script_its_entry_names`, \
+                `empyrean-world::all::content::loot_pools::a_retired_skills_weapon_takes_its_own_skills_aptitude_in_an_older_world`, \
+                `empyrean-content::lib::loot_pools::tests::an_entrys_script_is_one_for_its_weapon_type_and_only_weapons_and_casters_have_one`, \
+                `empyrean-world::all::content::ace_loot_rows::the_infiltration_eras_pools_as_rows_drop_what_its_tables_drop`, \
                 `empyrean-world::all::content::loot_pools::an_entry_for_a_heritage_drops_only_for_that_heritage`, \
                 `empyrean-world-db::lib::tests::a_worlds_loot_pools_and_mixes_are_files_by_their_keys_and_a_patch_replaces_a_pools_classes`, \
                 `empyrean-import::bin::world::tests::a_worlds_loot_pools_are_carried_in_its_pack_and_sql_and_a_pool_naming_no_class_fails_its_check`, \
@@ -5293,8 +5337,11 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V594",
         kind: "retail",
         headline: "Monsters' bodies move in frames of about 47 ms, as the client steps its own \
-                   physics, not once per 0.2 s tick.",
-        tests: "`empyrean-world::all::physics::server_frames::a_creature_on_a_1_64_s_wake_steps_every_third_wake_by_the_time_that_passed`, \
+                   physics, not once per 0.2 s tick. A monster that falls out of every room is \
+                   destroyed in that update; ACE steps an awake one elsewhere without looking, \
+                   and it stays out of reach.",
+        tests: "`empyrean-world::all::physics::server_frames::a_monster_that_falls_out_of_every_room_is_destroyed`, \
+                `empyrean-world::all::physics::server_frames::a_creature_on_a_1_64_s_wake_steps_every_third_wake_by_the_time_that_passed`, \
                 `empyrean-world::all::physics::server_frames::a_late_second_wake_past_1_30_s_steps_the_body_by_the_time_that_passed`, \
                 `empyrean-world::all::physics::server_frames::a_world_loop_running_every_millisecond_lands_frames_about_47_ms_apart`, \
                 `empyrean-world::all::physics::server_frames::a_long_gap_between_frames_is_cut_into_0_2_s_steps`, \
@@ -5404,6 +5451,29 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
     Divergence {
+        id: "V-appraised-protection-without-ceiling",
+        kind: "retail",
+        headline: "Looking at armor shows its whole protection with the spells on it, past \
+                   2.0 too, as retail did; a fight still stops at 2.0. ACE shows no more than \
+                   2.0.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_banes_raise_protection_past_two`",
+    },
+    Divergence {
+        id: "V-arrival-finds-room",
+        kind: "retail",
+        headline: "A player sent somewhere, or logging in somewhere, that something solid stands \
+                   on is told the free place beside it that its body is given, as retail's server \
+                   told it; ACE told the client the spot itself. With no room within 4 m the \
+                   player stands on the spot.",
+        tests: "`empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_where_a_creature_stands_is_told_the_free_place_its_body_was_given`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_to_a_free_spot_is_told_that_spot_to_the_last_digit`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_onto_another_is_set_aside_only_where_the_two_can_fight`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_where_there_is_no_room_stands_there_and_walks_out_but_not_back`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_logging_in_where_a_creature_stands_is_told_the_free_place_its_body_was_given`, \
+                `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back`, \
+                `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_player_sent_onto_a_life_stone_is_told_a_place_beside_it_and_walks_off`",
+    },
+    Divergence {
         id: "V-creature-drain-resistances",
         kind: "retail",
         headline: "A Destroyer Grievver lets a quarter of a health or mana drain through, as \
@@ -5414,6 +5484,18 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-content::lib::corrections::tests::a_world_that_stores_another_drain_resistance_keeps_it`, \
                 `empyrean-world::all::magic::spell_effects::drain_resistance::a_destroyer_grievver_gives_little_and_a_crystal_golem_all_of_its_health_drain`, \
                 `empyrean-world::all::magic::spellcasting::launch_projectiles::a_life_projectile_hurts_a_crystal_golem`",
+    },
+    Divergence {
+        id: "V-creature-settles-on-its-spot",
+        kind: "retail",
+        headline: "A creature the world database puts on an exact spot, itself or through a \
+                   spawner, that finds no room there is let down onto it from 5 cm above, as a \
+                   scattered one is. Its spot is where retail's had come to rest, touching a ramp \
+                   or uneven ground beside it. ACE doesn't create it: at the end of retail that \
+                   leaves out about 280 creatures indoors.",
+        tests: "`empyrean-world::all::physics::dat_statics::real_content::a_spawners_creature_whose_spot_it_does_not_fit_comes_down_onto_it`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_creature_whose_spot_it_does_not_fit_comes_down_onto_it`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_creature_made_in_play_where_it_does_not_fit_is_not_created`",
     },
     Divergence {
         id: "V-drain-resistance-after-cap",
@@ -5427,6 +5509,168 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-common::lib::era::tests::the_end_of_retail_and_new_dereth_count_drain_resistance_after_the_cap`",
     },
     Divergence {
+        id: "V-early-banes-without-ceiling",
+        kind: "era",
+        headline: "A world can let banes raise armor's protection past 2.0, as until August 2002.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_banes_raise_protection_past_two`",
+    },
+    Divergence {
+        id: "V-early-chain-passup",
+        kind: "era",
+        headline: "A world can pass 9% to 44% of a vassal's experience to its patron and 30% to \
+                   94% of that on up the chain, as until February 2004.",
+        tests: "`empyrean-world::all::social::allegiance::a_chain_of_patrons_passes_most_experience_on_before_february_2004`, \
+                `empyrean-world::all::social::allegiance::a_world_can_pass_experience_far_up_a_chain`",
+    },
+    Divergence {
+        id: "V-early-evades-without-training",
+        kind: "era",
+        headline: "A world can let Endurance save the stamina of an evade without the defense \
+                   trained, as until December 2003.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_an_untrained_defense_save_the_stamina_of_an_evade`",
+    },
+    Divergence {
+        id: "V-early-fellowship-distance",
+        kind: "era",
+        headline: "A world can share fellowship experience to 48 map units and beyond and between \
+                   dungeons, as until January 2004, and cut rewards by distance too, as until \
+                   February 2004.",
+        tests: "`empyrean-world::all::social::fellowship::a_world_can_share_fellowship_experience_far_and_between_dungeons`, \
+                `empyrean-world::all::social::fellowship::a_reward_reaches_a_distant_fellow_unless_the_world_shares_it_by_distance`",
+    },
+    Divergence {
+        id: "V-early-fellowship-without-bonus",
+        kind: "era",
+        headline: "A world can split experience evenly among fellows, 50% each for two, as until \
+                   November 2001, where two take 75% each since.",
+        tests: "`empyrean-world::all::social::fellowship::a_world_can_split_experience_evenly_among_fellows`",
+    },
+    Divergence {
+        id: "V-early-mansion-owners-swear",
+        kind: "era",
+        headline: "A world can let the owner of a mansion swear to someone else, as until \
+                   December 2002.",
+        tests: "`empyrean-world::all::social::allegiance::a_world_can_let_a_mansion_owner_swear`",
+    },
+    Divergence {
+        id: "V-early-mansion-recall-without-villas",
+        kind: "era",
+        headline: "A world can keep the mansion recall from villas, as until June 2003.",
+        tests: "`empyrean-world::all::social::allegiance::a_world_can_keep_the_mansion_recall_from_villas`",
+    },
+    Divergence {
+        id: "V-early-missile-speed-penalty",
+        kind: "era",
+        headline: "A world can take 50% of a missile's attack skill at full speed, as until May \
+                   2004, where it is 40% since.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_charge_missiles_half_their_skill_at_full_speed`",
+    },
+    Divergence {
+        id: "V-early-nine-fellows-share",
+        kind: "era",
+        headline: "A world can share 30% among a fellowship of nine, as until February 2002, where it \
+                   is 31% since.",
+        tests: "`empyrean-world::all::social::fellowship::a_world_can_share_thirty_percent_among_nine`",
+    },
+    Divergence {
+        id: "V-early-people-keep-gifts",
+        kind: "era",
+        headline: "A world can let those who take gifts keep an item they have no answer for, as until \
+                   November 2001.",
+        tests: "`empyrean-testkit::all::emotes::npc_emotes::a_world_can_let_people_keep_what_they_have_no_answer_for`",
+    },
+    Divergence {
+        id: "V-early-player-killers-leave",
+        kind: "era",
+        headline: "A world can say when a player killer waits to log out, and which portals and \
+                   recalls are open just after a battle, which 2002 and 2003 changed.",
+        tests: "`empyrean-world::all::persistence::saves_and_logout::a_world_can_say_when_a_player_killer_waits_to_log_out`, \
+                `empyrean-world::all::movement::player_movement::a_world_can_say_how_a_player_killer_leaves_a_battle`",
+    },
+    Divergence {
+        id: "V-early-player-regeneration",
+        kind: "era",
+        headline: "A world can slow a player's health and stamina regeneration, as until November 2001.",
+        tests: "`empyrean-world::all::players::stats::a_world_can_slow_a_players_regeneration`",
+    },
+    Divergence {
+        id: "V-early-resisted-spells-train",
+        kind: "era",
+        headline: "A world can let a resisted spell train its caster, as until March 2000.",
+        tests: "`empyrean-world::all::magic::spellcasting::launch_projectiles::a_world_can_train_the_caster_of_a_resisted_spell`",
+    },
+    Divergence {
+        id: "V-early-spells-without-slayer",
+        kind: "era",
+        headline: "A world can leave a weapon's slayer bonus out of spell damage, as until August 2002.",
+        tests: "`empyrean-world::all::magic::spellcasting::launch_projectiles::a_world_can_leave_the_slayer_bonus_out_of_spells`",
+    },
+    Divergence {
+        id: "V-early-thrown-weapons-without-shield",
+        kind: "era",
+        headline: "A world can keep thrown weapons and shields from being held together, as until \
+                   December 2001.",
+        tests: "`empyrean-world::all::inventory::player_inventory::a_world_can_keep_thrown_weapons_and_shields_apart`",
+    },
+    Divergence {
+        id: "V-first-tinkering-effects",
+        kind: "era",
+        headline: "A world can give tinkering the smaller effects it began with in July 2002, which \
+                   October 2002 raised.",
+        tests: "`empyrean-world::all::content::crafting::a_world_can_give_tinkering_its_first_smaller_effects`",
+    },
+    Divergence {
+        id: "V-gearcraft-augmentation",
+        kind: "era",
+        headline: "An augmentation gem can specialize Gearcraft, once, as one of 2010 did. ACE has no \
+                   such kind of gem, and no item of its data is one.",
+        tests: "`empyrean-testkit::all::interactions::heritage_skills::the_gearcraft_gem_specializes_a_trained_gearcraft_once`",
+    },
+    Divergence {
+        id: "V-ground-loot",
+        kind: "fix",
+        headline: "When a monster leaves no corpse, its loot clears the floor even if the center \
+                   of its collision sphere lies below its origin.",
+        tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_low_centered_item_dropped_directly_clears_the_floor`",
+    },
+    Divergence {
+        id: "V-heritage-training",
+        kind: "era",
+        headline: "Before weapon consolidation, a skill reset leaves the training a character gets \
+                   free from its heritage. The temple returns credits for paid Arcane Lore and \
+                   counts Gearcraft specialization as an augmentation.",
+        tests: "`empyrean-testkit::all::interactions::gems_and_enlightenment::uses::a_gem_and_a_full_reset_leave_the_skills_the_heritage_starts_with`, \
+                `empyrean-world::all::players::chargen::a_heritage_weapon_is_required_until_the_old_weapon_skills_retire`",
+    },
+    Divergence {
+        id: "V-hotspot-reach",
+        kind: "retail",
+        headline: "A hotspot goes on hitting whoever stands inside its shape at its own size, or \
+                   inside its collision mesh, as retail's did. After the first touch ACE \
+                   measures every hotspot at its setup's size and knows no meshes, so a large \
+                   one hits only in its middle.",
+        tests: "`empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_larger_than_its_setup_hits_over_its_whole_size`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_smaller_than_its_setup_hits_only_inside_its_own_size`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_at_its_setups_size_reaches_as_far_as_its_setup`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_very_large_hotspot_hits_in_land_cells_its_setup_would_not_reach`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_hits_across_a_landblock_edge`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_with_a_collision_mesh_hits_by_the_mesh`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_lets_go_of_whoever_walks_out_between_two_cycles`",
+    },
+    Divergence {
+        id: "V-hotspot-stands-as-recorded",
+        kind: "retail",
+        headline: "A hot spot of the world database that has no free room, with its sphere half in \
+                   the floor or a wall, stands where it is recorded, as retail's did. ACE doesn't \
+                   create it: at the end of retail that leaves out 819 hot spots, all indoors. One \
+                   that finds room is placed as ACE places it.",
+        tests: "`empyrean-world::all::physics::dat_statics::real_content::a_world_database_hotspot_the_room_refuses_is_created_where_it_is_recorded`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_hotspot_with_room_near_is_placed_there`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_hotspot_under_gravity_settles_on_its_floor_and_stays`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_portal_recorded_in_a_wall_is_not_created`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_hotspot_made_in_play_half_in_the_floor_is_not_created`",
+    },
+    Divergence {
         id: "V-hotspot-without-a-cycle-hits-once",
         kind: "retail",
         headline: "A hotspot whose cycle time is 0, such as Frore's blast of cold or a palisade's \
@@ -5436,18 +5680,161 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_with_a_cycle_time_hits_again_each_cycle`",
     },
     Divergence {
+        id: "V-house-before-its-visitors",
+        kind: "fix",
+        headline: "A player who logs in in a house, or is sent to one, on a landblock being loaded for \
+                   them finds the house already there, so whoever may enter it comes back where they \
+                   logged off. A stranger in a closed house is sent to the lifestone. ACE makes the \
+                   house a moment after the player and lets anyone stand in the cell they are placed in.",
+        tests: "`empyrean-testkit::all::housing::housing::whoever_may_enter_a_house_comes_back_in_it_on_a_landblock_loaded_for_them`, \
+                `empyrean-testkit::all::housing::housing::a_cell_whose_house_is_missing_sends_its_player_to_the_lifestone`, \
+                `empyrean-testkit::all::housing::housing::an_owner_sent_home_to_a_landblock_not_loaded_is_set_down_in_the_house`",
+    },
+    Divergence {
+        id: "V-house-boot-spots",
+        kind: "dereth",
+        headline: "Homes using the same exit share its location without sharing ownership.",
+        tests: "`empyrean-world::all::persistence::saves_and_logout::two_houses_share_a_boot_spot_without_sharing_storage_or_ownership`",
+    },
+    Divergence {
         id: "V-layer-migrations",
         kind: "dereth",
-        headline: "A world of layers says what becomes of a thing characters hold that a layer \
-                   removes or renames, and its pack carries it; a character entering the world \
-                   has each layer's applied once, the thing made anew as another or taken away \
-                   for pyreals and a spell changed in its spellbook, and is told why. The shard \
-                   records the last layer each character has had.",
+        headline: "A layer can replace items, refund them for pyreals or update known spells. \
+                   Changes to Appraisal, specialization, Salvaging and weapon skills can update \
+                   training and refund credits or experience. Saved positions can move with rooms. \
+                   The shard applies each change once at login and tells the player why. A change \
+                   added later to a layer a character has already played in still reaches it.",
         tests: "`empyrean-world::all::inventory::world_migrations::*`, \
                 `empyrean-testkit::all::login::enter_world::a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_shard_keeps_it`, \
+                `empyrean-testkit::all::login::enter_world::a_panic_in_a_logins_migration_costs_the_character_nothing_and_stops_no_other_save`, \
+                `empyrean-testkit::all::login::enter_world::a_character_whose_migration_could_not_be_written_is_logged_off_as_it_was`, \
                 `empyrean-store::all::persistence::shard_migrations::a_character_from_before_version_3_has_no_migrated_layer_and_one_recorded_is_kept`, \
                 `empyrean-import::bin::world::tests::a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own`, \
                 `empyrean-content::all::content::world_migrations::a_worlds_migrations_ride_in_its_pack_in_lineage_order`",
+    },
+    Divergence {
+        id: "V-long-messages-paced",
+        kind: "fix",
+        headline: "A message longer than 2 MiB, such as a world's list of 300,000 records, goes out \
+                   at 1 MiB a second, with no more on the way than the client can ask for again, so \
+                   it arrives over a line that loses a lot or goes quiet. What follows it on its \
+                   queue waits for it; the other queues don't. ACE sends any length at once, and \
+                   the login then waits for good.",
+        tests: "`empyrean-net::all::net::long_messages::a_long_message_arrives_at_the_pace_over_a_line_that_loses_nothing`, \
+                `empyrean-net::all::net::long_messages::a_long_message_arrives_over_a_line_that_goes_quiet`, \
+                `empyrean-net::all::net::long_messages::a_long_message_keeps_its_pace_over_a_line_that_always_loses_some`, \
+                `empyrean-net::all::net::long_messages::a_long_message_waits_with_a_window_unacknowledged`, \
+                `empyrean-net::all::net::long_messages::only_the_messages_behind_a_long_one_on_its_queue_wait_for_it`, \
+                `empyrean-net::all::net::long_messages::a_message_up_to_the_limit_goes_at_once_and_so_does_any_over_a_stream`, \
+                `empyrean-testkit::all::login::dat_patching::a_record_sent_at_the_long_messages_pace_costs_a_patch_no_more_than_its_size`",
+    },
+    Divergence {
+        id: "V-loot-heritage",
+        kind: "era",
+        headline: "A world can say how much of its magic loot is for one heritage: until April 2010 \
+                   only that heritage can use it, for less Arcane Lore, and from then on anyone can.",
+        tests: "`empyrean-world::all::content::loot_heritage::a_world_without_the_rule_rolls_nothing_for_a_heritage`, \
+                `empyrean-world::all::content::loot_heritage::a_kind_of_loot_is_for_a_heritage_as_often_as_its_row_says`, \
+                `empyrean-world::all::content::loot_heritage::an_item_drawn_for_a_heritage_is_for_that_one_and_others_draw`, \
+                `empyrean-world::all::content::loot_heritage::aces_tables_say_whose_item_they_gave`, \
+                `empyrean-world::all::content::loot_heritage::an_item_for_a_heritage_asks_for_a_quarter_of_its_spellcraft_less`, \
+                `empyrean-world::all::content::loot_heritage::exceptional_loot_asks_for_less_and_for_no_heritage`, \
+                `empyrean-world::all::content::loot_heritage::the_roll_takes_its_chance_and_weights_to_the_last_number`, \
+                `empyrean-world::all::content::loot_heritage::an_assessment_names_the_heritage_as_the_first_clients_and_the_later_ones_read_it`, \
+                `empyrean-world::all::content::source_loot::a_world_can_say_which_of_launchs_loot_is_for_a_heritage`, \
+                `empyrean-common::lib::world_rules::tests::loot_for_one_heritage_is_a_worlds_choice`, \
+                `empyrean-content::lib::loot_pools::tests::a_kind_of_loot_is_for_a_heritage_at_a_chance_and_draws_from_some`, \
+                `empyrean-world-db::lib::tests::whose_a_kind_of_loot_may_be_is_a_file_by_its_kind`, \
+                `empyrean-import::bin::world::tests::a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql`",
+    },
+    Divergence {
+        id: "V-loot-weight",
+        kind: "retail",
+        headline: "What a piece of loot loses of its kind's weight goes by its tier alone, in steps \
+                   of a tenth: 5 to 15% at tiers 1 and 2, and from tier 6 on 15 to 55%, for armor, \
+                   shields and weapons alike, as recorded at the end of retail. ACE takes up to half \
+                   off a weapon and three quarters off armor, goes on past tier 6, and leaves shields \
+                   whole. In a world of an earlier month it is inferred.",
+        tests: "`empyrean-world::all::content::loot_weight::loot_loses_weight_in_steps_that_go_by_its_tier_alone`, \
+                `empyrean-world::all::content::loot_weight::better_treasure_loses_weight_more_often_and_no_more_of_it`",
+    },
+    Divergence {
+        id: "V-magic-criticals-by-month",
+        kind: "era",
+        headline: "Until July 2004 a projectile spell's critical hit adds half the spell's least \
+                   damage, and a caster's imbues are weaker. The chance with nothing to raise it \
+                   is 2% in August 2002 and 5% from November.",
+        tests: "`empyrean-common::lib::era::tests::launch_has_the_first_magic_criticals_and_february_2005_the_last`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_war_spells_critical_adds_half_its_least_damage_until_july_2004`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_bare_spells_critical_chance_is_2_percent_then_5`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_casters_imbues_grow_from_150_skill_to_400_until_july_2004`",
+    },
+    Divergence {
+        id: "V-masked-weapon-amounts",
+        kind: "retail",
+        headline: "A weapon that strikes critically more often or harder, or cleaves armor or \
+                   resistances, says so without the amount, as retail's did. ACE sends the \
+                   amount.",
+        tests: "`empyrean-world::all::players::assessing_things::a_weapons_special_strikes_are_told_without_their_amounts`",
+    },
+    Divergence {
+        id: "V-modifyskill-without-the-skill",
+        kind: "fix",
+        headline: "`@modifyskill` on a player who doesn't have the skill says so, where ACE's \
+                   command fails with no answer.",
+        tests: "`empyrean-command::all::commands::admin_commands::modifyskill_on_a_player_without_the_skill_says_so`",
+    },
+    Divergence {
+        id: "V-moonstone-mana",
+        kind: "era",
+        headline: "A world can say how much maximum mana moonstone adds: 100 at first, 250 from August \
+                   2003, 500 from May 2011.",
+        tests: "`empyrean-world::all::content::crafting::a_world_can_say_what_moonstone_adds`",
+    },
+    Divergence {
+        id: "V-natural-resistance-by-month",
+        kind: "era",
+        headline: "A world can let natural resistances reduce Hollow damage, as in April and May \
+                   2002, and keep drain resistance to health drains, as until June 2003.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_natural_resistances_reduce_hollow_damage`, \
+                `empyrean-world::all::combat::player_combat::endurance::a_world_can_keep_drain_resistance_to_health_drains`",
+    },
+    Divergence {
+        id: "V-offers-close-after-15-seconds",
+        kind: "retail",
+        headline: "An offer of fellowship or allegiance nobody answers closes after 15 seconds, and \
+                   the player it was made to is told so as well as the one who made it. An answer \
+                   after that says nothing.",
+        tests: "`empyrean-world::all::inventory::trade::timeouts_follow_the_type`, \
+                `empyrean-world::all::social::fellowship::the_confirmation_popup_adds_declines_and_expires`, \
+                `empyrean-world::all::social::allegiance::an_unanswered_offer_is_aborted_as_a_timeout`, \
+                `empyrean-testkit::all::social::allegiance::an_unanswered_offer_times_out`",
+    },
+    Divergence {
+        id: "V-one-answer-pays-once",
+        kind: "retail",
+        headline: "While a player's yes/no question is open, whoever asks such questions is too busy \
+                   for that player's gifts and starts nothing more for them. The question closes \
+                   after 10 seconds as a no, and an answer counts though the one who asked is busy.",
+        tests: "`empyrean-testkit::all::emotes::npc_emotes::someone_waiting_for_an_answer_takes_no_gift_and_pays_once`, \
+                `empyrean-testkit::all::emotes::npc_emotes::a_yes_no_question_left_open_is_a_no_after_ten_seconds`, \
+                `empyrean-testkit::all::emotes::npc_emotes::an_answer_counts_while_the_one_who_asked_is_busy`",
+    },
+    Divergence {
+        id: "V-one-description",
+        kind: "retail",
+        headline: "A thing with a long description is sent without its short one, as retail \
+                   did. ACE sends both.",
+        tests: "`empyrean-world::all::players::assessing_things::a_short_description_is_sent_only_without_a_long_one`",
+    },
+    Divergence {
+        id: "V-one-time-drops",
+        kind: "dereth",
+        headline: "A world can limit a creature trophy to one drop per shard. The shard records \
+                   it before it drops and remembers it after a restart or a change of layer.",
+        tests: "`empyrean-world::all::content::loot::world_treasure::only_the_first_corpse_on_a_shard_receives_a_one_time_drop`, \
+                `empyrean-store::all::persistence::shard_migrations::a_drop_is_claimed_once_across_connections_and_restarts_of_an_upgraded_shard`, \
+                `empyrean-store::all::persistence::shard_migrations::rolling_back_a_batch_leaves_a_one_time_drop_available`",
     },
     Divergence {
         id: "V-only-changed-settings-are-stored",
@@ -5462,6 +5849,144 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
     },
     Divergence {
+        id: "V-open-lock-difficulty",
+        kind: "retail",
+        headline: "A door or chest that can lock tells how hard its lock is to pick while it \
+                   is unlocked too, as retail did. ACE leaves it out.",
+        tests: "`empyrean-world::all::players::assessing_things::an_open_lock_still_tells_its_difficulty`",
+    },
+    Divergence {
+        id: "V-phasing",
+        kind: "dereth",
+        headline: "With `[federation] phasing` on, players of linked worlds who stand where this \
+                   world's players stand are shown there as untouchable players who walk, jump, \
+                   hold what they wield, play effects and speak, and this world's players in \
+                   theirs; `@dn phase off` takes a character out, `dn admin phase off` the world.",
+        tests: "`empyrean-testkit::all::federation::phase::*`, \
+                `empyrean-world::lib::federation::phase::*`, \
+                `empyrean-server::lib::federation_link::tests::the_phasing_settings_are_read_and_one_the_world_cannot_serve_keeps_phasing_off`, \
+                `empyrean-server::all::config::config_discovery::a_phasing_setting_that_cannot_be_served_keeps_phasing_off_and_stops_nothing`, \
+                `empyrean-common::all::config::toml_config::every_kept_key_parses`, \
+                `empyrean-common::all::config::toml_config::a_phasing_setting_of_the_wrong_kind_keeps_only_phasing_off`, \
+                `empyrean-testkit::all::federation::conformance::empyrean_passes_every_world_check`",
+    },
+    Divergence {
+        id: "V-plurals-add-an-s",
+        kind: "retail",
+        headline: "An item or creature with no plural name of its own is counted with an `s` added, \
+                   whatever its name ends in: `Boness`, `Phalanxs`, `Exarchs`.",
+        tests: "`empyrean-common::all::ace_common::common_helpers::a_plural_adds_an_s_whatever_the_name_ends_in`",
+    },
+    Divergence {
+        id: "V-questions-close-on-the-server",
+        kind: "fix",
+        headline: "A question about a craft, a skill, an attribute or an augmentation that nobody \
+                   answers is closed by the server itself. ACE waits for the client to refuse it, \
+                   which the client doesn't do when another question came after it, and then no \
+                   question of that kind can be asked until the player's next login.",
+        tests: "`empyrean-world::all::content::crafting::an_unanswered_craft_question_makes_room_for_the_next`, \
+                `empyrean-testkit::all::emotes::npc_emotes::a_question_left_open_behind_another_can_be_asked_again`",
+    },
+    Divergence {
+        id: "V-remembered-events",
+        kind: "dereth",
+        headline: "A world can mark an event whose state the server remembers when a script or an \
+                   operator changes it, so a restart leaves it as it was. A later month that \
+                   changes the event or forgets it ends that, and so does `event clear`.",
+        tests: "`empyrean-testkit::all::emotes::server_quests::a_restart_keeps_the_counts_the_claims_and_the_remembered_events`, \
+                `empyrean-testkit::all::emotes::server_quests::a_later_month_ends_what_it_forgets_and_nothing_else`, \
+                `empyrean-testkit::all::emotes::server_quests::a_month_that_changes_the_events_row_ends_what_was_remembered`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_starts_and_clears_a_remembered_event_from_the_console`, \
+                `empyrean-store::all::persistence::shard_migrations::a_shard_of_any_version_keeps_the_servers_quests_claims_and_events`, \
+                `empyrean-content::all::content::server_marks::marks_ride_beside_rows_that_are_packed_as_before`, \
+                `empyrean-world-db::tests::the_check_refuses_a_mark_that_cannot_work_and_a_remembered_event_that_never_ends`",
+    },
+    Divergence {
+        id: "V-rewards-to-the-last-point",
+        kind: "retail",
+        headline: "Experience and luminance are paid to the last point however large the reward, and \
+                   a trinket's bonus drops its fraction.",
+        tests: "`empyrean-world::all::players::death_xp::a_large_reward_is_paid_to_the_last_point`",
+    },
+    Divergence {
+        id: "V-second-heritage-skills",
+        kind: "era",
+        headline: "A world's rows can give a heritage a second set of free skills, which an NPC swaps \
+                   a character to and back, with what it spent on them returned. ACE has the NPC's \
+                   action and does nothing on it; without such rows neither does Empyrean.",
+        tests: "`empyrean-testkit::all::interactions::heritage_skills::a_swap_gives_the_second_set_and_a_swap_back_leaves_everything_as_it_was`, \
+                `empyrean-testkit::all::interactions::heritage_skills::a_swap_returns_what_was_spent_on_the_skills_of_either_set_and_on_no_other`, \
+                `empyrean-testkit::all::interactions::heritage_skills::a_reset_after_a_swap_keeps_the_second_sets_skills_and_lowers_the_first_sets`, \
+                `empyrean-testkit::all::interactions::heritage_skills::a_world_without_second_sets_or_with_consolidated_weapon_skills_swaps_nothing`, \
+                `empyrean-command::all::commands::fix_and_account_commands::verify_skill_credits_takes_the_second_heritage_sets_skills_as_free`, \
+                `empyrean-world::all::inventory::world_migrations::a_character_on_the_second_set_has_that_sets_skills_taken_back_and_the_first_sets_refunded`, \
+                `empyrean-world::all::world::served_layer::a_heritages_second_set_is_no_part_of_the_creation_table_served`",
+    },
+    Divergence {
+        id: "V-server-quests",
+        kind: "dereth",
+        headline: "A world can mark a quest that only the first players on the server may do, or \
+                   one that everyone's solves add up for. A claim is written before anything is \
+                   handed out, `qst server` lists and erases, and \
+                   `first_on_server_per_character` gives each character one instead.",
+        tests: "`empyrean-testkit::all::emotes::server_quests::only_the_first_player_gets_what_only_the_first_may_have`, \
+                `empyrean-testkit::all::emotes::server_quests::nobody_takes_two_of_what_the_first_few_may_have`, \
+                `empyrean-testkit::all::emotes::server_quests::a_claim_is_in_the_shard_before_its_reward_and_the_player_after_it`, \
+                `empyrean-testkit::all::emotes::server_quests::a_claim_the_shard_cannot_write_hands_out_nothing`, \
+                `empyrean-testkit::all::emotes::server_quests::an_item_for_the_first_is_refused_to_the_next_with_a_line_of_the_servers`, \
+                `empyrean-testkit::all::emotes::server_quests::whoever_has_one_of_the_first_few_items_is_told_so_at_the_second`, \
+                `empyrean-testkit::all::emotes::server_quests::an_item_that_does_not_fit_leaves_its_quest_to_the_next`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_can_give_each_character_what_only_the_first_may_have`, \
+                `empyrean-testkit::all::emotes::server_quests::erasing_a_characters_quest_leaves_the_servers_count`, \
+                `empyrean-testkit::all::emotes::server_quests::everyones_solves_add_up`, \
+                `empyrean-testkit::all::emotes::server_quests::a_restart_keeps_the_counts_the_claims_and_the_remembered_events`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_lists_and_erases_what_the_server_has_done_from_the_console`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_sets_what_everyone_does_together_and_nothing_else`, \
+                `empyrean-testkit::all::emotes::server_quests::erasing_a_claim_takes_the_stamp_off_a_character_who_is_away`, \
+                `empyrean-store::all::persistence::shard_migrations::a_shard_of_any_version_keeps_the_servers_quests_claims_and_events`, \
+                `empyrean-world-db::tests::a_quest_counted_for_the_server_and_a_remembered_event_are_marked_on_their_rows`",
+    },
+    Divergence {
+        id: "V-shots-lead-along-the-ground",
+        kind: "fix",
+        headline: "An arrow or a war spell at a creature that has just climbed a step is aimed at \
+                   it, where ACE's goes over its head.",
+        tests: "`empyrean-world::all::monsters::monster_ai::an_arrow_at_a_creature_that_has_just_climbed_a_step_is_not_aimed_over_its_head`, \
+                `empyrean-testkit::all::magic::war_bolt::a_bolt_at_a_player_who_has_just_climbed_a_step_is_not_aimed_over_their_head`, \
+                `empyrean-testkit::all::combat::missiles_on_real_content::real::arrows_reach_a_chasing_holtburg_drudge_that_lunges_through_them`",
+    },
+    Divergence {
+        id: "V-skill-bonus-of-damage-rolled",
+        kind: "era",
+        headline: "Before Throne of Destiny, a caster's skill adds a share of the damage the spell \
+                   rolled, not of its least damage.",
+        tests: "`empyrean-common::lib::era::tests::launch_has_the_first_magic_criticals_and_february_2005_the_last`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::the_war_skill_bonus_is_a_share_of_the_damage_rolled_through_february_2005`",
+    },
+    Divergence {
+        id: "V-skill-credits-by-the-world",
+        kind: "fix",
+        headline: "The skill credit check counts what each level gives by the world's own table, \
+                   where ACE always counts by the end of retail's.",
+        tests: "`empyrean-command::all::commands::fix_and_account_commands::verify_skill_credits_counts_by_the_worlds_own_levels`, \
+                `empyrean-command::all::commands::playtest_character::real::the_end_of_retails_levels_give_the_credits_ace_lists`",
+    },
+    Divergence {
+        id: "V-slippery-death-items",
+        kind: "era",
+        headline: "At Launch, items that always drop on death count toward the usual loss. \
+                   Dark Thaw makes them extra drops.",
+        tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_slippery_key_counts_toward_death_loss_until_dark_thaw`",
+    },
+    Divergence {
+        id: "V-specialization-limit",
+        kind: "era",
+        headline: "Skill alteration and credit checks use the world's specialization limit. \
+                   It starts at 50 credits, rises to 64 and reaches 70 at Master of Arms.",
+        tests: "`empyrean-common::lib::world_rules::tests::the_specialization_limit_is_a_nonnegative_count_of_credits`, \
+                `empyrean-testkit::all::interactions::gems_and_enlightenment::uses::the_gem_counts_the_full_specialization_against_the_worlds_limit`",
+    },
+    Divergence {
         id: "V-stamina-and-mana-drain-share",
         kind: "retail",
         headline: "Drain Stamina and Drain Mana Other I to III take 25% of the target's pool, as \
@@ -5469,6 +5994,29 @@ pub static DIVERGENCES: &[Divergence] = &[
                    it is read, on end-of-retail worlds only.",
         tests: "`empyrean-content::lib::corrections::tests::the_low_stamina_and_mana_drains_take_a_quarter_of_the_pool`, \
                 `empyrean-content::lib::corrections::tests::a_world_that_stores_another_drain_share_keeps_it`",
+    },
+    Divergence {
+        id: "V-starter-items",
+        kind: "dereth",
+        headline: "A world can change the starting items for a skill and heritage while keeping the era's spells.",
+        tests: "`empyrean-world::all::players::chargen::a_world_can_change_the_starting_kit_and_equip_an_older_weapon_skill`, \
+                `empyrean-world-db::lib::tests::a_patch_can_replace_starter_items_for_named_skills_and_heritages`",
+    },
+    Divergence {
+        id: "V-streaks-skip-windup",
+        kind: "era",
+        headline: "A world can cast streaks with no wind-up before its spell table marks them, as \
+                   retail did from January 2003.",
+        tests: "`empyrean-world::all::magic::launch_spell_fixes::a_world_can_cast_its_streaks_without_a_windup`",
+    },
+    Divergence {
+        id: "V-trade-accept-names-the-items",
+        kind: "retail",
+        headline: "Accepting a trade counts only for the items the player saw. If the other side \
+                   changed something a moment before, the player is told \"Trade confirmation \
+                   failed...\" and has to accept again, as on retail. ACE takes the accept.",
+        tests: "`empyrean-world::all::inventory::trade::an_accept_of_another_trade_than_the_one_on_the_table_is_refused`, \
+                `empyrean-testkit::all::inventory::trade::an_accept_that_crosses_a_change_is_refused`",
     },
     Divergence {
         id: "V-weapon-attack-skills",
@@ -5487,6 +6035,28 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::combat::player_combat::a_starter_knife_is_still_a_dagger_to_a_heritages_mastery`, \
                 `empyrean-world::all::content::crafting::a_weapon_that_reads_with_its_kind_can_be_tailored`, \
                 `empyrean-world::all::content::world_pack_corrections::recorded_content_real::real_content::eighteen_weapons_are_made_with_retails_attack_skill`",
+    },
+    Divergence {
+        id: "V-world-lists",
+        kind: "dereth",
+        headline: "A world that publishes its portals and places sends them to a Dereth client \
+                   that asks, over the game connection.",
+        tests: "`empyrean-world::all::net::world_lists::only_a_client_that_takes_the_lists_is_told_the_world_publishes_them`, \
+                `empyrean-world::all::net::world_lists::a_client_that_does_not_take_the_lists_is_sent_the_same_by_a_world_that_publishes_them`, \
+                `empyrean-world::all::net::world_lists::a_client_reads_both_lists_whole_and_a_kept_copy_is_one_short_answer`, \
+                `empyrean-world::all::net::world_lists::a_part_of_a_list_that_changed_or_one_past_its_end_is_answered_start_again`, \
+                `empyrean-world::all::net::world_lists::lists_not_made_yet_are_asked_for_again_and_come_once_they_are`, \
+                `empyrean-world::all::net::world_lists::a_session_is_sent_so_many_parts_a_second_and_no_more`, \
+                `empyrean-world::all::net::world_lists::a_world_that_publishes_no_lists_does_not_answer_for_them`, \
+                `empyrean-testkit::all::net::world_lists_in_world::a_character_in_the_world_is_answered_for_the_worlds_lists`",
+    },
+    Divergence {
+        id: "V-world-rares",
+        kind: "era",
+        headline: "A world can say which items each tier of rares drops; the tiers it leaves out \
+                   drop ACE's.",
+        tests: "`empyrean-world::all::content::loot::a_world_can_say_which_rares_a_tier_drops`, \
+                `empyrean-world-db::lib::tests::a_patch_sets_the_rare_rate_and_one_tier_of_rares_at_a_time`",
     },
 ];
 

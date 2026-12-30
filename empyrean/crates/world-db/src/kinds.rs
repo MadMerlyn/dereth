@@ -4,7 +4,9 @@
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::world_rules::WorldRules;
 use empyrean_content::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use empyrean_content::loot_pools::{LootCantrips, LootMix, LootMutation, LootPool, LootSpells};
+use empyrean_content::loot_pools::{
+    LootCantrips, LootHeritage, LootMix, LootMutation, LootPool, LootSpells,
+};
 use empyrean_content::models::world::{
     CookBook, Encounter, Event, HousePortal, LandblockInstance, LandblockInstanceLink,
     PointsOfInterest, Quest, Recipe, RecipeMod, RecipeModsBool, RecipeModsDID, RecipeModsFloat,
@@ -1348,6 +1350,40 @@ pub fn plain_row<T: Fields>(item: &T, stamp: DotNetDateTime) -> Row {
     row_of(item, stamp)
 }
 
+/// Not ACE: a quest's or an event's row, with what the server itself keeps of it, `mark`: the
+/// field and its value.
+pub fn marked_row<T: Fields>(item: &T, mark: Option<(&str, &str)>, stamp: DotNetDateTime) -> Row {
+    let mut row = row_of(item, stamp);
+    if let Some((field, value)) = mark {
+        row.set(field, Some(V::Str(value.to_owned())));
+    }
+    row
+}
+
+/// What a mark is called in a row, of `names`.
+pub fn name_of_mark<T: Copy + PartialEq>(mark: T, names: &[(&'static str, T)]) -> &'static str {
+    names
+        .iter()
+        .find(|(_, m)| *m == mark)
+        .map_or("", |(name, _)| *name)
+}
+
+/// The mark in `field` of a quest's or an event's row, of `names`; `None` without the field.
+///
+/// # Errors
+/// Another value.
+pub fn mark_of<T: Copy>(t: &Table, field: &str, names: &[(&'static str, T)]) -> R<Option<T>> {
+    let Some(value) = t.get(field) else {
+        return Ok(None);
+    };
+    let said = value.as_str();
+    if let Some((_, mark)) = names.iter().find(|(name, _)| said == Some(*name)) {
+        return Ok(Some(*mark));
+    }
+    let known: Vec<String> = names.iter().map(|(name, _)| format!("{name:?}")).collect();
+    Err(format!("{field}: {value} is not {}", known.join(" or ")))
+}
+
 // ---- the source loot tables, which are their own serde models --------------------------------
 
 fn json_v(v: &serde_json::Value) -> V {
@@ -1499,6 +1535,15 @@ pub fn loot_mutation_of(t: &Table) -> R<LootMutation> {
     Ok(m)
 }
 
+/// Not ACE: how often a kind of magic loot is for one heritage read back from its row (the kind,
+/// the chance and the heritages it draws from, each a `[[loot_heritage.draw]]`), and checked.
+pub fn loot_heritage_of(t: &Table) -> R<LootHeritage> {
+    let h: LootHeritage =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    h.validate()?;
+    Ok(h)
+}
+
 /// Not ACE: a world's own cantrips for a kind of item read back from their row (the kind and its
 /// families, each a `[[loot_cantrips.entry]]` of four levels), and checked.
 pub fn loot_cantrips_of(t: &Table) -> R<LootCantrips> {
@@ -1629,6 +1674,24 @@ impl Names {
     }
 }
 
+/// Translate just the names in a world's starting kit. A shared item has no heritage field.
+fn starter_names(row: &mut serde_json::Map<String, serde_json::Value>, write: bool) -> R<()> {
+    if let Some(serde_json::Value::Array(items)) = row.get_mut("starter_items") {
+        for (field, names) in [("skill", Names::skills()), ("heritage", Names::heritages())] {
+            for item in &mut *items {
+                if let Some(v) = item.get_mut(field) {
+                    *v = if write {
+                        names.name(v.as_u64().ok_or("missing starter item id")?)
+                    } else {
+                        names.id(v)?.into()
+                    };
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The world's rules as their row: skills and heritages by name, every property in one table.
 pub fn rules_row(r: &WorldRules) -> R<Row> {
     Ok(json_row(&rules_json(r)?))
@@ -1638,6 +1701,7 @@ pub fn rules_row(r: &WorldRules) -> R<Row> {
 pub fn rules_json(r: &WorldRules) -> R<serde_json::Map<String, serde_json::Value>> {
     let mut v = serde_json::to_value(r).map_err(|e| e.to_string())?;
     let m = v.as_object_mut().ok_or("the rules are not a table")?;
+    starter_names(m, true)?;
     for (key, names) in [
         ("creation_skills", Names::skills()),
         ("training_skills", Names::skills()),
@@ -1674,6 +1738,7 @@ pub fn rules_of(t: &Table) -> R<WorldRules> {
     let mut v = toml_json(&Value::Table(t.clone()));
     let m = v.as_object_mut().ok_or("the rules are not a table")?;
     m.remove("prov");
+    starter_names(m, false)?;
     for (key, names) in [
         ("creation_skills", Names::skills()),
         ("training_skills", Names::skills()),
@@ -1685,15 +1750,16 @@ pub fn rules_of(t: &Table) -> R<WorldRules> {
         }
     }
     if let Some(serde_json::Value::Object(flat)) = m.remove("properties") {
-        let mut p = serde_json::json!({ "bool": {}, "long": {}, "string": {} });
+        let mut p = serde_json::json!({ "bool": {}, "long": {}, "double": {}, "string": {} });
         for (k, x) in flat {
             let kind = match &x {
                 serde_json::Value::Bool(_) => "bool",
                 serde_json::Value::Number(n) if n.is_i64() => "long",
+                serde_json::Value::Number(n) if n.is_f64() => "double",
                 serde_json::Value::String(_) => "string",
                 _ => {
                     return Err(format!(
-                        "property {k} is a switch, a whole number or text, not {x}"
+                        "property {k} is a switch, a number or text, not {x}"
                     ))
                 }
             };

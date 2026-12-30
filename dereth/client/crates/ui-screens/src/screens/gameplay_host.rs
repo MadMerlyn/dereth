@@ -128,8 +128,8 @@ pub enum GameCall {
     Root(Option<ElemHandle>),
     /// The paper doll's preview viewport element.
     PaperDollViewport(Option<ElemHandle>),
-    /// The examination panel's creature preview: `(is the item pane up, the object shown, the
-    /// viewport)`, each as the panel holds it.
+    /// The examination panel's creature preview: `(is the item pane up, the object whose figure
+    /// is shown, the viewport)`, each as the panel holds it.
     ExaminePreview(Option<(bool, Option<ObjectId>, Option<ElemHandle>)>),
     /// Whether the examination panel is open.
     ExaminationOpen(bool),
@@ -464,7 +464,7 @@ pub(crate) fn on_game(s: &mut GamePlayScreen, cx: &mut ScreenCx<'_>, g: &mut Gam
             *out = p.active.map(|a| {
                 (
                     a == crate::panels::examination::ExamineSubUi::Item,
-                    p.current,
+                    p.portrait_object(),
                     p.creature_viewport,
                 )
             });
@@ -660,6 +660,7 @@ fn frame(
     // *The whole of* the toolbar's selection update — the name and the two
     // meters, and the stack splitter.
     out.toolbar = screen.update_toolbar_selection(ui, view);
+    screen.fit_fixed_panels(ui);
     out.radar = screen.update_radar(ui, view);
     out.indicators = screen.update_indicators(ui, view);
     screen.refresh_map_profile(ui, view);

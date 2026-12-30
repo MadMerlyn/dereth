@@ -33,10 +33,14 @@ is `ci tier1 --game auberean`.
   app (`launcher/`) is a workspace of its own: when a file of it, or a crate it takes in, changed,
   the check runs its clippy and its tests too, in its folder. It never runs
   the tests on a graphics device: for a changed crate that has them, it prints the command.
+  A crate's tests behind a feature of its own run too when they need no data, device or server:
+  add the feature to `TEST_FEATURES` in `tools/xtask/src/check.rs`. Its last lines say when none of
+  a changed crate's tests ran, and when nothing was compared because the base is the branch itself.
 - **`ci tier0` is exactly what CI runs. Run it before you push.** It builds everything, runs every
   test that needs no game data, clippy with every warning an error (over the tests that need the
   game data too: clippy only reads them), every rule and the documentation check. CI runs the build,
-  the tests and clippy on every system and the rules and the documentation check once, on Linux;
+  the tests and clippy on every system (macOS in a workflow of its own, which leaves `main` to the
+  releases) and the rules and the documentation check once, on Linux;
   `--only build,test,clippy,docs,rules` runs those parts alone. So documentation on code only Windows
   or macOS compiles is checked when you run `ci tier0` on that system, not by GitHub's CI.
 - **`ci no-data`** runs the tests as CI runs them on a machine with your data: every variable naming

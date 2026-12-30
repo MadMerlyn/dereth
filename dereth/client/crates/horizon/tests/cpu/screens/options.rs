@@ -314,7 +314,11 @@ fn the_client_page_sets_the_shared_preferences_and_tries_a_screen_size_before_ke
     // The interface choice: chosen from its dropdown's list, and switched to only on Apply,
     // which the shell then follows.
     scroll_to(&mut h, &state, "Interface");
-    let out = choose(&mut h, &state, "Interface", 1);
+    let classic = interface::Interface::ALL
+        .iter()
+        .position(|i| *i == interface::Interface::Classic)
+        .expect("Classic is a choice");
+    let out = choose(&mut h, &state, "Interface", classic);
     assert!(out.requests.is_empty(), "{:?}", out.requests);
     let out = click(&mut h, &state, "Apply");
     assert!(
@@ -825,7 +829,7 @@ fn the_controls_page_sets_how_quickly_the_camera_comes_round_slowly_at_the_left_
     use dereth_client_runtime::orbit::limits;
     let state = in_world();
     let mut h = options_on("Controls", &state);
-    let r = control(&h, "Camera Recentre Speed");
+    let r = control(&h, "Camera Recenter Speed");
     // Its track leaves room at its right for the value shown beside it.
     let mut set_at = |x: f32| {
         let out = click_at(&mut h, &state, x, r.y + r.h / 2.0);

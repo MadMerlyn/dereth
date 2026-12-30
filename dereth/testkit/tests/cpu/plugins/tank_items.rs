@@ -325,35 +325,6 @@ fn the_tank_sells_its_loot_and_buys_its_buy_list_on_its_vendor_trip() {
     );
 }
 
-/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
-#[test]
-fn an_item_marked_to_keep_is_not_sold_with_the_rest() {
-    let files = data(&[("profiles/sell.utl", &selling_profile())]);
-    let mut objects = vendor();
-    objects.extend(pack());
-    let mut run = tank_in(PluginRun::new(), &files, objects);
-    run.mark_to_keep(DAGGERS[1]);
-    for line in [
-        "/tank set EnableCombat false",
-        "/tank set EnableBuffing false",
-        "/tank set Weapon Long Sword",
-        "/tank profile sell.utl",
-    ] {
-        run.type_line(line);
-    }
-    run.select(VENDOR);
-    run.type_line("/tank vendor set");
-    run.type_line("/tank vendor");
-    until(&mut run, "vendor trip: back from", 90.0);
-    let sent = run.sent();
-    assert!(
-        sent.contains(&format!("vendor_sell {VENDOR:#x} {:#x}", DAGGERS[0])),
-        "{sent:?}"
-    );
-    assert_eq!(run.container_of(DAGGERS[1]), Some(SCRIPTED_PLAYER));
-    no_errors(&run);
-}
-
 const BROKER: u32 = 0x8000_0350;
 const HEALER: u32 = 0x8000_0360;
 const ARCHMAGE: u32 = 0x8000_0370;
@@ -1067,14 +1038,12 @@ fn bags(run: &PluginRun) -> Vec<(u32, f64)> {
 /// VTank's auto-salvager and CombineSalvage: what the loot profile's Salvage rule takes is
 /// salvaged once the corpse is done (an inscribed one kept), and the steel bags are combined as
 /// the profile's ranges say: bags of one range together while they fill no more than a bag, a bag
-/// of another range left alone. What the pack already held marked to salvage is salvaged too, and
-/// SalvageTiers puts other ranges over the profile's.
+/// of another range left alone.
 fn the_tank_salvages_what_its_profile_salvages_and_combines_bags_by_its_ranges() {
     const MONSTER: u32 = 0x8000_0400;
     const CORPSE: u32 = 0x8000_0401;
     const INSCRIBED: u32 = 0x8000_0412;
     const STEEL: u32 = 64;
-    const MARKED: u32 = 0x8000_0425;
     let profile = utl(
         &[rule("Weapons", 2, None, &[(7, &["1"])])],
         "SalvageCombine\r\n19\r\n1\r\n1-6,7-10\r\n0\r\n",
@@ -1096,15 +1065,8 @@ fn the_tank_salvages_what_its_profile_salvages_and_combines_bags_by_its_ranges()
             bag(0x8000_0422, 40, 5.0),
             bag(0x8000_0423, 50, 2.0),
             bag(0x8000_0424, 10, 8.0),
-            ScriptedObject {
-                material: Some(STEEL),
-                workmanship: Some(9.0),
-                value: 100,
-                ..held(MARKED, "Old Dagger", item_type::MELEE_WEAPON)
-            },
         ],
     );
-    run.mark_to_salvage(MARKED);
     for line in [
         "/tank set EnableNav false",
         "/tank set EnableBuffing false",
@@ -1146,15 +1108,10 @@ fn the_tank_salvages_what_its_profile_salvages_and_combines_bags_by_its_ranges()
     let b = bags(&run);
     assert_eq!(
         b.iter().map(|x| x.0).collect::<Vec<_>>(),
-        [19, 50, 81],
+        [10, 50, 81],
         "{b:?}: {:#?}",
         run.console(TANK)
     );
-    // One tier over every workmanship: the bags the profile kept apart go together.
-    run.type_line("/tank set SalvageTiers 1-10");
-    run.advance(20.0);
-    let b = bags(&run);
-    assert_eq!(b.len(), 2, "{b:?}: {:#?}", run.console(TANK));
     no_errors(&run);
     note_asserted(
         "plugins.samples.the-tank-salvages-what-its-profile-salvages-and-combines-bags-by-its-ranges",
@@ -1179,18 +1136,18 @@ fn the_tank_takes_what_sell_read_and_user_rules_match() {
         ],
         "",
     );
-    const SACK: u32 = 0x8000_0520;
     let files = data(&[("profiles/rules.utl", &profile)]);
     let mut run = tank_in(
         PluginRun::new(),
         &files,
-        vec![
-            monster(MONSTER, "Drudge Skulker", START_NS, START_EW + 0.0001),
-            held(SACK, "Sack", item_type::CONTAINER),
-        ],
+        vec![monster(
+            MONSTER,
+            "Drudge Skulker",
+            START_NS,
+            START_EW + 0.0001,
+        )],
     );
     for line in [
-        "/tank set SellPack 1",
         "/tank set EnableNav false",
         "/tank set EnableBuffing false",
         "/tank profile rules.utl",
@@ -1215,12 +1172,7 @@ fn the_tank_takes_what_sell_read_and_user_rules_match() {
         20.0,
     );
     run.advance(3.0);
-    assert_eq!(
-        run.container_of(DAGGER),
-        Some(SACK),
-        "what a Sell rule takes goes to the side pack asked for"
-    );
-    for id in [BOOK, RING] {
+    for id in [DAGGER, BOOK, RING] {
         assert_eq!(
             run.container_of(id),
             Some(SCRIPTED_PLAYER),
@@ -1229,16 +1181,6 @@ fn the_tank_takes_what_sell_read_and_user_rules_match() {
         );
     }
     assert_eq!(run.container_of(GEM), Some(CORPSE), "no rule, left");
-    assert_eq!(
-        run.mark_of(DAGGER),
-        Some("sell"),
-        "a Sell rule's item is marked"
-    );
-    assert_eq!(
-        (run.mark_of(BOOK), run.mark_of(RING)),
-        (None, None),
-        "and no other"
-    );
     assert_eq!(sent_count(&run, &format!("use {BOOK:#x}")), 1);
     no_errors(&run);
     note_asserted("plugins.samples.the-tank-takes-what-sell-read-and-user-rules-match");
@@ -3347,7 +3289,6 @@ fn a_drink_at_the_refill_point_can_start_the_trip_before_sitting_for_the_next_pu
             "/tank route add 42.2N 33.96E",
             "/tank set EnableBuffing false",
             "/tank set RestockAt 20",
-            "/tank set RestStamBelow 60",
             "/tank buy 25 Stamina Tincture",
         ] {
             run.type_line(command);

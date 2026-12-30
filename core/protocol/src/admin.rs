@@ -667,6 +667,15 @@ impl DddInterrogationResponse {
     /// The client shows a patch coming in while whoever serves it is still receiving it
     /// ([`DddOverlayManifest::still_coming`]); any other client hears of it once it can be served.
     pub const FLAG_STILL_COMING: u32 = 0x0000_0200;
+    /// The client takes the lists a world publishes, its portals and its places, over this
+    /// connection ([`WorldListQuery`]); a server that publishes them says so with
+    /// [`ExtensionOffer`].
+    pub const FLAG_LISTS: u32 = 0x0000_0400;
+    /// The client takes the world's manifest at the head of the patch stream
+    /// ([`BULK_VERSION_MANIFEST`]); a server sends any other client its manifest over this
+    /// connection. Set only with [`Self::FLAG_BULK`] or [`Self::FLAG_BULK_WEB`], and with
+    /// [`Self::FLAG_MANIFEST_PARTS`].
+    pub const FLAG_MANIFEST_STREAM: u32 = 0x0000_0800;
 
     /// The world the iteration lists are of, by [`OverlayBase::world`]'s hash, when the client
     /// names one.
@@ -1187,8 +1196,10 @@ impl Message for DddOverlayManifest {
 /// to `port` over TCP at the server's address, sends [`BULK_MAGIC`], [`BULK_VERSION`] and
 /// `token`, and reads the records as [`DddData`] bodies, each behind its length as a `u32`, until
 /// a length of 0. A client that cannot take the stream answers [`DddBulkDecline`], and the
-/// server sends what is still pending as `0xF7E2`s.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// server sends what is still pending as `0xF7E2`s. A client that set
+/// [`DddInterrogationResponse::FLAG_MANIFEST_STREAM`] may be offered a stream of
+/// [`BULK_VERSION_MANIFEST`], which carries the world's manifest too.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DddBulkOffer {
     /// The server's TCP port for the stream.
     pub port: u32,
@@ -1198,12 +1209,64 @@ pub struct DddBulkOffer {
     pub records: u32,
     /// The bytes of their [`DddData::data`], as the stream sends them.
     pub bytes: u64,
+    /// The stream's version, which the client's hello repeats. [`BULK_VERSION`] goes unsaid: the
+    /// offer then ends before it.
+    pub version: u32,
+}
+
+impl Default for DddBulkOffer {
+    fn default() -> Self {
+        Self {
+            port: 0,
+            token: [0; 16],
+            records: 0,
+            bytes: 0,
+            version: BULK_VERSION,
+        }
+    }
 }
 
 /// What a client sends on [`DddBulkOffer`]'s stream before anything comes back.
 pub const BULK_MAGIC: [u8; 4] = *b"DBLK";
-/// The stream's version, after [`BULK_MAGIC`].
+/// The stream's version, after [`BULK_MAGIC`]: each frame is a record, a [`DddData`] body behind
+/// its length.
 pub const BULK_VERSION: u32 = 1;
+/// The version of a stream that carries the world's manifest ahead of its records: each frame is
+/// a whole message behind its length, its opcode and its body, [`DddOverlayManifest`] (whole or
+/// in parts) or [`DddData`].
+pub const BULK_VERSION_MANIFEST: u32 = 2;
+
+/// What one frame of a patch stream carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BulkFrame {
+    Record(Box<DddData>),
+    Manifest(Box<DddOverlayManifest>),
+}
+
+impl BulkFrame {
+    /// The frame `frame` (what follows its length) of a stream of `version`.
+    ///
+    /// # Errors
+    /// The body does not read, or a [`BULK_VERSION_MANIFEST`] frame is of another message.
+    pub fn read(version: u32, frame: &[u8]) -> Result<Self, MessageError> {
+        if version == BULK_VERSION {
+            return Ok(Self::Record(Box::new(crate::read_body(frame)?)));
+        }
+        let mut r = Reader::new(frame);
+        let opcode = r.u32()?;
+        let body = &frame[4..];
+        if opcode == DddOverlayManifest::OPCODE.0 {
+            Ok(Self::Manifest(Box::new(crate::read_body(body)?)))
+        } else if opcode == DddData::OPCODE.0 {
+            Ok(Self::Record(Box::new(crate::read_body(body)?)))
+        } else {
+            Err(MessageError::InvalidValue {
+                field: "patch stream frame's opcode",
+                value: u64::from(opcode),
+            })
+        }
+    }
+}
 
 impl Message for DddBulkOffer {
     const OPCODE: Opcode = Opcode::DDD_BULK_OFFER;
@@ -1217,6 +1280,11 @@ impl Message for DddBulkOffer {
             token,
             records: r.u32()?,
             bytes: r.u64()?,
+            version: if r.remaining() >= 4 {
+                r.u32()?
+            } else {
+                BULK_VERSION
+            },
         })
     }
 
@@ -1225,6 +1293,9 @@ impl Message for DddBulkOffer {
         w.bytes(&self.token);
         w.u32(self.records);
         w.u64(self.bytes);
+        if self.version != BULK_VERSION {
+            w.u32(self.version);
+        }
         Ok(())
     }
 }
@@ -1237,6 +1308,10 @@ impl Message for DddBulkOffer {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DddBulkDecline {
     pub pending: Vec<(u32, u32, u32)>,
+    /// The client still lacks the manifest a stream of [`BULK_VERSION_MANIFEST`] was to bring,
+    /// and the server sends it over this connection. Said only when it is so: the message
+    /// otherwise ends with the list.
+    pub manifest: bool,
 }
 
 impl DddBulkDecline {
@@ -1250,6 +1325,7 @@ impl Message for DddBulkDecline {
     fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
         Ok(Self {
             pending: r.packed_list(|r| Ok((r.u32()?, r.u32()?, r.u32()?)))?,
+            manifest: r.remaining() >= 4 && r.u32()? != 0,
         })
     }
 
@@ -1259,14 +1335,20 @@ impl Message for DddBulkDecline {
             w.u32(*f);
             w.u32(*id);
             Ok(())
-        })
+        })?;
+        if self.manifest {
+            w.u32(1);
+        }
+        Ok(())
     }
 }
 
 /// `0xF7EF ExtensionOffer` (S2C, queue 5): not a retail message. What a server answers beyond the
 /// patch, sent once after the interrogation to a client that set
-/// [`DddInterrogationResponse::FLAG_RECIPES`]; a client sends no [`RecipeQuery`] to a server that
-/// has not offered [`Self::RECIPES`].
+/// [`DddInterrogationResponse::FLAG_RECIPES`], or [`DddInterrogationResponse::FLAG_LISTS`] of a
+/// server that publishes its lists. Each bit answers its own flag: a client sends no
+/// [`RecipeQuery`] to a server that has not offered [`Self::RECIPES`], and no [`WorldListQuery`]
+/// to one that has not offered [`Self::LISTS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtensionOffer {
     pub flags: u32,
@@ -1275,6 +1357,8 @@ pub struct ExtensionOffer {
 impl ExtensionOffer {
     /// The server answers [`RecipeQuery`].
     pub const RECIPES: u32 = 0x0000_0001;
+    /// The server publishes its lists and answers [`WorldListQuery`].
+    pub const LISTS: u32 = 0x0000_0002;
 }
 
 impl Message for ExtensionOffer {
@@ -1331,6 +1415,156 @@ impl Message for WorldPlaces {
         w.u32(len);
         w.bytes(self.document.as_bytes());
         w.align4();
+        Ok(())
+    }
+}
+
+/// One of the lists a world publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(u32)]
+pub enum WorldList {
+    /// Where each placed portal stands and leads.
+    #[default]
+    Portals = 1,
+    /// Its lifestones, vendors, people, towns and landmarks.
+    Places = 2,
+}
+
+impl WorldList {
+    /// Both, in the order a client asks for them.
+    pub const ALL: [Self; 2] = [Self::Portals, Self::Places];
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        match r.u32()? {
+            1 => Ok(Self::Portals),
+            2 => Ok(Self::Places),
+            v => Err(MessageError::InvalidValue {
+                field: "world list",
+                value: u64::from(v),
+            }),
+        }
+    }
+}
+
+/// `0xF7F4 WorldListQuery` (C2S, queue 5): not a retail message. Asks a server that offered
+/// [`ExtensionOffer::LISTS`] for one part of one of its lists. The client asks for a part at a
+/// time, the next once the last has come, so a list is never more than one part ahead of the
+/// game's own messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorldListQuery {
+    pub list: WorldList,
+    /// The part, from 0.
+    pub index: u32,
+    /// The SHA-256 of the list's text: for part 0, of the copy the client kept (zeros for none),
+    /// which the server need not send again; for a later part, of the list the parts are of.
+    pub sha256: [u8; 32],
+}
+
+impl Message for WorldListQuery {
+    const OPCODE: Opcode = Opcode::WORLD_LIST_QUERY;
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        Ok(Self {
+            list: WorldList::read(r)?,
+            index: r.u32()?,
+            sha256: read_hash(r)?,
+        })
+    }
+
+    fn write(&self, w: &mut Writer) -> Result<(), MessageError> {
+        w.u32(self.list as u32);
+        w.u32(self.index);
+        w.bytes(&self.sha256);
+        Ok(())
+    }
+}
+
+/// How a [`WorldListAnswer`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u32)]
+pub enum WorldListStatus {
+    /// It carries the part asked for.
+    #[default]
+    Part = 0,
+    /// The copy the client kept is the list.
+    Unchanged = 1,
+    /// The server has not made its lists yet: ask again in a while.
+    NotYet = 2,
+    /// Asked for too much too fast: ask again in a while.
+    TooSoon = 3,
+    /// There is no such part of that list, which may have changed since its first part: start
+    /// again from part 0.
+    Changed = 4,
+}
+
+/// `0xF7F5 WorldListAnswer` (S2C, queue 5): not a retail message. The answer to a
+/// [`WorldListQuery`]. The list is a text in the form the client's own stores are in, packed as a
+/// zlib stream and cut into `count` parts: joined in order they are the stream, whose text has
+/// `size` bytes and the hash `sha256`. Every answer but a [`WorldListStatus::Part`] carries zeros
+/// and no bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorldListAnswer {
+    pub list: WorldList,
+    pub index: u32,
+    pub status: WorldListStatus,
+    pub count: u32,
+    pub size: u32,
+    pub sha256: [u8; 32],
+    /// This part's share of the stream: the rest of the message.
+    pub bytes: Vec<u8>,
+}
+
+impl WorldListAnswer {
+    /// The answer `status` to `query`, with no part.
+    #[must_use]
+    pub fn without_part(query: &WorldListQuery, status: WorldListStatus) -> Self {
+        Self {
+            list: query.list,
+            index: query.index,
+            status,
+            count: 0,
+            size: 0,
+            sha256: [0; 32],
+            bytes: Vec::new(),
+        }
+    }
+}
+
+impl Message for WorldListAnswer {
+    const OPCODE: Opcode = Opcode::WORLD_LIST_ANSWER;
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        Ok(Self {
+            list: WorldList::read(r)?,
+            index: r.u32()?,
+            status: match r.u32()? {
+                0 => WorldListStatus::Part,
+                1 => WorldListStatus::Unchanged,
+                2 => WorldListStatus::NotYet,
+                3 => WorldListStatus::TooSoon,
+                4 => WorldListStatus::Changed,
+                v => {
+                    return Err(MessageError::InvalidValue {
+                        field: "world list status",
+                        value: u64::from(v),
+                    })
+                }
+            },
+            count: r.u32()?,
+            size: r.u32()?,
+            sha256: read_hash(r)?,
+            bytes: r.rest().to_vec(),
+        })
+    }
+
+    fn write(&self, w: &mut Writer) -> Result<(), MessageError> {
+        w.u32(self.list as u32);
+        w.u32(self.index);
+        w.u32(self.status as u32);
+        w.u32(self.count);
+        w.u32(self.size);
+        w.bytes(&self.sha256);
+        w.bytes(&self.bytes);
         Ok(())
     }
 }
@@ -1716,6 +1950,47 @@ mod tests {
         assert_eq!(back, records);
     }
 
+    /// Behaviour: none (the world lists' question and answer's own round trips)
+    #[test]
+    fn a_world_lists_question_and_answer_round_trip() {
+        let query = WorldListQuery {
+            list: WorldList::Places,
+            index: 3,
+            sha256: [7; 32],
+        };
+        let bytes = write_body(&query).unwrap();
+        assert_eq!(bytes.len(), 40);
+        assert_eq!(round_trip::<WorldListQuery>(&bytes), query);
+        assert_eq!(WorldListQuery::OPCODE.0, 0xF7F4);
+        let part = WorldListAnswer {
+            list: WorldList::Places,
+            index: 3,
+            status: WorldListStatus::Part,
+            count: 9,
+            size: 70_000,
+            sha256: [7; 32],
+            bytes: vec![1, 2, 3],
+        };
+        let bytes = write_body(&part).unwrap();
+        assert_eq!(bytes.len(), 55, "the part's bytes end the message");
+        assert_eq!(round_trip::<WorldListAnswer>(&bytes), part);
+        assert_eq!(WorldListAnswer::OPCODE.0, 0xF7F5);
+        for status in [
+            WorldListStatus::Unchanged,
+            WorldListStatus::NotYet,
+            WorldListStatus::TooSoon,
+            WorldListStatus::Changed,
+        ] {
+            let m = WorldListAnswer::without_part(&query, status);
+            assert_eq!(round_trip::<WorldListAnswer>(&write_body(&m).unwrap()), m);
+        }
+        // A list or a status there is none of does not read.
+        assert!(crate::read_body::<WorldListQuery>(&[0; 40]).is_err());
+        let mut bad = write_body(&part).unwrap();
+        bad[8] = 5;
+        assert!(crate::read_body::<WorldListAnswer>(&bad).is_err());
+    }
+
     /// Behaviour: none (the overlay manifest's own round trip)
     #[test]
     fn the_overlay_manifest_round_trips() {
@@ -1768,6 +2043,41 @@ mod tests {
         assert_eq!(back, part);
     }
 
+    /// Behaviour: none (how a patch stream's frames are told apart)
+    /// A stream of version 1 is records alone, without their opcode; in one that carries the
+    /// manifest each frame's opcode says what it is, and one of another message does not read.
+    #[test]
+    fn a_patch_streams_frames_say_what_they_carry() {
+        let record = DddData {
+            dat_file_type: 1,
+            dat_file_id: 2,
+            resource_id: 0xA9B4_0100,
+            data: vec![1, 2, 3, 4],
+            data_size: 8,
+            ..DddData::default()
+        };
+        let manifest = DddOverlayManifest {
+            world_key: "a world".to_owned(),
+            part: Some(ManifestPart { index: 1, count: 3 }),
+            ..DddOverlayManifest::default()
+        };
+        let of = |m: &[u8]| BulkFrame::read(BULK_VERSION_MANIFEST, m);
+        assert_eq!(
+            BulkFrame::read(BULK_VERSION, &write_body(&record).unwrap()),
+            Ok(BulkFrame::Record(Box::new(record.clone())))
+        );
+        assert_eq!(
+            of(&crate::write_blob(&record).unwrap()),
+            Ok(BulkFrame::Record(Box::new(record)))
+        );
+        assert_eq!(
+            of(&crate::write_blob(&manifest).unwrap()),
+            Ok(BulkFrame::Manifest(Box::new(manifest)))
+        );
+        assert!(of(&crate::write_blob(&DddBulkOffer::default()).unwrap()).is_err());
+        assert!(of(&[1, 2]).is_err());
+    }
+
     /// Behaviour: none (the bulk offer and decline's own round trips)
     #[test]
     fn the_bulk_offer_and_decline_round_trip() {
@@ -1776,18 +2086,32 @@ mod tests {
             token: [7; 16],
             records: 7261,
             bytes: 0x1_2345_6789,
+            version: BULK_VERSION,
         };
         let bytes = write_body(&offer).unwrap();
-        assert_eq!(bytes.len(), 4 + 16 + 4 + 8);
+        assert_eq!(bytes.len(), 4 + 16 + 4 + 8, "version 1 goes unsaid");
         assert_eq!(round_trip::<DddBulkOffer>(&bytes), offer);
+        let later = DddBulkOffer {
+            version: BULK_VERSION_MANIFEST,
+            ..offer
+        };
+        let bytes = write_body(&later).unwrap();
+        assert_eq!(bytes.len(), 4 + 16 + 4 + 8 + 4);
+        assert_eq!(round_trip::<DddBulkOffer>(&bytes), later);
         assert_eq!(DddBulkOffer::OPCODE.0, 0xF7ED);
         let decline = DddBulkDecline {
             pending: vec![(0, 1, 0x0600_1234), (1, 2, 0xA9B4_0100)],
+            manifest: false,
         };
-        assert_eq!(
-            round_trip::<DddBulkDecline>(&write_body(&decline).unwrap()),
-            decline
-        );
+        let bytes = write_body(&decline).unwrap();
+        assert_eq!(round_trip::<DddBulkDecline>(&bytes), decline);
+        let lacking = DddBulkDecline {
+            manifest: true,
+            ..decline
+        };
+        let more = write_body(&lacking).unwrap();
+        assert_eq!(more.len(), bytes.len() + 4, "said only when it is lacking");
+        assert_eq!(round_trip::<DddBulkDecline>(&more), lacking);
         assert_eq!(DddBulkDecline::OPCODE.0, 0xF7EE);
     }
 

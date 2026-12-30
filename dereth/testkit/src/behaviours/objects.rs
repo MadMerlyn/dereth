@@ -394,6 +394,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "objects.description.a-create-naming-no-script-table-leaves-the-object-none",
+        says: "The table an object plays its effects from is the one its description names. A \
+               description naming none, or naming a zero, leaves the object with no table even \
+               when its setup carries one, so an effect played on it shows nothing; neither a \
+               new appearance, which is put on the body it has, nor a fresh description, which \
+               builds the object again, brings the setup's back.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYSDESC-SCRIPT-TABLE-NONE"),
+        station: "dereth-client-runtime::lib::world_objects::tests::a_create_naming_no_script_table_leaves_none_even_where_the_setup_has_one",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "objects.description.a-new-animation-table-alone-reaches-the-body",
         says: "A description that changes only which animation table a body uses reaches the body: the new \
                table is installed and the body's parts are not rebuilt, offering the same table again does \
@@ -702,7 +714,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "objects.parent.an-old-or-incomplete-parent-event-changes-nothing",
         says: "A parent event at an equal or older position stamp does not change the child's holder or pose, \
                and an event naming a child or holder the client does not have is counted on the missing side \
-               without becoming an applied parent event.",
+               without becoming an applied parent event. It waits for the missing one and is \
+               applied when that arrives.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O61-PARENT-GATES"),
         station: "dereth-testkit::dat::objects::scenario_old_and_incomplete_parent_events_change_nothing",

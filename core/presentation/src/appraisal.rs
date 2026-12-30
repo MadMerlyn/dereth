@@ -60,6 +60,15 @@ pub fn burden_line(burden: Option<i32>) -> String {
     }
 }
 
+/// The burden where an examination panel has a place of its own for it.
+#[must_use]
+pub fn burden_units_line(burden: Option<i32>) -> String {
+    match burden {
+        None => "Unknown Burden".to_string(),
+        Some(v) => format!("{} Burden Units", insert_commas(v)),
+    }
+}
+
 /// Append one block to the description text.
 ///
 /// When the description already holds more than one glyph a separator goes first — one newline
@@ -1042,6 +1051,9 @@ pub fn armor_mod_lines(p: &AppraisalView) -> Vec<(String, u8)> {
     // Int modifier `0x1C`, the armour level's own key.
     out.push((format!("\nArmor Level: {level}"), mod_color(p, &[0x1C])));
     for (damage_type, slot, key) in ARMOR_RESISTANCE_ROWS {
+        if damage_type == 0x400 && p.no_nether {
+            continue;
+        }
         if let Some(line) = resistance_line(damage_type, level, mods[slot]) {
             out.push((line, mod_color(p, &[key])));
         }
@@ -2323,7 +2335,9 @@ fn launch_activation_lines(p: &AppraisalView) -> Vec<ItemInfo> {
             0,
         );
     }
-    if let Some(h) = p.heritage_group.as_deref() {
+    // The text an item says whose it is with; a server that sends only the number is read by it.
+    let whose = p.activation_heritage.as_deref();
+    if let Some(h) = whose.or(p.heritage_group.as_deref()) {
         push_item_info(
             &mut out,
             format!("You must be {h} to use this item's magic."),
@@ -2892,6 +2906,14 @@ pub fn item_description(p: &AppraisalView) -> String {
 #[must_use]
 pub fn item_description_runs(p: &AppraisalView) -> Vec<ItemInfo> {
     item_description_runs_for(p, crate::DisplayVariant::Modern)
+}
+
+/// [`item_description_runs`] for a panel that shows the value and the burden in places of their
+/// own: the same blocks without those two.
+#[must_use]
+pub fn item_details_runs(p: &AppraisalView) -> Vec<ItemInfo> {
+    // The two always lead, one run each.
+    item_description_runs(p).split_off(2)
 }
 
 #[derive(Clone, Copy)]
@@ -3598,6 +3620,50 @@ pub fn creature_misc_rows(p: &AppraisalView) -> Vec<MiscRow> {
     rating_rows(p, &CREATURE_RATING_ROWS)
 }
 
+/// This client's own page for a player of another world, or something one holds
+/// (CD-other-world-examine-page).
+///
+/// A world answers the examination of a player of another world with an item's page for the
+/// retail client: its title the character's name (string `0x34`), its text two lines (string
+/// `0x0F`), that the player is on another world and `World: ` with its world's name. This page
+/// draws the first line as a line, and the second as a row of a label and a value, split at its
+/// first `": "`; then a row each for the level, race, gender and title the world sent where the
+/// item page never reads them, each only when present. No attribute cells and no footnote.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OtherWorldPage {
+    /// The line under the title: the text's first line.
+    pub line: String,
+    /// The rows, in drawn order.
+    pub rows: Vec<MiscRow>,
+}
+
+/// [`OtherWorldPage`] for an appraisal, or `None` when it is not of a player of another world
+/// or of something one holds.
+#[must_use]
+pub fn other_world_page(p: &AppraisalView) -> Option<OtherWorldPage> {
+    let o = p.other_world.as_ref()?;
+    let text = p.short_desc.as_deref().unwrap_or_default();
+    let mut lines = text.lines();
+    let line = lines.next().unwrap_or_default().trim().to_owned();
+    let mut rows = Vec::new();
+    if let Some((label, value)) = lines.next().and_then(|l| l.split_once(": ")) {
+        rows.push(misc(&format!("{}:", label.trim()), value.trim(), 0));
+    }
+    if let Some(level) = o.level {
+        rows.push(misc("Level:", level.to_string(), 0));
+    }
+    for (label, value) in [
+        ("Race:", &o.heritage),
+        ("Gender:", &o.gender),
+        ("Title:", &o.title),
+    ] {
+        if let Some(v) = value {
+            rows.push(misc(label, v.as_str(), 0));
+        }
+    }
+    Some(OtherWorldPage { line, rows })
+}
+
 /// The three literals the client writes into
 /// the PK-status text `CHAR_PK_STATUS_TEXT` `0x10000152`.
 ///
@@ -3629,6 +3695,39 @@ pub fn pk_status_text_in(p: &AppraisalView) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page for a player of another world splits the world's line at its first `": "` and
+    /// keeps the rest as the value; a text with no such line has no world row; and an appraisal
+    /// of anything else has no such page.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn the_other_world_page_splits_the_world_line_at_its_first_colon_and_is_only_theirs() {
+        use dereth_client_contract::view::OtherWorldView;
+        let theirs = Some(OtherWorldView {
+            player: dereth_primitives::ObjectId(0x6000_0001),
+            ..OtherWorldView::default()
+        });
+        let page = |text: &str, other_world: Option<OtherWorldView>| {
+            other_world_page(&AppraisalView {
+                short_desc: Some(text.into()),
+                other_world,
+                ..AppraisalView::default()
+            })
+        };
+        assert_eq!(
+            page("On another world.\nWorld: Frost: Fell", theirs.clone()),
+            Some(OtherWorldPage {
+                line: "On another world.".into(),
+                rows: vec![misc("World:", "Frost: Fell", 0)],
+            })
+        );
+        assert_eq!(
+            page("Only a line", theirs.clone()).map(|p| p.rows),
+            Some(Vec::new())
+        );
+        assert_eq!(page("On another world.\nWorld: Frost", None), None);
+    }
 
     #[test]
     fn decoration_presence_and_gem_plural_rules_match_the_native_branches() {
@@ -4474,6 +4573,23 @@ mod tests {
         assert_eq!(value_line(Some(12_500)), "Value: 12,500");
         assert_eq!(burden_line(None), "Burden: Unknown");
         assert_eq!(burden_line(Some(1200)), "Burden: 1,200");
+        assert_eq!(burden_units_line(None), "Unknown Burden");
+        assert_eq!(burden_units_line(Some(1200)), "1,200 Burden Units");
+        // With places of their own the two leave the description, which keeps the rest.
+        for p in [
+            AppraisalView::default(),
+            AppraisalView {
+                value: Some(12_500),
+                burden: Some(1200),
+                use_text: Some("Use it.".to_owned()),
+                ..Default::default()
+            },
+        ] {
+            let mut whole = vec![value_line(p.value), burden_line(p.burden)];
+            whole.extend(item_details_runs(&p).into_iter().map(|r| r.text));
+            let runs = item_description_runs(&p);
+            assert_eq!(whole, runs.into_iter().map(|r| r.text).collect::<Vec<_>>());
+        }
     }
 
     /// Oracle: the client's `stackSize < 2` fork, and the client's
@@ -4946,6 +5062,21 @@ mod launch_wording_tests {
     }
 
     #[test]
+    fn armor_names_its_nether_protection_only_where_the_world_has_nether_damage() {
+        let lines = |no_nether| {
+            armor_mod_lines(&AppraisalView {
+                no_nether,
+                armor_level: Some(50),
+                armor_mods: Some([1.0; 8]),
+                ..Default::default()
+            })
+        };
+        let (with, without) = (lines(false), lines(true));
+        assert!(with.last().expect("lines").0.starts_with("Nether: "));
+        assert_eq!(without, with[..with.len() - 1]);
+    }
+
+    #[test]
     fn a_launch_level_range_uses_a_dash_and_a_place_open_to_all_says_so() {
         let view = |launch_wording, level_limits| AppraisalView {
             launch_wording,
@@ -5030,6 +5161,13 @@ mod launch_wording_tests {
         );
         assert!(texts(usage_limit_lines(&launch))
             .contains(&"Your Sword skill must be 40 or greater to use this item.".to_owned()));
+        // Its text says whose an item is without the number, and before it.
+        let by_text = AppraisalView {
+            activation_heritage: Some("Aluvian".into()),
+            ..view(true)
+        };
+        assert!(texts(activation_requirement_lines(&by_text))
+            .contains(&"You must be Aluvian to use this item's magic.".to_owned()));
         let later = view(false);
         assert!(texts(activation_requirement_lines(&later))[0].starts_with("Activation requires "));
         assert!(texts(usage_limit_lines(&later))

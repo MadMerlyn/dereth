@@ -203,7 +203,11 @@ fn the_options_page_has_the_shared_buttons_and_the_interface_choice_is_a_client_
     let client = with_context(&v, |c| p.frame(c));
     let row = format!("row:{INTERFACE}");
     assert!(client.controls.iter().any(|c| c.id == row));
-    event(&mut *p, ControlEvent::Select { id: row, index: 1 }, &v);
+    let index = Interface::ALL
+        .iter()
+        .position(|i| *i == Interface::Classic)
+        .unwrap();
+    event(&mut *p, ControlEvent::Select { id: row, index }, &v);
     let applied = activate(&mut *p, "apply", &v);
     assert!(
         applied.contains(&PanelAction::Game(UiRequest::SetPreference(
@@ -2047,6 +2051,7 @@ fn a_taller_options_page_shows_more_of_its_list_and_keeps_its_buttons_at_the_foo
 /// Behaviour: map.regions.follow-world-profile
 #[test]
 fn map_rollovers_follow_profile_and_never_reuse_a_stale_hover() {
+    use dereth_client_contract::panels::map as shared_map;
     use dereth_primitives::EraId;
     let mut v = View::default();
     let mut panel = make("map").unwrap();
@@ -2060,7 +2065,7 @@ fn map_rollovers_follow_profile_and_never_reuse_a_stale_hover() {
             ..Default::default()
         });
         assert_eq!(
-            dereth_client_contract::panels::map::notes(profile).count(),
+            shared_map::notes(shared_map::GameMap::of_era(profile)).count(),
             count
         );
         for (x, y, name) in [
@@ -2125,7 +2130,7 @@ fn map_rollovers_follow_profile_and_never_reuse_a_stale_hover() {
 #[test]
 fn a_world_s_own_places_are_marked_and_named_on_the_map_page_in_place_of_the_notes() {
     use dereth_client_contract::panels::map::{
-        mark_runs, MapPlace, MapPlaceKind, WorldPlaces, MARK_INSIDE, MARK_RIM,
+        mark_runs, GameMap, MapPlace, MapPlaceKind, WorldPlaces, MARK_INSIDE, MARK_RIM,
     };
     let place = |kind, name: &str, ns, ew| MapPlace {
         kind,
@@ -2195,6 +2200,20 @@ fn a_world_s_own_places_are_marked_and_named_on_the_map_page_in_place_of_the_not
     assert_eq!(picture(&frame).as_deref(), Some("0600127D"));
     assert!(!hover(&mut *panel, &v, world::map_marker(-20.0, -30.0)).contains(&"Kehan".to_owned()));
     assert!(hover(&mut *panel, &v, (78, 46)).contains(&"Fiun Outpost".to_owned()));
+
+    // A world of 2001, before the towns of Marae Lassel: its own files' map, and the towns on it.
+    let of = |map: GameMap| dereth_client_contract::EraView {
+        era: dereth_primitives::EraId::Infiltration,
+        game_map: Some(map),
+        ..Default::default()
+    };
+    let timaru = (32 + 22 + 2, 76 + 33 + 2);
+    v.era = Some(of(GameMap::SEP_2001));
+    let frame = with_context(&v, |c| panel.frame(c));
+    assert_eq!(picture(&frame).as_deref(), Some("world:0600127D"));
+    assert!(!hover(&mut *panel, &v, timaru).contains(&"Timaru".to_owned()));
+    v.era = Some(of(GameMap::JUN_2002));
+    assert!(hover(&mut *panel, &v, timaru).contains(&"Timaru".to_owned()));
 }
 
 /// An island of land in a corner of the world, framed as its Horizon map frames it.
@@ -2553,4 +2572,149 @@ fn a_map_window_without_a_house_tab_has_a_title_and_no_tab_art() {
     assert!(press(&none, &mut *map).contains("MapClick"));
     let with = names(&View::default(), &*p);
     assert!(with.iter().any(|n| n == "060022BC" || n == "060022BD"));
+}
+
+/// The drawn map is laid over the part of the page's picture that shows the world, the game's
+/// picture and its border kept under it, with the places' marks over it, and the notes named where
+/// they were; without it the page is the game's picture alone.
+///
+/// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+#[test]
+fn the_drawn_land_lies_over_the_picture_s_world_with_the_places_marked() {
+    use dereth_client_contract::panels::map::{notes, GameMap, MARK_INSIDE, MARK_RIM};
+    let mut panel = make("map").unwrap();
+    let mut v = View {
+        era: Some(dereth_client_contract::EraView::default()),
+        coords: Some((42.5, 33.5)),
+        ..Default::default()
+    };
+    // Each picture of the map and of the player, in order, and how many runs of marks.
+    let drawn = |f: &PanelFrame| {
+        let pictures: Vec<_> = f
+            .screen
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Image {
+                    did,
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } if did.ends_with("0600127D") || did == world::DRAWN_LAND || did == "0600127C" => {
+                    Some((did.clone(), *x, *y, *width, *height))
+                }
+                _ => None,
+            })
+            .collect();
+        let marks = f
+            .screen
+            .commands
+            .iter()
+            .filter(|c| {
+                matches!(c, Command::Fill { color, .. } if *color == MARK_RIM || *color == MARK_INSIDE)
+            })
+            .count();
+        (pictures, marks)
+    };
+    let (game, marks) = drawn(&with_context(&v, |c| panel.frame(c)));
+    assert_eq!((game.len(), marks), (2, 0), "{game:?}");
+    if let Some(era) = v.era.as_mut() {
+        era.drawn_map = true;
+    }
+    let (with_land, marks) = drawn(&with_context(&v, |c| panel.frame(c)));
+    assert_eq!(
+        with_land,
+        [
+            game[0].clone(),
+            (world::DRAWN_LAND.to_owned(), 28, 44 + 25, 245, 245),
+            game[1].clone(),
+        ]
+    );
+    let all: usize = notes(GameMap::LAST).map(|n| n.mark_runs().len()).sum();
+    assert_eq!(marks, all);
+    event(
+        &mut *panel,
+        ControlEvent::Pointer {
+            x: 78,
+            y: 46 + 25,
+            pressed: false,
+        },
+        &v,
+    );
+    assert!(with_context(&v, |c| texts(&panel.frame(c))).contains(&"Fiun Outpost".to_owned()));
+}
+
+/// Zoomed in, the drawn map's page marks the places of the part it shows where that part has them,
+/// names them there, and marks the player there; the game's picture under it stays as it was.
+///
+/// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+#[test]
+fn a_drawn_map_zoomed_in_marks_and_names_the_places_it_shows() {
+    use dereth_client_contract::panels::map::{
+        MapFrame, MapPlace, MapPlaceKind, MapZoom, WorldPlaces, MARK_RIM,
+    };
+    let mut panel = make("map").unwrap();
+    let shown = MapFrame {
+        west: 23.6,
+        south: 32.0,
+        side: 20.48,
+    };
+    let v = View {
+        era: Some(dereth_client_contract::EraView {
+            drawn_map: true,
+            map_zoom: Some(MapZoom {
+                shown,
+                places: WorldPlaces(
+                    vec![MapPlace {
+                        kind: MapPlaceKind::Town,
+                        name: "Holtburg".into(),
+                        ns: 42.2,
+                        ew: 33.8,
+                    }]
+                    .into(),
+                ),
+            }),
+            ..Default::default()
+        }),
+        coords: Some((42.2, 33.8)),
+        ..Default::default()
+    };
+    let f = with_context(&v, |c| panel.frame(c));
+    let (x, y) = world::page_marker(Some(shown), 42.2, 33.8).expect("on the page");
+    let picture = |name: &str| {
+        f.screen.commands.iter().find_map(|c| match c {
+            Command::Image { did, x, y, .. } if did.ends_with(name) => Some((*x, *y)),
+            _ => None,
+        })
+    };
+    // Everything on the page is a tab's height, 25, further down.
+    assert_eq!(picture("0600127C"), Some((x - 8, y - 8 + 25)));
+    assert_eq!(picture("0600127D"), Some((22, 33 + 25)));
+    let rims: Vec<_> = f
+        .screen
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Fill { color, x, y, .. } if *color == MARK_RIM => Some((*x, *y - 25)),
+            _ => None,
+        })
+        .collect();
+    let about = |(rx, ry): &(i32, i32)| (rx - x).abs() <= 4 && (ry - y).abs() <= 4;
+    assert!(
+        rims.iter().any(about),
+        "Holtburg's mark at {x}, {y}: {rims:?}"
+    );
+    assert!(rims.len() < 60, "the rest of the world is off the page");
+    event(
+        &mut *panel,
+        ControlEvent::Pointer {
+            x,
+            y: y + 25,
+            pressed: false,
+        },
+        &v,
+    );
+    assert!(with_context(&v, |c| texts(&panel.frame(c))).contains(&"Holtburg".to_owned()));
 }

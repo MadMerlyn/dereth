@@ -177,14 +177,29 @@ pub fn initialize(w: &mut World, load_default_values: bool) -> Vec<KeptSetting> 
         default_property_manager::load_default_properties(&w.property_manager);
         // DIVERGE: the era's own defaults (`EraRules::property_defaults`, ClassicACE's
         // per-ruleset overrides after the defaults); a value in the database still wins.
+        // A name no property of its kind has is logged: a whole number where a decimal belongs
+        // would otherwise do nothing unseen.
+        let known = |kind: &str, key: &str, known: bool| {
+            if !known {
+                log::warn!("The world sets a default for {key}, which is not a {kind} property.");
+            }
+        };
+        let pm = &w.property_manager;
         for (key, value) in w.era.property_defaults {
-            default_property_manager::load_default_bool(&w.property_manager, key, *value);
+            let found = default_property_manager::load_default_bool(pm, key, *value);
+            known("boolean", key, found);
         }
         for (key, value) in w.era.long_property_defaults {
-            default_property_manager::load_default_long(&w.property_manager, key, *value);
+            let found = default_property_manager::load_default_long(pm, key, *value);
+            known("whole-number", key, found);
+        }
+        for (key, value) in w.era.double_property_defaults {
+            let found = default_property_manager::load_default_double(pm, key, *value);
+            known("decimal", key, found);
         }
         for (key, value) in w.era.string_property_defaults {
-            default_property_manager::load_default_string(&w.property_manager, key, value);
+            let found = default_property_manager::load_default_string(pm, key, value);
+            known("text", key, found);
         }
     }
 
@@ -259,11 +274,16 @@ fn default_long(w: &World, key: &str) -> Option<Property<i64>> {
     Some(Property::new(item, d.description.clone()))
 }
 
-/// Not ACE: see [`default_bool`] (no era has double defaults of its own).
-fn default_double(_w: &World, key: &str) -> Option<Property<f64>> {
-    default_property_manager::DEFAULT_DOUBLE_PROPERTIES
-        .get(key)
-        .cloned()
+/// Not ACE: see [`default_bool`].
+fn default_double(w: &World, key: &str) -> Option<Property<f64>> {
+    let d = default_property_manager::DEFAULT_DOUBLE_PROPERTIES.get(key)?;
+    let item = w
+        .era
+        .double_property_defaults
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or(d.item, |(_, v)| *v);
+    Some(Property::new(item, d.description.clone()))
 }
 
 /// Not ACE: see [`default_bool`].
@@ -1081,7 +1101,7 @@ pub mod default_property_manager {
 
         //float
         for (key, value) in DEFAULT_DOUBLE_PROPERTIES.iter() {
-            load_default(&mut lock(&pm.caches).doubles, key, value.item, value);
+            load_default_double(pm, key, value.item);
         }
 
         //int
@@ -1124,6 +1144,15 @@ pub mod default_property_manager {
             return false;
         };
         load_default(&mut lock(&pm.caches).longs, key, item, default);
+        true
+    }
+
+    /// Not ACE: [`load_default`] of a decimal property; false for a key the table lacks.
+    pub(super) fn load_default_double(pm: &PropertyManagerState, key: &str, item: f64) -> bool {
+        let Some(default) = DEFAULT_DOUBLE_PROPERTIES.get(key) else {
+            return false;
+        };
+        load_default(&mut lock(&pm.caches).doubles, key, item, default);
         true
     }
 
@@ -1361,6 +1390,8 @@ pub mod default_property_manager {
         ("player_own_position_heartbeat", true, "With player_server_movement on, a moving player is also sent the server's position of itself every half second, as retail's server sent it. A retail client stops its player after 50 m of travel (20 m indoors) without one, so if FALSE, a retail client stops after running 50 m."),
         // Not ACE's (retail, V550): a report the server's body cannot reach sends the player back.
         ("server_motion_correction", true, "With player_server_movement on, the server moves a player's body to each position report through the world's collision, as retail's did, and sends a player whose report it cannot reach back to where it stopped. If FALSE, every report is taken."),
+        // Not ACE's (V-server-quests): a quest only a server's first players may do, once for each character.
+        ("first_on_server_per_character", false, "(non-ACE function) If enabled, a quest that only the first players on the server may do can be done once by each character instead. For small servers."),
     ];
 
     /// Not ACE's: the long options this server adds to ACE's, each a deliberate divergence, loaded

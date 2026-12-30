@@ -119,9 +119,6 @@ S.defaults = {
 	NavFarStopRange = 999999,
 	NavPriorityBoost = false, -- walk the route before fighting
 	LootPriorityBoost = false, -- loot corpses before fighting the next monster
-	-- Fight any monster in sight within ApproachDistance before looting (else only one within
-	-- AttackDistance comes before a corpse).
-	FightBeforeLoot = false,
 
 	-- Looting.
 	["CorpseApproachRange-Max"] = 20 / 240, -- corpses nearer than this are walked to and looted
@@ -149,21 +146,12 @@ S.defaults = {
 	LootAllCorpses = false,
 	LootFellowCorpses = false,
 	LootOnlyRareCorpses = false,
-	-- Salvage bags of one material are combined.
+	-- Salvage bags are combined as the loot profile's ranges say.
 	CombineSalvage = true,
-	-- With a monster's damage left to "auto", a weapon or spell its kind takes more from is taken
-	-- up, over the Weapon setting's.
-	MatchWeakness = true,
-	-- The workmanship tiers bags are combined within, as "1-6,7,8,9,10", over the profile's own;
-	-- empty takes the profile's, or those where it has none.
-	SalvageTiers = "",
 	-- Stacks merged toward the bottom-most of their kind, so the top-most is the one partial stack
 	-- (AutoStack); the main pack's items moved into the side packs (AutoCram). Off unless turned on.
 	AutoStack = false,
 	AutoCram = false,
-	-- The side pack what a Sell or a Salvage rule takes is put in, 1 the first; 0 the main pack.
-	SellPack = 0,
-	SalvagePack = 0,
 
 	-- Vitals: during a fight, recharge below these percentages; with no monster in range, top off
 	-- to these.
@@ -172,8 +160,6 @@ S.defaults = {
 	["Recharge-Norm-Mana"] = 20,
 	["Recharge-NoTarg-HitP"] = 80,
 	["Recharge-NoTarg-Stam"] = 60,
-	-- Stamina under this share begins a rest, when no spell can restore it.
-	RestStamBelow = 30,
 	["Recharge-NoTarg-Mana"] = 60,
 	-- Kits are used in magic stance too (VTank's UseKitsInMagicMode).
 	UseKitsInMagicMode = true,
@@ -356,18 +342,6 @@ S.defaults = {
 	RecoverCorpse = true,
 	StopAfterDeaths = 5, -- stop after this many deaths in one run (0: never)
 	LogOutOnGiveUp = true, -- log the character out when the run stops for good, saying why
-	-- After leaving the hunt (this plugin's own). Recalled out: fight (keep fighting there),
-	-- resupply (the vendor trip, then back), stop or logout. Killed: recover, stop or logout
-	-- (stop and logout are StopMacroOnDeath's). Taken elsewhere: fight, back, stop or logout.
-	WhenRecalled = "fight",
-	WhenKilled = "recover",
-	WhenTaken = "fight",
-	-- What to do when it cannot get back: stop, recall (lifestone recall, then stop) or logout
-	-- (lifestone recall, then log out).
-	IfNoReturn = "stop",
-	ReturnTries = 3, -- tries at getting back
-	ReturnMinutes = 10, -- and the longest they take together
-	ReturnWait = 15, -- how long a return waits after the player moves, casts or uses something
 	RecallSpell = 0, -- the spell the macro recalls with (0: none)
 	StopAfterMinutes = 0, -- stop after running this long (0: never)
 	HuntOnLogin = "", -- destination for StartOnLogin, blank starts here
@@ -483,11 +457,6 @@ function S.get(name)
 		local e = S.extra[string.lower(tostring(name))]
 		return e and e.value
 	end
-	-- StopMacroOnDeath says whether a death stops the run; WhenKilled adds only the logout.
-	if n == "WhenKilled" then
-		if not S.values.StopMacroOnDeath then return "recover" end
-		return S.values.WhenKilled == "logout" and "logout" or "stop"
-	end
 	return S.values[n]
 end
 
@@ -504,36 +473,6 @@ end
 -- A percentage setting as a share.
 function S.share(name)
 	return (S.get(name) or 0) / 100
-end
-
--- What each choice of a leaving-the-hunt setting is called, in the order offered.
-S.CHOICES = {
-	WhenRecalled = { { "resupply", "Resupply and go back" }, { "fight", "Keep fighting here" },
-		{ "stop", "Stop Tank" }, { "logout", "Stop Tank and log out" } },
-	WhenKilled = { { "recover", "Recover and go back" }, { "stop", "Stop Tank" },
-		{ "logout", "Stop Tank and log out" } },
-	WhenTaken = { { "back", "Go back" }, { "fight", "Keep fighting here" }, { "stop", "Stop Tank" },
-		{ "logout", "Stop Tank and log out" } },
-	IfNoReturn = { { "stop", "Stop Tank" }, { "recall", "Lifestone recall, then stop Tank" },
-		{ "logout", "Lifestone recall, then log out" } },
-}
-S.LABELS = { WhenRecalled = "When recalled out", WhenKilled = "When killed", WhenTaken = "When taken elsewhere",
-	IfNoReturn = "If it can't get back" }
-
-function S.label(name, value)
-	for _, c in ipairs(S.CHOICES[name]) do
-		if c[1] == value then return c[2] end
-	end
-	return tostring(value)
-end
-
-local function choice(name, value)
-	local words = {}
-	for _, c in ipairs(S.CHOICES[name]) do
-		if c[1] == string.lower(value) or string.lower(c[2]) == string.lower(value) then return c[1] end
-		table.insert(words, c[1])
-	end
-	return nil, name .. " takes " .. table.concat(words, ", ")
 end
 
 -- Set one setting from a value or the text typed for it; answers nil and why when it cannot.
@@ -583,22 +522,6 @@ function S.set(name, value, save)
 		if not value then
 			return nil, "choose auto, 1h, dual, 2h, bow, crossbow, atlatl, war, drain, harm or void"
 		end
-	end
-	if S.CHOICES[n] then
-		local word, why = choice(n, value)
-		if not word then return nil, why end
-		value = word
-	end
-	if (n == "ReturnTries" or n == "ReturnMinutes") and not (value >= 1 and value <= 1000) then
-		return nil, "choose 1 or more"
-	end
-	if n == "ReturnWait" and not (value >= 0 and value <= 3600) then
-		return nil, "choose 0 to 3600 seconds"
-	end
-	if n == "WhenKilled" then
-		S.values.StopMacroOnDeath = value ~= "recover"
-	elseif n == "StopMacroOnDeath" then
-		S.values.WhenKilled = value and "stop" or "recover"
 	end
 	if gear_settings[n] and S.values[n] ~= value then S.gear_revision = S.gear_revision + 1 end
 	S.values[n] = value

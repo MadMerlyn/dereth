@@ -175,6 +175,7 @@ fn record(storage: &SharedStorage, name: &str) -> (String, String) {
 /// Behaviour: none (experimental plugin: a look saved in Tank is found on every character, closest
 /// first, and with Tank gone by the copy kept).
 #[test]
+#[ignore = "needs a Tank that keeps saved looks, which the official one does not: run against MadTank"]
 fn a_saved_look_is_found_on_every_character() {
     let storage = SharedStorage::default();
     let mut alice = client(PluginRun::new(), &storage, "Alice", &ALICE, true);
@@ -218,6 +219,7 @@ fn a_saved_look_is_found_on_every_character() {
 /// is enough only when asked; a chosen row shows its model, and its colours can be saved as a
 /// look).
 #[test]
+#[ignore = "needs a Tank that keeps saved looks, which the official one does not: run against MadTank"]
 fn colours_are_matched_and_a_chosen_item_shows_its_model() {
     let storage = SharedStorage::default();
     let mut alice = client(PluginRun::new(), &storage, "Alice", &ALICE, true);
@@ -316,6 +318,7 @@ fn colours_are_matched_and_a_chosen_item_shows_its_model() {
 /// Behaviour: none (experimental plugin: a list recorded before looks still loads; its items are
 /// counted as not compared and say to scan).
 #[test]
+#[ignore = "needs a Tank that keeps saved looks, which the official one does not: run against MadTank"]
 fn a_list_without_looks_is_not_called_no_match() {
     let storage = SharedStorage::default();
     let mut alice = client(PluginRun::new(), &storage, "Alice", &ALICE[..1], true);
@@ -386,6 +389,7 @@ fn a_host_without_looks_keeps_the_window_and_the_files_as_before() {
 /// Behaviour: none (experimental plugin: a look saved by Tank on another client is found by one
 /// already running; and a set's piece shows its model).
 #[test]
+#[ignore = "needs a Tank that keeps saved looks, which the official one does not: run against MadTank"]
 fn a_look_saved_on_another_client_is_heard_and_a_sets_piece_shows_its_model() {
     let storage = SharedStorage::default();
     let mut alice = client(PluginRun::new(), &storage, "Alice", &ALICE, true);
@@ -467,6 +471,7 @@ fn long_item() -> String {
 /// Behaviour: none (experimental plugin: a chosen item's facts are listed a row each, and neither
 /// they nor the characters not compared change the window's size).
 #[test]
+#[ignore = "needs a Tank that keeps saved looks, which the official one does not: run against MadTank"]
 fn a_chosen_items_details_never_change_the_windows_size() {
     let storage = SharedStorage::default();
     let mut alice = client(PluginRun::new(), &storage, "Alice", &ALICE, true);

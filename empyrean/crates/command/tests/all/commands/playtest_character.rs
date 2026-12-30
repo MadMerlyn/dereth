@@ -392,7 +392,10 @@ fn console_says(ts: &mut empyrean_testkit::TestServer, words: &[&str]) -> Vec<St
 
 /// A character in the world named `name`, on a session of a player's access level, standing on
 /// flat land in landblock A9B4.
-fn in_world(ts: &mut empyrean_testkit::TestServer, name: &str) -> empyrean_entity::ObjectGuid {
+pub(crate) fn in_world(
+    ts: &mut empyrean_testkit::TestServer,
+    name: &str,
+) -> empyrean_entity::ObjectGuid {
     use empyrean_entity::enums::{AccessLevel, PropertyString, WeenieType};
     use empyrean_world::entity::i_player::IPlayer;
     use empyrean_world::managers::player_manager::OrdinalIgnoreCase;
@@ -622,6 +625,28 @@ mod real {
             )
         });
         empyrean_dat::DatManager::initialize(std::sync::Arc::new(source)).expect("retail dats")
+    }
+
+    /// Divergence: V-skill-credits-by-the-world
+    /// The end of retail's own table of levels gives what ACE's list has, at every level.
+    #[test]
+    fn the_end_of_retails_levels_give_the_credits_ace_lists() {
+        let table = &dats().portal_dat().xp_table().level_credits.clone();
+        let file = empyrean_common::vectors::load_named("commands", "fix_additional_credits");
+        for case in &file.cases {
+            let level = empyrean_common::vectors::i64_of(&case.input["level"]).unwrap();
+            let level = i32::try_from(level).unwrap();
+            assert_eq!(
+                Some(i64::from(
+                    empyrean_command::handlers::developer_fix_commands::get_additional_credits(
+                        table, level
+                    )
+                )),
+                empyrean_common::vectors::i64_of(&case.output),
+                "level {level}"
+            );
+        }
+        assert_eq!(table.len(), 276);
     }
 
     fn server() -> TestServer {

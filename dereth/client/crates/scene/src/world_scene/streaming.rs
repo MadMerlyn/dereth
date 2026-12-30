@@ -54,13 +54,14 @@ impl SceneDraw {
         gpu: &mut Gpu,
         cfg: SceneConfig,
     ) -> Result<(Self, WorldState), WorldError> {
-        Self::load_with_identity(store, gpu, cfg, None)
+        Self::load_with_identity(store, gpu, cfg, None, Arc::default())
     }
 
     /// [`Self::load`], with the object identity verdicts the application already has for
     /// this store (`identity`), which the other era's look is drawn with. Without them and
     /// with [`SceneConfig::object_identity_budget`], the objects start in the world's own look
-    /// and take the one asked for when they arrive ([`Self::offer_object_identity`]).
+    /// and take the one asked for when they arrive ([`Self::offer_object_identity`]). Its fixed
+    /// objects wear `dressed` from the first ([`Self::dress_models`]).
     ///
     /// # Errors
     /// As [`Self::load`].
@@ -69,6 +70,7 @@ impl SceneDraw {
         gpu: &mut Gpu,
         cfg: SceneConfig,
         identity: Option<Arc<dereth_client_runtime::object_identity::ObjectIdentity>>,
+        dressed: Arc<DressedModels>,
     ) -> Result<(Self, WorldState), WorldError> {
         // The world's own region: the world's hardware region where it has one, as a client of
         // the world's time drawing with 3D hardware loaded it.
@@ -113,6 +115,7 @@ impl SceneDraw {
                 ),
             ),
             environment_texture_detail: cfg.render.environment_texture_detail,
+            dressed,
             // Held from the start when the remaster is asked for on a device that can draw it,
             // so its world's pictures are never made; the first preference poll makes them if
             // it does not start.
@@ -316,6 +319,7 @@ impl SceneDraw {
             skin_frame: 0,
             host_meshes: BTreeMap::new(),
             game_viewport: None,
+            window: gpu.size(),
             particle_gfx: ParticleGeometry::default(),
             frame_particles: std::cell::Cell::new(ParticleStats::default()),
             frame_material_parts: std::cell::Cell::new((0, 0)),
@@ -601,6 +605,18 @@ impl SceneDraw {
         resident.len()
     }
 
+    /// Have the models drawn as fixed objects wear `dressed` in every block built from here on.
+    /// A block built already keeps what it was built with until it is built again
+    /// ([`Self::reread_blocks`]).
+    pub fn dress_models(&mut self, dressed: Arc<DressedModels>) {
+        // The same as before: the blocks being built off the frame are as good as they were.
+        if Arc::ptr_eq(&self.land.bake.dressed, &dressed) {
+            return;
+        }
+        self.land.bake.dressed = dressed;
+        self.land.bake_epoch += 1;
+    }
+
     /// Release the merged terrain surfaces for one block: one reference released
     /// per cell, and the device slot handed back for
     /// every surface whose last cell that was.
@@ -758,6 +774,7 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
+        self.window = gpu.size();
         self.land.rooms_held = ws.character.as_ref().map(|c| Arc::clone(c.land()));
         let r = self.stream_blocks(ws, store, gpu).and_then(|()| {
             self.wait_for_the_steps_rooms(ws);
@@ -765,6 +782,8 @@ impl SceneDraw {
             self.count_rooms_let_go(released);
             self.hold_the_rooms_held(ws, store, gpu)
         });
+        // The step's rooms are in: the lights they brought, on the frame that first draws them.
+        self.update_static_lights(ws);
         // The world drawn again for a detail change is built once nothing is left queued.
         if self.kept_levels_settling && self.pending.is_empty() {
             self.kept_levels_settling = false;
@@ -2446,7 +2465,7 @@ impl SceneDraw {
             .map_or(0.1, |s| s.selection_sphere.center.z * parts.scale.z);
         let p = localtoglobal(&object.frame, Vec3::new(0.0, 0.0, height));
         let p = Vec3::new(p.x, p.y, p.z + self.drawn_lift(ws, id));
-        let (x, y, _) = self.screen_point(ws, viewport, p)?;
+        let (x, y, _) = self.screen_point(ws, viewport, p, 0.0)?;
         Some((
             dereth_primitives::num::to_i32_f64(f64::from(x)),
             dereth_primitives::num::to_i32_f64(f64::from(y)),
@@ -2463,6 +2482,9 @@ impl SceneDraw {
     /// No depth for an object outdoors seen from a room: the outdoors is drawn before the room's
     /// depth is cleared and its openings stamped back nearer, so the world keeps no depth of its
     /// own for it.
+    ///
+    /// What one walks into, a portal, takes the depth of its near side: it stands within a frame
+    /// of its own, whose posts would otherwise cut the name of what they hold.
     #[must_use]
     pub fn target_top(
         &self,
@@ -2483,7 +2505,11 @@ impl SceneDraw {
         #[cfg(not(feature = "remaster"))]
         let top = ws.name_top(id)?;
         let top = Vec3::new(top.x, top.y, top.z + self.drawn_lift(ws, id));
-        let (x, y, depth) = self.screen_point(ws, viewport, top)?;
+        let nearer = ws.objects.get(&id).map_or(0.0, |o| {
+            let radius = o.sim.driver.borrow().part_array.selection_sphere().radius;
+            name_nearer(dereth_physics::obj::PhysicsState(o.wire_state), radius)
+        });
+        let (x, y, depth) = self.screen_point(ws, viewport, top, nearer)?;
         let outdoors_from_a_room = ws.viewer_cell().is_some()
             && ws
                 .server_object_draw_cell(id)
@@ -2505,26 +2531,27 @@ impl SceneDraw {
         0.0
     }
 
-    /// Where the render-space point `p` stands on screen, in pixels, and its depth as the world's
-    /// projection gives it (`z / w`: 0 at the near plane, 1 at the far, as the world's own depth
-    /// is drawn); `None` behind the camera.
+    /// Where the render-space point `p` stands on screen, in pixels, and the depth of the point
+    /// `nearer` meters toward the eye from it ([`depth_nearer`]); `None` behind the camera.
     fn screen_point(
         &self,
         ws: &WorldState,
         viewport: (u32, u32),
         p: Vec3,
+        nearer: f32,
     ) -> Option<(f32, f32, f32)> {
         let view = self.view_params(ws, viewport.0, viewport.1);
         let eye = self.eye_transform(ws, &view);
-        let matrix = dereth_render::camera::projection(&view) * view.view;
-        let q = matrix * glam::Vec4::new(p.x, p.z, p.y, 1.0);
+        let projection = dereth_render::camera::projection(&view);
+        let seen = view.view * glam::Vec4::new(p.x, p.z, p.y, 1.0);
+        let q = projection * seen;
         if q.w < 0.0002 {
             return None;
         }
         Some((
             (q.x / q.w) * eye.width * 0.5 + eye.width * 0.5,
             eye.height * 0.5 - (q.y / q.w) * eye.height * 0.5,
-            q.z / q.w,
+            depth_nearer(&projection, seen, nearer),
         ))
     }
 
@@ -2813,4 +2840,66 @@ pub(super) fn held_texel(gpu: &mut Gpu) -> Result<TextureSlot, WorldError> {
         levels: vec![vec![0x80, 0x80, 0x80, 0xFF]],
     })
     .map_err(|e| WorldError::Render(e.to_string()))
+}
+
+/// How many meters nearer than the point it stands on a name over an object is drawn, the object
+/// in physics state `state` with a selection sphere of `radius` meters: its radius for one that is
+/// walked into (it lets a body pass and reports it), as a portal is, and nothing for any other.
+fn name_nearer(state: dereth_physics::obj::PhysicsState, radius: f32) -> f32 {
+    if state.is_ethereal() && state.reports_collisions() {
+        radius
+    } else {
+        0.0
+    }
+}
+
+/// The depth `projection` draws the point `nearer` meters toward the eye from `seen` at, `seen`
+/// being before the eye: `z / w`, 0 at the near plane and 1 at the far, never nearer than the
+/// near plane.
+fn depth_nearer(projection: &glam::Mat4, seen: glam::Vec4, nearer: f32) -> f32 {
+    let q = *projection * glam::Vec4::new(seen.x, seen.y, seen.z - nearer, seen.w);
+    if q.w <= 0.0 {
+        return 0.0;
+    }
+    (q.z / q.w).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (experimental Horizon interface)
+    use super::{depth_nearer, name_nearer};
+    use dereth_physics::obj::PhysicsState;
+
+    /// A portal: ethereal, reports collisions, falls, lit.
+    const PORTAL: PhysicsState = PhysicsState(0xC0C);
+    /// A creature: reports collisions, falls.
+    const CREATURE: PhysicsState = PhysicsState(0x408);
+    /// An open door: ethereal alone.
+    const OPEN_DOOR: PhysicsState = PhysicsState(0x4);
+
+    /// A portal's name stands before the post of the arch the portal is in, half a meter nearer
+    /// than the portal's middle, and behind a wall well before it; a creature's name takes the
+    /// depth of the creature itself.
+    #[test]
+    fn a_portal_s_name_stands_before_its_own_arch_and_behind_a_wall() {
+        let projection = dereth_render::camera::projection(&dereth_render::ViewParams::default());
+        let at = |meters: f32| glam::Vec4::new(0.0, 0.0, meters, 1.0);
+        let world = |meters: f32| depth_nearer(&projection, at(meters), 0.0);
+        let name =
+            |state, meters: f32| depth_nearer(&projection, at(meters), name_nearer(state, 1.9));
+        for away in [3.0, 8.0, 40.0] {
+            assert!(
+                name(PORTAL, away) < world(away - 0.5),
+                "{away}: before the post"
+            );
+            assert!(
+                name(PORTAL, away) > world(away - 2.0),
+                "{away}: behind the wall"
+            );
+            for other in [CREATURE, OPEN_DOOR] {
+                assert!((name(other, away) - world(away)).abs() < f32::EPSILON);
+            }
+        }
+        assert!(name(PORTAL, 0.5) >= 0.0, "never nearer than the near plane");
+    }
 }

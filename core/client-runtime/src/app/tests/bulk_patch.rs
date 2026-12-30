@@ -2,6 +2,8 @@
 //! never offers one sees nothing but the flag, whichever server it is; an offer the client did not
 //! ask for, or cannot open, or that arrives malformed, is declined or dropped; a stream that
 //! breaks is declined with exactly what is still pending, and the patch completes the old way.
+//! A stream that carries the world's manifest too brings it ahead of its records; when it breaks
+//! first, the decline says so and the manifest comes the old way with them.
 //! A manifest overtaken by the start of the patch still deletes what it names, whichever way the
 //! records come.
 //!
@@ -21,8 +23,8 @@ use dereth_dat::RetailDatStore;
 use dereth_primitives::{DataId, IncomingMessage, NetBlobId, NetQueue, RecipientId};
 use dereth_protocol::admin::{
     DddBeginDdd, DddBulkDecline, DddBulkOffer, DddData, DddDataPart, DddEndDdd, DddInterrogation,
-    DddInterrogationResponse, DddOverlayManifest, OverlayFileManifest, OverlayRecord,
-    PatchRevision,
+    DddInterrogationResponse, DddOverlayManifest, ManifestPart, OverlayFileManifest, OverlayRecord,
+    PatchRevision, BULK_VERSION_MANIFEST,
 };
 use dereth_protocol::{read_body, write_body, Message};
 
@@ -174,12 +176,13 @@ fn play(
     }
 }
 
-/// `seen` with the stream's flag taken out of its answer.
+/// `seen` with the stream's flags taken out of its answer.
 fn without_the_flag(mut seen: Seen) -> Seen {
     for b in &mut seen.sent {
         if opcode(b) == DddInterrogationResponse::OPCODE.0 {
             let mut a: DddInterrogationResponse = read_body(&b[4..]).unwrap();
-            a.flags &= !DddInterrogationResponse::FLAG_BULK;
+            a.flags &= !(DddInterrogationResponse::FLAG_BULK
+                | DddInterrogationResponse::FLAG_MANIFEST_STREAM);
             *b = blob(&a);
         }
     }
@@ -346,6 +349,7 @@ fn an_offer_not_asked_for_or_unusable_is_declined_whole_and_a_malformed_one_is_d
         token: [5; 16],
         records: 3,
         bytes: 200,
+        ..DddBulkOffer::default()
     };
     let start = vec![
         vec![blob(&DddInterrogation::default())],
@@ -462,6 +466,7 @@ fn a_stream_that_breaks_is_declined_with_what_is_pending_and_the_patch_completes
             token: [5; 16],
             records: n,
             bytes: 0,
+            ..DddBulkOffer::default()
         })],
     );
     assert!(app.bulk.is_some(), "the stream is open");
@@ -546,6 +551,231 @@ fn offer_of(port: u16, records: &[DddData]) -> DddBulkOffer {
         token: [5; 16],
         records: u32::try_from(records.len()).unwrap(),
         bytes: records.iter().map(|d| d.data.len() as u64).sum(),
+        ..DddBulkOffer::default()
+    }
+}
+
+/// `manifest` cut into `count` parts, as a server sends one down the stream.
+fn cut(manifest: &DddOverlayManifest, count: usize) -> Vec<DddOverlayManifest> {
+    let file = &manifest.files[0];
+    let each = file.records.len().div_ceil(count);
+    let parts: Vec<DddOverlayManifest> = file
+        .records
+        .chunks(each)
+        .enumerate()
+        .map(|(i, records)| DddOverlayManifest {
+            files: vec![OverlayFileManifest {
+                records: records.to_vec(),
+                ..file.clone()
+            }],
+            part: Some(ManifestPart {
+                index: u32::try_from(i).unwrap(),
+                count: u32::try_from(count).unwrap(),
+            }),
+            ..manifest.clone()
+        })
+        .collect();
+    assert_eq!(parts.len(), count);
+    parts
+}
+
+/// A whole message behind its length, as a stream that carries the manifest sends each.
+fn framed<M: Message>(m: &M) -> Vec<u8> {
+    let message = blob(m);
+    let mut f = u32::try_from(message.len()).unwrap().to_le_bytes().to_vec();
+    f.extend_from_slice(&message);
+    f
+}
+
+/// A stand-in stream server at a port of its own that sends `bytes` on the client's hello, and is
+/// gone.
+fn serve_bytes(bytes: Vec<u8>) -> (u16, std::thread::JoinHandle<[u8; 24]>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut hello = [0u8; 24];
+        s.read_exact(&mut hello).unwrap();
+        s.write_all(&bytes).unwrap();
+        hello
+    });
+    (port, server)
+}
+
+/// The client's frames, as the frame loop runs them, until it is done with the stream.
+fn frames_until_done(app: &mut App<NullShell>) {
+    while app.bulk.is_some() {
+        assert!(app.bulk.as_mut().unwrap().wait(GUARD), "the stream ends");
+        let manifest = app.streamed_manifest();
+        app.process_logon_event_queue(&mut NullShell, manifest);
+        app.apply_bulk_records();
+        app.process_logon_event_queue(&mut NullShell, Vec::new());
+    }
+}
+
+/// The patch at its end: the client has ended it, the server answers, and the world's overlay
+/// holds every one of `records`.
+fn ends_with(app: &mut App<NullShell>, state: &mut DddState, records: &[DddData]) {
+    assert!(
+        sent(app).iter().any(|b| opcode(b) == DddEndDdd::OPCODE.0),
+        "the client ends the patch"
+    );
+    frame(app, state, &[blob(&DddEndDdd)]);
+    assert!(app.host_state().patch_finished);
+    assert_eq!(app.world_refused(), None, "{:?}", app.ddd().notices());
+    for d in records {
+        assert_eq!(
+            app.store.read_portal(DataId(d.resource_id)).unwrap(),
+            d.data,
+            "{:#010X}",
+            d.resource_id
+        );
+    }
+}
+
+/// Behaviour: net.dat-patch.a-bulk-stream-can-bring-the-manifest-ahead-of-its-records
+/// A client asks for the manifest in the stream along with the stream. Offered one, it says that
+/// version in its hello, takes the manifest from its parts and then the records, and the patch
+/// completes though its start came first. A stream that ends before the manifest is whole is
+/// declined at once, saying so: the server sends the manifest and the records the old way, and
+/// the patch completes. One that breaks behind the manifest is declined with what is pending
+/// alone. An offer of a version this client does not know is declined the same way as the first.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_stream_that_carries_the_manifest_completes_the_patch_wherever_it_breaks() {
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-manifest-stream").expect("scratch");
+    let (manifest, begin, records) = world(&store, 40);
+    let name = DddOverlayManifest {
+        files: Vec::new(),
+        ..manifest.clone()
+    };
+    let parts = cut(&manifest, 3);
+    let head: Vec<u8> = parts.iter().flat_map(framed).collect();
+    let streamed = |n: usize| -> Vec<u8> {
+        let mut b = head.clone();
+        b.extend(records[..n].iter().flat_map(framed));
+        b
+    };
+    let mut whole = streamed(records.len());
+    whole.extend_from_slice(&0u32.to_le_bytes());
+    let two: usize = parts[..2].iter().map(|p| framed(p).len()).sum();
+    let ended_early = [&head[..two], &0u32.to_le_bytes()[..]].concat();
+    let foreign = [&head[..two], &framed(&DddEndDdd)[..]].concat();
+    // Each stream, whether the client lacks the manifest after it, and the records it brought.
+    for (case, bytes, version, lacks, brought) in [
+        ("whole", whole, BULK_VERSION_MANIFEST, None, records.len()),
+        ("nothing", Vec::new(), BULK_VERSION_MANIFEST, Some(true), 0),
+        (
+            "mid-manifest",
+            head[..two + 9].to_vec(),
+            BULK_VERSION_MANIFEST,
+            Some(true),
+            0,
+        ),
+        (
+            "ended-in-the-manifest",
+            ended_early,
+            BULK_VERSION_MANIFEST,
+            Some(true),
+            0,
+        ),
+        (
+            "another-message",
+            foreign,
+            BULK_VERSION_MANIFEST,
+            Some(true),
+            0,
+        ),
+        (
+            "behind-the-manifest",
+            head.clone(),
+            BULK_VERSION_MANIFEST,
+            Some(false),
+            0,
+        ),
+        (
+            "mid-records",
+            streamed(15),
+            BULK_VERSION_MANIFEST,
+            Some(false),
+            15,
+        ),
+        (
+            "a-later-version",
+            Vec::new(),
+            BULK_VERSION_MANIFEST + 1,
+            Some(true),
+            0,
+        ),
+    ] {
+        let settings = scratch.path().join(format!("{case}-settings"));
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join(case), true);
+        // The patch's clock stands still: nothing here waits out a minute.
+        app.patch_clock = crate::bulk_patch::WorkClock::new(|| Duration::ZERO);
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        let asks = answer(&sent(&mut app)).flags;
+        for flag in [
+            DddInterrogationResponse::FLAG_BULK,
+            DddInterrogationResponse::FLAG_MANIFEST_PARTS,
+            DddInterrogationResponse::FLAG_MANIFEST_STREAM,
+        ] {
+            assert_ne!(asks & flag, 0, "{case}: {flag:#x} of {asks:#x}");
+        }
+        frame(&mut app, &mut state, &[blob(&name), blob(&begin)]);
+        let (port, server) = serve_bytes(bytes);
+        let offer = DddBulkOffer {
+            version,
+            ..offer_of(port, &records)
+        };
+        frame(&mut app, &mut state, &[blob(&offer)]);
+        assert_eq!(
+            app.bulk.is_some(),
+            version == BULK_VERSION_MANIFEST,
+            "{case}"
+        );
+        if app.bulk.is_some() {
+            let hello = server.join().unwrap();
+            assert_eq!(hello[4..8], BULK_VERSION_MANIFEST.to_le_bytes(), "{case}");
+        }
+        frames_until_done(&mut app);
+        assert_eq!(downloaded(&mut app), brought, "{case}");
+        let Some(lacks) = lacks else {
+            ends_with(&mut app, &mut state, &records);
+            continue;
+        };
+        let out = sent(&mut app);
+        let declined = declines(&out);
+        assert_eq!(declined.len(), 1, "{case}");
+        assert_eq!(declined[0].manifest, lacks, "{case}");
+        let mut named: Vec<u32> = declined[0].pending.iter().map(|p| p.2).collect();
+        named.sort_unstable();
+        let want: Vec<u32> = if version == BULK_VERSION_MANIFEST {
+            records[brought..].iter().map(|d| d.resource_id).collect()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(named, want, "{case}: what is pending");
+        // The server answers the decline the old way. The records are short and overtake the
+        // manifest, whose parts are not the stream's: the patch ends once it is in.
+        let rest: Vec<Vec<u8>> = records[brought..].iter().map(blob).collect();
+        frame(&mut app, &mut state, &rest);
+        if lacks {
+            assert!(
+                !sent(&mut app)
+                    .iter()
+                    .any(|b| opcode(b) == DddEndDdd::OPCODE.0),
+                "{case}: the 0xF7EA waits for the manifest"
+            );
+            let parts: Vec<Vec<u8>> = cut(&manifest, 2).iter().map(blob).collect();
+            frame(&mut app, &mut state, &parts);
+        }
+        ends_with(&mut app, &mut state, &records);
     }
 }
 
@@ -554,6 +784,20 @@ fn all_read(app: &App<NullShell>, bytes: usize) {
     let since = std::time::Instant::now();
     while app.bulk.as_ref().is_some_and(|b| b.queued() < bytes) {
         assert!(since.elapsed() < GUARD, "the stream brings its records");
+        std::thread::yield_now();
+    }
+}
+
+/// Wait until the stream can bring nothing more, [`GUARD`] at most: it has ended, which it says a
+/// moment after the last of its bytes is in, and its wait for a manifest begins only then.
+fn all_in(app: &App<NullShell>) {
+    let since = std::time::Instant::now();
+    let held_up = crate::bulk_patch::BulkDownload::held_up;
+    while !app.bulk.as_ref().is_some_and(held_up) {
+        assert!(
+            since.elapsed() < GUARD,
+            "the stream brings every record and ends"
+        );
         std::thread::yield_now();
     }
 }
@@ -693,18 +937,7 @@ fn a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_st
     frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
     assert!(app.bulk.is_some(), "the stream is open");
     server.join().unwrap();
-    let since = std::time::Instant::now();
-    while !app
-        .bulk
-        .as_ref()
-        .is_some_and(crate::bulk_patch::BulkDownload::held_up)
-    {
-        assert!(
-            since.elapsed() < GUARD,
-            "the stream brings every record and ends"
-        );
-        std::thread::yield_now();
-    }
+    all_in(&app);
 
     // A minute by the patch's clock, less a millisecond: still waiting, nothing applied or sent.
     for at in [0, 1_000, 30_000, 59_999] {
@@ -752,6 +985,149 @@ fn a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_st
             "{:#010X}",
             d.resource_id
         );
+    }
+}
+
+/// Behaviour: net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined
+/// A manifest sent in parts that is slower than the stream isn't given up on while its parts
+/// come in: with 50 s between them the stream waits two and a half minutes, and is applied when
+/// the last one is there. When that one never comes, the stream is declined a minute after the
+/// one before it.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_streamed_patch_waits_a_minute_more_for_each_part_of_its_manifest() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let (manifest, begin, records) = world(&store, 12);
+    let parts: Vec<Vec<u8>> = (0..3u32)
+        .map(|index| {
+            let mut part = manifest.clone();
+            let names = manifest.files[0].records.chunks(4).nth(index as usize);
+            part.files[0].records = names.expect("a third of the records").to_vec();
+            part.part = Some(ManifestPart { index, count: 3 });
+            blob(&part)
+        })
+        .collect();
+    for whole in [true, false] {
+        let scratch = dereth_dat::testing::ScratchDir::new("bulk-slow-manifest").expect("scratch");
+        let (port, server) = serve(&records);
+        let settings = scratch.path().join("settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join("overlay"), true);
+        let millis = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&millis);
+        app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+            Duration::from_millis(clock.load(Ordering::Relaxed))
+        });
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        frame(&mut app, &mut state, &[blob(&begin)]);
+        frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
+        server.join().unwrap();
+        all_in(&app);
+        app.apply_bulk_records();
+        let _ = (sent(&mut app), downloaded(&mut app));
+
+        for (part, at) in parts.iter().zip([50_000, 100_000]) {
+            millis.store(at, Ordering::Relaxed);
+            frame(&mut app, &mut state, std::slice::from_ref(part));
+            app.apply_bulk_records();
+            assert!(app.bulk.is_some(), "{at} ms: the stream waits");
+        }
+        let last = if whole { 150_000 } else { 159_999 };
+        millis.store(last, Ordering::Relaxed);
+        app.apply_bulk_records();
+        assert!(app.bulk.is_some(), "{last} ms: the stream still waits");
+        assert_eq!(downloaded(&mut app), 0, "nothing is applied");
+        assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+
+        if whole {
+            frame(&mut app, &mut state, &parts[2..]);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is done with");
+            assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+            assert_eq!(app.ddd().pending(), 0, "every record is applied");
+        } else {
+            millis.store(160_000, Ordering::Relaxed);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is given up on");
+            let named: usize = declines(&sent(&mut app))
+                .iter()
+                .map(|d| d.pending.len())
+                .sum();
+            assert_eq!(named, records.len(), "every record is declined");
+        }
+    }
+}
+
+/// Behaviour: net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined
+/// The start of the patch, where it comes behind a manifest sent in parts, has a minute from the
+/// manifest's last part, not from the stream's end: a stream that waited two minutes for the parts
+/// is applied when the start comes, and one whose start never comes is declined a minute after
+/// the last part.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_streamed_patch_waits_a_minute_from_the_manifests_last_part_for_the_patchs_start() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let (manifest, begin, records) = world(&store, 12);
+    let parts: Vec<Vec<u8>> = (0..3u32)
+        .map(|index| {
+            let mut part = manifest.clone();
+            let names = manifest.files[0].records.chunks(4).nth(index as usize);
+            part.files[0].records = names.expect("a third of the records").to_vec();
+            part.part = Some(ManifestPart { index, count: 3 });
+            blob(&part)
+        })
+        .collect();
+    for comes in [true, false] {
+        let scratch = dereth_dat::testing::ScratchDir::new("bulk-late-start").expect("scratch");
+        let (port, server) = serve(&records);
+        let settings = scratch.path().join("settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join("overlay"), true);
+        let millis = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&millis);
+        app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+            Duration::from_millis(clock.load(Ordering::Relaxed))
+        });
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
+        server.join().unwrap();
+        all_in(&app);
+        app.apply_bulk_records();
+        let _ = (sent(&mut app), downloaded(&mut app));
+
+        for (part, at) in parts.iter().zip([40_000, 80_000, 120_000]) {
+            millis.store(at, Ordering::Relaxed);
+            frame(&mut app, &mut state, std::slice::from_ref(part));
+            app.apply_bulk_records();
+            assert!(app.bulk.is_some(), "{at} ms: the stream waits");
+        }
+        millis.store(179_999, Ordering::Relaxed);
+        app.apply_bulk_records();
+        assert!(app.bulk.is_some(), "the stream still waits for the start");
+        assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+
+        if comes {
+            frame(&mut app, &mut state, &[blob(&begin)]);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is done with");
+            assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+            assert_eq!(app.ddd().pending(), 0, "every record is applied");
+        } else {
+            millis.store(180_000, Ordering::Relaxed);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is given up on");
+            assert!(!declines(&sent(&mut app)).is_empty(), "it is declined");
+        }
     }
 }
 

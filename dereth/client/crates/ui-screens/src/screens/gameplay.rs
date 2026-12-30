@@ -199,6 +199,26 @@ fn read_text(ui: &mut UiSystem, h: ElemHandle) -> String {
     }
 }
 
+/// How strongly the world half of a player of another world's name, `@world`, is drawn against
+/// the name itself.
+pub const WORLD_HALF_ALPHA: f32 = 0.55;
+
+/// Set the world half apart in a text element just given the name of a player of another world:
+/// the address keeps both halves, and the world (`@world`) is drawn dimmer than the name before
+/// it. A name that is no address is left as it is.
+pub fn set_world_half_apart(t: &mut dereth_ui::text::TextElement, name: &str) {
+    let Some((who, _)) = dereth_client_contract::options::other_worlds::split_address(name) else {
+        return;
+    };
+    let from = who.encode_utf16().count();
+    for g in t.glyphs.glyphs.iter_mut().skip(from) {
+        let alpha = f32::from(u8::try_from(g.color >> 24).unwrap_or(u8::MAX)) * WORLD_HALF_ALPHA;
+        let alpha = dereth_primitives::num::to_i32(alpha.round()).clamp(0, 255);
+        g.color = (g.color & 0x00FF_FFFF) | (u32::try_from(alpha).unwrap_or(0) << 24);
+    }
+    t.bits.set_dirty(true);
+}
+
 /// The element base's "is ancestor of me" from `<SBOX>` — whether a drop landed in the 3D
 /// viewport.
 ///
@@ -413,6 +433,10 @@ pub struct MapChildren {
     pub date_time_text: Option<ElemHandle>,
     /// The map image, the element the marker area is read off.
     pub map_image: Option<ElemHandle>,
+    /// The drawn land over the image's marker area, once a page has shown it.
+    pub land: Option<ElemHandle>,
+    /// Whether the page shows it now.
+    pub drawn: bool,
     /// The player location icon — the green circle.
     pub player_icon: Option<ElemHandle>,
     /// The house location icon.
@@ -466,6 +490,8 @@ pub struct RadarChildren {
     /// screen that owns the window watches its origin instead and emits the same two per-window
     /// option writes when it changes.
     pub last_origin: Option<(i32, i32)>,
+    /// The radar these are the children of.
+    pub element: Option<ElemHandle>,
 }
 
 /// The mouse X minus the element's screen X0, and the same for Y — the pointer in one
@@ -788,6 +814,11 @@ pub struct GamePlayScreen {
     /// rather than treating an unsupplied context as "nothing selected".
     interaction_selection: Option<Option<ObjectId>>,
     interaction_target_mode: bool,
+    /// The frames, when the screen is arranged as fixed panels.
+    pub fixed: Option<crate::hud::fixed_panels::FixedPanels>,
+    /// The fixed panels' other radar: the side panel's while the view's is drawn, and the view's
+    /// while the side panel's is.
+    other_radar: RadarChildren,
     /// The last coordinate pair the radar read-out was built for.
     last_coords: Option<(f32, f32)>,
     /// The last heading the compass tokens were placed for.
@@ -1065,6 +1096,10 @@ impl GamePlayScreen {
     #[must_use]
     pub fn save_screen_layout(&self, ui: &UiSystem) -> ScreenLayout {
         let mut out = ScreenLayout::default();
+        // Fixed panels stand where the others leave them: there is nothing of the player's to keep.
+        if self.fixed.is_some() {
+            return out;
+        }
         let Some(root) = self.root() else { return out };
         for slot in GAMEPLAY_WINDOWS {
             let Some(h) = ui.get_child_recursive(root, slot.element) else {
@@ -1141,6 +1176,7 @@ impl GamePlayScreen {
     /// admin panel and twenty more on top of each other over the world.
     pub fn post_init(&mut self, ui: &mut UiSystem) {
         let Some(root) = self.root() else { return };
+        self.fixed = crate::hud::fixed_panels::FixedPanels::find(ui, root);
 
         // The window id — attribute `0x1000007E` — off each of the sixteen windows.
         self.window_ids.clear();
@@ -1166,8 +1202,12 @@ impl GamePlayScreen {
         self.barber.post_init(ui, root);
         // The panel stack's child set-up, then the stack's own visibility.
         if let Some(h) = ui.get_child_recursive(root, window::PANEL_STACK) {
-            self.panels
-                .post_init(ui, h, &crate::panels::catalogue::PANEL_PAGES);
+            let mut pages = crate::panels::catalogue::PANEL_PAGES.to_vec();
+            if self.fixed.is_some() {
+                // The examination is a page of the side panel there.
+                pages.push(window::EXAMINATION.0);
+            }
+            self.panels.post_init(ui, h, &pages);
         }
         // The environment panel's child set-up only; the panel's own visibility is not touched
         // there.
@@ -1183,7 +1223,12 @@ impl GamePlayScreen {
         // derives from it, and `CombatWindow` (`0x1000005C`) is one of its two **pages**. The
         // `0x10000055` is an element **id** that collides with this element **type**, and it is the
         // *ViewCombatTarget* option checkbox.
-        if let Some(h) = ui.get_child_recursive(root, window::COMBAT_PANEL) {
+        //
+        // The fixed panels have one lower panel for these two pages and the environment's five.
+        if let Some(h) = ui
+            .get_child_recursive(root, window::COMBAT_PANEL)
+            .or(self.fixed.map(|f| f.lower))
+        {
             self.combat_panel.setup_children_with(
                 ui,
                 h,
@@ -1461,10 +1506,54 @@ impl GamePlayScreen {
         }
 
         self.apply_start_visibility(ui);
+        if let Some(f) = self.fixed {
+            // The top bar's vitals are always up.
+            if let Some(h) = ui.get_child_recursive(f.top, window::SIDE_VITALS) {
+                ui.set_visible(h, true);
+            }
+        }
         // The world view's own set-up first: it can grow the view to the whole screen, and
         // whether the view covers the root is what the next step reads.
         self.world_view_post_init(ui);
         self.let_the_world_through(ui);
+        self.fit_fixed_panels(ui);
+    }
+
+    /// The fixed panels' own upkeep, and nothing on a screen of floating windows: one page in the
+    /// lower panel, every frame fitted to the others, and the radar that is on the screen driven.
+    ///
+    /// In the lower panel a page of the environment's (trade, salvage, a vendor) covers the
+    /// combat or spellcasting page, which is there again when it closes.
+    pub fn fit_fixed_panels(&mut self, ui: &mut UiSystem) {
+        let Some(f) = self.fixed else { return };
+        self.examination_in_the_side_panel(ui);
+        let combat = self.combat_panel.current_page();
+        let page = self.env_panel.current_page().or(combat);
+        if let Some(c) = combat {
+            let up = page == combat;
+            if ui.node(c).is_some_and(|n| n.region.flags.visible) != up {
+                ui.set_visible(c, up);
+            }
+        }
+        if ui.node(f.lower).is_some_and(|n| n.region.flags.visible) != page.is_some() {
+            ui.set_visible(f.lower, page.is_some());
+        }
+        if let Some(p) = page {
+            let (w, h) = (
+                element_box(ui, f.lower).width(),
+                element_box(ui, p).height(),
+            );
+            if element_box(ui, f.lower).height() != h {
+                ui.resize_to(f.lower, w, h);
+            }
+        }
+        f.fit(ui);
+        let on_the_side = self.radar.element != f.radar;
+        if on_the_side != f.side_open(ui) {
+            std::mem::swap(&mut self.radar, &mut self.other_radar);
+            self.last_coords = None;
+            self.last_heading = None;
+        }
     }
 
     /// The inventory panel's set-display-inventory notice and
@@ -1911,7 +2000,28 @@ impl GamePlayScreen {
     ///
     /// Returns whether the panel changed this frame.
     pub fn update_examination(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> bool {
-        self.examination.update(ui, view)
+        let changed = self.examination.update(ui, view);
+        self.fit_fixed_panels(ui);
+        changed
+    }
+
+    /// The fixed panels' examination is a page of the side panel: when it shows or puts away its
+    /// own window, the side panel opens or closes on it, as it does for its other pages.
+    fn examination_in_the_side_panel(&mut self, ui: &mut UiSystem) {
+        let page = window::EXAMINATION;
+        let Some(info) = self
+            .panels
+            .pages
+            .iter()
+            .find(|p| p.element == page)
+            .copied()
+        else {
+            return;
+        };
+        let up = ui.node(info.handle).is_some_and(|n| n.region.flags.visible);
+        if up != (self.panels.current == Some(page)) {
+            self.recv_set_panel_visibility(ui, info.panel_id, up);
+        }
     }
 
     /// The vitals panel's element-message handler's `0x1C` arm.
@@ -2265,6 +2375,11 @@ impl GamePlayScreen {
         let Some(root) = self.root() else { return 0 };
         let mut applied = 0;
         for w in GAMEPLAY_WINDOWS {
+            // A fixed frame stands where the others leave it, whatever a floating window's was.
+            if self.fixed.is_some() && !crate::hud::floaty::FLOATY_CHAT_WINDOWS.contains(&w.element)
+            {
+                continue;
+            }
             let Some(h) = ui.get_child_recursive(root, w.element) else {
                 continue;
             };
@@ -2358,7 +2473,9 @@ impl GamePlayScreen {
         // Rule 3.
         let stacked = ui.get_child_recursive(root, window::STACKED_VITALS);
         let side = ui.get_child_recursive(root, window::SIDE_VITALS);
-        crate::hud::vitals::apply_side_by_side_option(ui, stacked, side, pm.side_by_side_vitals);
+        // The top bar's vitals are always up.
+        let side_by_side = pm.side_by_side_vitals || self.fixed.is_some();
+        crate::hud::vitals::apply_side_by_side_option(ui, stacked, side, side_by_side);
         self.cascade_lock(ui, pm.lock_ui);
         applied
     }
@@ -2505,6 +2622,9 @@ impl GamePlayScreen {
                 .and_then(|h| ui.text_element_mut(h))
             {
                 t.set_text(&label);
+                if sel.is_some_and(|id| view.is_from_another_world(id)) {
+                    set_world_half_apart(t, &label);
+                }
             }
             self.selection_label = label;
         }
@@ -2813,6 +2933,7 @@ impl GamePlayScreen {
                 ui.requests.emit(r);
             }
         }
+        self.fit_fixed_panels(ui);
     }
 
     /// This client's two window keys, answered by this interface's own windows:
@@ -3515,7 +3636,9 @@ impl Screen for GamePlayScreen {
         if m.id == dereth_ui::msg::element::id::MOUSE_CLICK {
             if m.source_id == crate::mapradar::radar::child::LOCK_BUTTON {
                 ui.requests.emit(UiRequest::SetLockUi(!self.locked));
-            } else if m.source_id == window::RADAR {
+            } else if m.source_id == window::RADAR
+                || m.source_id == crate::hud::fixed_panels::SIDE_RADAR
+            {
                 if let Some(id) = self.radar.object_under_mouse {
                     ui.requests.emit(UiRequest::Select(id));
                 }

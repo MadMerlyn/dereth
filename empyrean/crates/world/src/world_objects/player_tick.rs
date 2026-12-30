@@ -103,12 +103,9 @@ pub struct PlayerTickFields {
     pub requested_force_stamp: Option<u16>,
     /// Not ACE's (V550): when the server last moved the player back to its own position.
     pub forced_time: Option<empyrean_common::dotnet::datetime::DotNetDateTime>,
-    /// Not ACE's (retail captures, V550): where the last teleport sent the player, until its first
-    /// report after it; a first report there is taken unswept.
-    pub teleport_sent: Option<Position>,
-    /// Not ACE's (V550): the report being taken is that first report, so the body stands where it
-    /// says, though something stands there too.
-    pub taking_teleport_arrival: bool,
+    /// Not ACE's (V550): the report being taken is from a player who stood inside a creature, so the
+    /// body stands where it says, though something stands there too.
+    pub stands_as_reported: bool,
 }
 
 fn fields(w: &World, this: ObjectGuid) -> &PlayerTickFields {
@@ -471,11 +468,29 @@ pub fn send_login_allegiance_update_done(w: &mut crate::World, this: empyrean_en
     send_allegiance_update_done(w, this);
 }
 
+/// Ends the session of a player who can't be saved, `reason` saying what failed.
+pub(crate) fn disconnect_unsaved(
+    w: &mut crate::World,
+    session: empyrean_net::SessionId,
+    reason: empyrean_net::enums::SessionTerminationReason,
+) {
+    //Session.SendCharacterError(CharacterError.AccountLogin); // forces client to error screen
+    let msg = crate::network::game_messages::messages::game_message_character_error::game_message_character_error(empyrean_net::enums::CharacterError::AccountLogin);
+    let now = w.now;
+    w.net.terminate(
+        session,
+        reason,
+        Some(msg.into_outbound()),
+        String::new(),
+        now,
+    );
+}
+
 /// The head of `Player_Tick`: a player whose Character or Biota save failed is booted (unless it
 /// is logging out) and the flag cleared; either way the tick ends there. Answers
 /// whether it ended the tick.
 fn save_failed_boot(w: &mut crate::World, this: empyrean_entity::ObjectGuid) -> bool {
-    use empyrean_net::enums::{CharacterError, SessionTerminationReason};
+    use empyrean_net::enums::SessionTerminationReason;
 
     let Some(p) = w.objects.get(this).and_then(|o| o.player.as_ref()) else {
         return false;
@@ -514,18 +529,9 @@ fn save_failed_boot(w: &mut crate::World, this: empyrean_entity::ObjectGuid) -> 
             "{name} | 0x{this} | Account: {account} - disconnected for {}",
             reason.1
         );
-        //Session.SendCharacterError(CharacterError.AccountLogin); // forces client to error screen
         let session = crate::world_objects::world_object_networking::shims::player_session(w, this)
             .expect("ACE: Player.Session is null (NullReferenceException)");
-        let msg = crate::network::game_messages::messages::game_message_character_error::game_message_character_error(CharacterError::AccountLogin);
-        let now = w.now;
-        w.net.terminate(
-            session,
-            reason.0,
-            Some(msg.into_outbound()),
-            String::new(),
-            now,
-        );
+        disconnect_unsaved(w, session, reason.0);
         //Session.LogOffPlayer(true);
         let p = &mut w
             .objects
@@ -972,6 +978,8 @@ pub fn update_player_physics(w: &mut crate::World, this: empyrean_entity::Object
         let msg =
             game_message_update_motion::game_message_update_motion(o, &movement_data, numbering);
         world_object_networking::enqueue_broadcast(w, this, true, &[msg]);
+        // Not ACE (V-phasing): the motion shown goes to the worlds that show it.
+        crate::federation::phase::showed(w, this, &movement_data);
         phys_ext::stop_completely(w, h, true);
 
         if !phys_ext::is_moving_or_animating(w, h) {
@@ -1049,33 +1057,32 @@ pub fn update_player_position(
             }
             if motion_correction_enabled(w) && !moving_to_target(w, this) {
                 fields_mut(w, this).taking_swept_report = false;
-                fields_mut(w, this).taking_teleport_arrival = false;
+                fields_mut(w, this).stands_as_reported = false;
                 // the client is still to be sent back: its reports predate that
                 if fields(w, this).force_due.is_some() {
                     return false;
                 }
-                // the first report after a teleport, standing where the teleport sent the player, is
-                // taken unswept and the body stands where it says: retail's client reported that spot
-                // and its server took it, beside a creature as anywhere
-                let sent = fields_mut(w, this).teleport_sent.take();
-                if sent.is_some_and(|s| at_teleport_destination(&s, &new_position)) {
-                    let f = fields_mut(w, this);
-                    f.taking_swept_report = true;
-                    f.taking_teleport_arrival = true;
-                } else {
-                    match sweep_to(w, h, &new_position) {
-                        None => fields_mut(w, this).taking_swept_report = true,
-                        Some(stop) => {
-                            let now = w.now.utc;
-                            fields_mut(w, this).force_due =
-                                Some(now + TimeSpan::from_seconds(SWEEP_SECONDS));
-                            if phys_ext::position(w, h).is_some_and(|b| {
-                                b.cell != stop.cell || b.frame.origin != stop.frame.origin
-                            }) {
-                                phys_ext::set_position(w, h, &stop);
-                            }
-                            return false;
+                // a player standing inside a creature (a teleport found no room, or the creature came
+                // while the player was in portal space) walks out of it: its client may have the
+                // creature elsewhere, or not yet at all
+                let inside = phys_ext::creatures_stood_in(w, h);
+                let last = location(w, this);
+                match sweep_to(w, h, &new_position, &inside, &last) {
+                    None => {
+                        let f = fields_mut(w, this);
+                        f.taking_swept_report = true;
+                        f.stands_as_reported = !inside.is_empty();
+                    }
+                    Some(stop) => {
+                        let now = w.now.utc;
+                        fields_mut(w, this).force_due =
+                            Some(now + TimeSpan::from_seconds(SWEEP_SECONDS));
+                        if phys_ext::position(w, h).is_some_and(|b| {
+                            b.cell != stop.cell || b.frame.origin != stop.frame.origin
+                        }) {
+                            phys_ext::set_position(w, h, &stop);
                         }
+                        return false;
                     }
                 }
             }
@@ -1248,8 +1255,8 @@ pub fn update_player_position(
 /// its broadcast reach as `WorldObject.SendUpdatePosition` sends it, except that while the player
 /// is outdoors an observer whose create window it is outside (the round window of outdoor cells,
 /// [`object_maint::create_set_contains`]) gets it only when its cell differs from that of the last
-/// position sent that far. Indoors every observer gets every position. ACE sent every position to
-/// every observer.
+/// position sent that far. Indoors every observer in that reach gets every position. ACE sent every
+/// position to every observer.
 pub fn send_player_update_position(w: &mut World, this: ObjectGuid) {
     if w.objects.get(this).is_none_or(|o| o.phys.is_none()) {
         world_object_networking::send_update_position(w, this, false);
@@ -1285,11 +1292,16 @@ fn send_player_position(
     }
     let visibility = w.objects.get(this).is_some_and(|o| o.visibility());
     let mover = phys_ext::to_physics_position(at);
-    for player in world_object_networking::reach_players(w, this) {
+    let mut reach = world_object_networking::reach_players(w, this);
+    reach.retain(|&player| to_far || in_create_window(w, player, &mover));
+    world_object_networking::keep_for_players_out_of_reach(
+        w,
+        this,
+        &reach,
+        std::slice::from_ref(msg),
+    );
+    for player in reach {
         if visibility && !shims::player_adminvision(w, player) {
-            continue;
-        }
-        if !to_far && !in_create_window(w, player, &mover) {
             continue;
         }
         if let Some(session) = shims::player_session(w, player) {
@@ -1315,11 +1327,10 @@ fn location_follows_body(w: &mut World, this: ObjectGuid, body: &PPosition) -> b
 
 /// Not ACE's (V550): with server movement on, a teleport ends the body's motion and any move back
 /// still to be sent, so the body waits at the destination for the client's own motion.
-pub fn on_teleport(w: &mut World, this: ObjectGuid, destination: &Position) {
+pub fn on_teleport(w: &mut World, this: ObjectGuid) {
     if !server_movement_enabled(w) {
         return;
     }
-    fields_mut(w, this).teleport_sent = Some(*destination);
     if let Some(h) = phys_ext::physics_obj(w, this) {
         phys_ext::stop_completely(w, h, false);
     }
@@ -1418,14 +1429,6 @@ fn slid_across(w: &World, h: PhysHandle, at: &PPosition) -> bool {
     })
 }
 
-/// Not ACE's (retail captures, V550): whether a report stands where a teleport sent the player,
-/// within a sweep's reach of it ([`SWEEP_REACHED`] across, [`SWEEP_REACHED_UP`] up or down).
-fn at_teleport_destination(sent: &Position, report: &Position) -> bool {
-    let off = offset_between(report, sent);
-    off.x * off.x + off.y * off.y <= SWEEP_REACHED * SWEEP_REACHED
-        && off.z.abs() <= SWEEP_REACHED_UP
-}
-
 /// Not ACE's (V550): how close across, and up or down, a sweep must end to the report for the
 /// report to be reached, in meters.
 pub const SWEEP_REACHED: f32 = 0.05;
@@ -1434,6 +1437,9 @@ pub const SWEEP_REACHED_UP: f32 = 0.5;
 /// sweep reaches a report at most a landblock away).
 pub const SWEEP_PIECE: f32 = 0.5;
 pub const SWEEP_PIECES: usize = 800;
+/// Not ACE's (V550): how many pieces in a row may end no nearer to the report (on the way round
+/// something) before a sweep is given up.
+pub const SWEEP_ASIDE: usize = 8;
 /// Not ACE's (V550): the steepest ground a sweep's piece is lifted onto (the up of its normal): the
 /// shared physics' walkable floor.
 pub const SWEEP_WALKABLE: f32 = dereth_physics::globals::FLOOR_Z;
@@ -1557,14 +1563,26 @@ fn offset_between(from: &Position, to: &Position) -> Vector3 {
 }
 
 /// Not ACE's (retail captures, V550): sweeps the server's body (just stepped) to the player's
-/// report through the world's collision (a body in the air takes it unswept), as the body steps:
-/// in pieces of at most [`SWEEP_PIECE`] across, each lifted onto the ground the last one stood on
-/// (its contact plane, where walkable), the transition finding the ground on the way. A sweep aimed straight across at
-/// a report's height runs into a sloped or raised surface it would step along. Answers nothing when
+/// report through the world's collision (a body in the air or in no cell takes it unswept), as the
+/// body steps: in pieces of at most [`SWEEP_PIECE`] across, each from the footing the last one
+/// ended on and along its plane, where walkable, the transition finding the ground on the way. A
+/// sweep aimed straight across at a report's height, or from a footing left behind, runs into a
+/// sloped or raised surface it would step along. Answers nothing when
 /// the sweep reaches the report, else where it stopped (where the body is when it cannot be made:
 /// more than a landblock away), facing as the body faces. Retail's server moved players back on
-/// collisions this way, by any distance, its client going there at once.
-fn sweep_to(w: &mut World, h: PhysHandle, report: &Position) -> Option<PPosition> {
+/// collisions this way, by any distance, its client going there at once. The creatures `inside`,
+/// which the body stands in, don't stop it.
+///
+/// A sweep the body's way stops is made again from `last`, the player's last report taken: the
+/// client went from there, by its own steps, while the body between reports only follows its keys
+/// and on uneven ground ends up beside its way, or behind a face too steep to stand on.
+fn sweep_to(
+    w: &mut World,
+    h: PhysHandle,
+    report: &Position,
+    inside: &[PhysHandle],
+    last: &Position,
+) -> Option<PPosition> {
     let body = phys_ext::position(w, h).filter(|b| b.cell.0 != 0)?;
     let close = |at: &Position| {
         let off = offset_between(report, at);
@@ -1576,10 +1594,11 @@ fn sweep_to(w: &mut World, h: PhysHandle, report: &Position) -> Option<PPosition
         return None;
     }
     // a body in the air (jumping, falling) takes the report: the sweep follows the ground, and the
-    // client's arc and the server's part by more than its reach up or down
+    // client's arc and the server's part by more than its reach up or down. So does one that has
+    // left every cell: no sweep starts from there, and the report is what puts it back, as in ACE
     if w.physics
         .get(h)
-        .is_some_and(|o| !o.transient_state.in_contact())
+        .is_some_and(|o| o.cell.is_none() || !o.transient_state.in_contact())
     {
         return None;
     }
@@ -1588,47 +1607,59 @@ fn sweep_to(w: &mut World, h: PhysHandle, report: &Position) -> Option<PPosition
     if phys_ext::get_block_dist(body.cell.0, report.cell()) > 1 {
         return Some(stop);
     }
-    let ground = w.physics.get(h).and_then(|o| {
-        (o.transient_state.in_contact() && o.contact_plane.normal.z >= SWEEP_WALKABLE)
-            .then_some(o.contact_plane.normal)
-    });
+    let footing = phys_ext::footing(w, h);
     // the sweep starts without the wall the body last slid along: that is from the body's own steps
     // (against what the client may never have met), not the client's path
-    let kept = w
-        .physics
-        .get(h)
-        .map(|o| (o.transient_state, o.sliding_normal));
     if let Some(o) = w.physics.get_mut(h) {
         o.transient_state.set_sliding(false);
     }
-    let stop = sweep_pieces(w, h, report, body, ground, &close);
-    if let (Some(o), Some((ts, sn))) = (w.physics.get_mut(h), kept) {
-        o.transient_state = ts;
-        o.sliding_normal = sn;
+    let solid = phys_ext::let_through(w, inside);
+    let stop = sweep_pieces(w, h, report, body, &close).filter(|_| {
+        let last = phys_ext::to_physics_position(last);
+        phys_ext::stand_level(w, h, &last);
+        sweep_pieces(w, h, report, last, &close).is_some()
+    });
+    phys_ext::restore_states(w, &solid);
+    if let Some(footing) = footing {
+        phys_ext::set_footing(w, h, &footing);
     }
     stop
 }
 
-/// [`sweep_to`]'s pieces from `body`, the first lifted onto `ground`: nothing when they reach the
-/// report, else where they stopped, facing as the body faces.
+/// [`sweep_to`]'s pieces from `body`, for as long as they get anywhere (a piece that slides along
+/// a wall or a steep face ends beside where it was aimed), each on the footing the last one ended
+/// with, as the body's own steps are: nothing when they reach the report, else where they stopped,
+/// facing as the body faces.
 fn sweep_pieces(
     w: &mut World,
     h: PhysHandle,
     report: &Position,
     body: PPosition,
-    mut ground: Option<Vec3>,
     close: &dyn Fn(&Position) -> bool,
 ) -> Option<PPosition> {
     let mut at = body;
+    let (mut nearest, mut aside) = (f32::INFINITY, 0);
     for _ in 0..SWEEP_PIECES {
         let left = offset_between(&physics_position_to_location(&at), report);
         let across = (left.x * left.x + left.y * left.y).sqrt();
+        if across < nearest - 0.01 {
+            (nearest, aside) = (across, 0);
+        } else {
+            aside += 1;
+            if aside > SWEEP_ASIDE {
+                break;
+            }
+        }
         let part = if across > SWEEP_PIECE {
             SWEEP_PIECE / across
         } else {
             1.0
         };
         let (dx, dy) = (left.x * part, left.y * part);
+        let ground = w.physics.get(h).and_then(|o| {
+            (o.transient_state.in_contact() && o.contact_plane.normal.z >= SWEEP_WALKABLE)
+                .then_some(o.contact_plane.normal)
+        });
         let mut to = at;
         to.frame.origin.x += dx;
         to.frame.origin.y += dy;
@@ -1642,14 +1673,12 @@ fn sweep_pieces(
             &physics_position_to_location(&at),
             &physics_position_to_location(&end),
         );
-        ground = (t.collision_info.contact_plane_valid
-            && t.collision_info.contact_plane.normal.z >= SWEEP_WALKABLE)
-            .then_some(t.collision_info.contact_plane.normal);
+        phys_ext::stand_as_left(w, h, &t);
         at = end;
         if close(&physics_position_to_location(&at)) {
             return None;
         }
-        if moved.x * moved.x + moved.y * moved.y < 0.01 * 0.01 || part >= 1.0 {
+        if moved.x * moved.x + moved.y * moved.y < 0.01 * 0.01 {
             break;
         }
     }
@@ -2002,7 +2031,11 @@ pub fn update_object_server(
 
     if is_teleport {
         // `SetPosition(SendPositionEvent | Slide | Placement | Teleport)`
-        phys_ext::set_position(w, h, &request_pos);
+        if !phys_ext::set_position(w, h, &request_pos) {
+            // DIVERGE: V-arrival-finds-room, with no room about the spot the body stands on it, as
+            // the client was told; ACE left it where the player came from.
+            phys_ext::stand_at(w, h, &request_pos);
+        }
         // DIVERGE: V562, a teleport ends the flight
         phys_ext::forget_flight(w, h);
 
@@ -2103,7 +2136,11 @@ pub fn update_object_server_new(
 
     // for teleport, use SetPosition?
     if is_teleport {
-        phys_ext::set_position(w, h, &request_pos);
+        if !phys_ext::set_position(w, h, &request_pos) {
+            // DIVERGE: V-arrival-finds-room, with no room about the spot the body stands on it, as
+            // the client was told; ACE left it where the player came from.
+            phys_ext::stand_at(w, h, &request_pos);
+        }
         // DIVERGE: V562, a teleport ends the flight
         phys_ext::forget_flight(w, h);
     }
@@ -2211,15 +2248,14 @@ fn set_current_pos(w: &mut World, this: ObjectGuid, h: PhysHandle, new_pos: &PPo
     let moved = w.physics.get(h).is_some_and(|o| {
         !dereth_physics::V3::eq_eps(o.position.frame.origin, new_pos.frame.origin)
     });
-    // DIVERGE: V550, the first report after a teleport stands where the client stands, which may be
-    // inside a creature placed there before it (retail's client stood there and its server took it):
-    // a placement that slid it out keeps the report's position as ACE's does
-    let arrival = std::mem::take(&mut fields_mut(w, this).taking_teleport_arrival);
+    // DIVERGE: V550, a player standing inside a creature stands where its reports say until it is
+    // out: a placement that slid it out keeps the report's position as ACE's does
+    let as_reported = std::mem::take(&mut fields_mut(w, this).stands_as_reported);
     if moved_on && moved {
         if let Some(o) = w.physics.get_mut(h) {
             o.transient_state.set_sliding(false);
         }
-        if phys_ext::set_position(w, h, new_pos) && !(arrival && slid_across(w, h, new_pos)) {
+        if phys_ext::set_position(w, h, new_pos) && !(as_reported && slid_across(w, h, new_pos)) {
             w.physics.calc_cross_cells(h, true);
             let cached = fields(w, this).request_cached_velocity;
             if let Some(o) = w.physics.get_mut(h) {

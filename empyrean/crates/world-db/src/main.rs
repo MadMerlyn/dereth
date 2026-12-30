@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! empyrean-world-db rows <world.pack> <empty folder> [--source <project> --revision <commit>] [--only <list>] [--era <era>]
-//! empyrean-world-db loot-rows <empty folder> [--source <project> --revision <commit>] [--era <era>]
+//! empyrean-world-db loot-rows <empty folder> [--rules eor|infiltration] [--source <project> --revision <commit>] [--era <era>]
 //! empyrean-world-db pack <world.toml | folder of rows> <out.pack>
 //! empyrean-world-db check <world.toml | folder of rows> <world.pack>
 //! empyrean-world-db compare <a.pack> <b.pack>
@@ -19,7 +19,7 @@
 //! everything they reach, a library of the pack's rows ([`empyrean_world_db::library`]); `--era`
 //! names the era the rows are for in place of the pack's. `loot-rows` writes ACE's end-of-retail
 //! loot pools, kind mixes, spell selections and cantrips as a world's own rows (`empyrean_world::ace_loot_rows`), for a world
-//! to hold and edit in place of ACE's tables. `pack` folds a world's layers (or reads one folder of
+//! to hold and edit in place of ACE's tables; `--rules infiltration` writes February 2005's instead. `pack` folds a world's layers (or reads one folder of
 //! rows) and builds its pack, numbered by rule. `check` builds that pack and lists every record of
 //! the given pack it doesn't hold field for field, ids aside; it fails on any.
 //! `compare` lists the same of two packs. `checkpoints` reports each checkpoint layer. `parity`
@@ -127,7 +127,7 @@ fn parity(at: &Path, layer: &str, rest: &[String], dumps: Option<&Path>) -> Resu
 }
 
 fn run(args: &[String]) -> Result<bool, String> {
-    let usage = "usage: empyrean-world-db rows <world.pack> <folder> [--source <project> --revision <commit>] [--only <list>] [--era <era>] | loot-rows <folder> [--source <project> --revision <commit>] [--era <era>] | pack <world> <out.pack> | check <world> <world.pack> | compare <a.pack> <b.pack> | checkpoints <world.toml> [--keys] | parity <world.toml> <layer> [--pack <the layer's pack>] [--against <pack>]; any of them with --dumps <folder>";
+    let usage = "usage: empyrean-world-db rows <world.pack> <folder> [--source <project> --revision <commit>] [--only <list>] [--era <era>] | loot-rows <folder> [--rules eor|infiltration] [--source <project> --revision <commit>] [--era <era>] | pack <world> <out.pack> | check <world> <world.pack> | compare <a.pack> <b.pack> | checkpoints <world.toml> [--keys] | parity <world.toml> <layer> [--pack <the layer's pack>] [--against <pack>]; any of them with --dumps <folder>";
     let mut args = args.to_vec();
     let dumps = match args.iter().position(|a| a == "--dumps") {
         Some(i) if i + 1 < args.len() => {
@@ -189,15 +189,10 @@ fn run(args: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         [cmd, out, rest @ ..] if cmd == "loot-rows" => {
-            let (pools, mixes) = empyrean_world::ace_loot_rows::ace_rows();
-            let (spells, cantrips) = empyrean_world::ace_loot_rows::ace_spell_rows();
-            let mut c = WorldContent {
-                loot_pools: pools,
-                loot_mixes: mixes,
-                loot_spells: spells,
-                loot_cantrips: cantrips,
-                ..WorldContent::default()
-            };
+            use empyrean_world::ace_loot_rows as loot;
+            let mut c = WorldContent::default();
+            (c.loot_pools, c.loot_mixes) = loot::ace_rows();
+            (c.loot_spells, c.loot_cantrips) = loot::ace_spell_rows();
             let (mut source, mut revision) = (None, None);
             let mut flags = rest.iter();
             while let Some(flag) = flags.next() {
@@ -205,6 +200,14 @@ fn run(args: &[String]) -> Result<bool, String> {
                 match flag.as_str() {
                     "--source" => source = Some(value),
                     "--revision" => revision = Some(value),
+                    "--rules" => match value.as_str() {
+                        "eor" => {}
+                        "infiltration" => {
+                            (c.loot_pools, c.loot_mixes) = loot::era_rows();
+                            (c.loot_spells, c.loot_cantrips) = loot::era_spell_rows();
+                        }
+                        _ => return Err(format!("{value:?} is not eor or infiltration")),
+                    },
                     "--era" => {
                         c.era = EraId::parse(value)
                             .ok_or_else(|| format!("{value:?} is not an era"))?;
@@ -287,7 +290,7 @@ fn checkpoints(at: &Path, fresh: bool, dumps: Option<&Path>) -> Result<bool, Str
     } else {
         KeysFrom::Files
     };
-    let (layers, _, read) = layers_of(at, from, dumps)?;
+    let (layers, m, read) = layers_of(at, from, dumps)?;
     let dir = at.parent().unwrap_or(Path::new("."));
     if fresh {
         for c in &read {
@@ -342,7 +345,7 @@ fn checkpoints(at: &Path, fresh: bool, dumps: Option<&Path>) -> Result<bool, Str
         prev = (p.id.clone(), &c.snapshot);
     }
     drop(base);
-    let (folded, _, _) = fold_inputs(layers)?;
+    let (folded, _, _) = fold_inputs(layers, m.era)?;
     let mut clean = true;
     println!("\n## What the fold finds");
     for l in &folded.layers {
@@ -359,6 +362,9 @@ fn checkpoints(at: &Path, fresh: bool, dumps: Option<&Path>) -> Result<bool, Str
                 F::Conflict(c) => format!("conflicts, {}", word(&c.what)),
                 F::SetTwice { item, .. } => format!("set twice in one pack, {}", word(item)),
                 F::StaleRemoval { item, .. } => format!("stale removals, {}", word(item)),
+                F::GoneAlready { item, .. } => {
+                    format!("removals of what is gone already, {}", word(item))
+                }
                 F::StaleAck { item, .. } => format!("acknowledgements of no drift, {}", word(item)),
                 F::NoOp { item, .. } => format!("changes to nothing, {}", word(item)),
                 F::Shadowed { item, .. } => format!("edits a later layer changes, {}", word(item)),
@@ -385,5 +391,54 @@ fn main() -> ExitCode {
             eprintln!("empyrean-world-db: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (the tool's own reports).
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// `checkpoints` folds from the base's era, so a patch may turn on a system that era lacks,
+    /// though the newest era has it.
+    #[test]
+    fn checkpoints_folds_a_world_whose_first_patch_turns_a_system_on() {
+        let dir =
+            std::env::temp_dir().join(format!("empyrean-world-db-era-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base = empyrean_content::import::WorldContent {
+            era: empyrean_common::era::EraId::Launch,
+            ..Default::default()
+        };
+        let mut rows = empyrean_world_db::files::write(&base, Default::default()).expect("rows");
+        rows.insert(
+            "pack.toml".into(),
+            "name = \"base\"\nversion = \"0.1.0\"\n".into(),
+        );
+        let patch = BTreeMap::from([
+            (
+                "patch.toml".to_owned(),
+                "id = \"2000-05-second\"\ntitle = \"Second\"\ndate = \"2000-05-01\"\nafter = \"\"\npacks = []\n".to_owned(),
+            ),
+            (
+                "features.toml".to_owned(),
+                "features_on = [\"spell_tabs\"]\n".to_owned(),
+            ),
+        ]);
+        let world = BTreeMap::from([(
+            "world.toml".to_owned(),
+            "format_version = 1\ngame = \"ac1\"\npacks = [\"base\"]\nlineage = [\"2000-05-second\"]\n".to_owned(),
+        )]);
+        for (at, files) in [
+            (dir.clone(), &world),
+            (dir.join("base"), &rows),
+            (dir.join("patches").join("2000-05-second"), &patch),
+        ] {
+            empyrean_world_db::write_dir(&at, files).expect("written");
+        }
+        let got = checkpoints(&dir.join("world.toml"), false, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Ok(true));
     }
 }

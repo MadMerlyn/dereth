@@ -97,6 +97,166 @@ fn appraisal_display_facts_survive_the_live_projection_and_snapshot() {
     assert_eq!(empty.activation_heritage, None);
 }
 
+/// The server making object `id`, described as `name` with the public flags `bits`, held in the
+/// right hand of `holder` where it has one.
+fn made(
+    world: &mut dereth_client_model::World,
+    id: ObjectId,
+    (name, bits): (&str, u32),
+    holder: Option<ObjectId>,
+) {
+    use dereth_protocol::types::{physicsdesc::flags, PhysicsDesc, PublicWeenieDesc};
+    const BODY: u32 = 0x0200_0001;
+    const RIGHT_HAND: u32 = 1;
+    world.register_physics_setup(
+        BODY,
+        dereth_client_model::objects::PhysicsSetupFacts::Ready {
+            holding_locations: [RIGHT_HAND].into(),
+        },
+    );
+    let create = dereth_protocol::objects::ObjectCreatePayload {
+        id,
+        physicsdesc: PhysicsDesc {
+            bitfield: flags::SETUP | holder.map_or(0, |_| flags::PARENT),
+            setup_id: Some(BODY),
+            parent: holder.map(|h| (h, RIGHT_HAND)),
+            ..PhysicsDesc::default()
+        },
+        wdesc: PublicWeenieDesc {
+            name: name.into(),
+            bitfield: bits,
+            ..PublicWeenieDesc::default()
+        },
+        ..Default::default()
+    };
+    world
+        .create_or_merge(
+            &create,
+            dereth_primitives::ServerTime(1.0),
+            &mut dereth_client_model::NullSink,
+        )
+        .expect("it is made");
+}
+
+/// An appraisal of a player of another world, or of what one holds, carries this client's own
+/// page for it: the player whose figure it shows (the holder, for what one holds), and the level,
+/// heritage group, gender by name and title its world put where retail's item page never reads
+/// them. The page stays theirs after they have gone. An appraisal of anything else carries none,
+/// a monster the server numbered in the same block and what it holds among them; the snapshot
+/// keeps it.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn an_appraisal_of_a_player_of_another_world_or_what_one_holds_carries_its_own_page() {
+    use dereth_client_contract::snapshot::GameSnapshot;
+    use dereth_client_contract::OtherWorldView;
+    use dereth_client_model::{NullSink, World};
+    use dereth_protocol::{archive::PackedHash, types::appraisal::AppraisalProfile};
+    use dereth_rules::weenie::bitfield::{ATTACKABLE, PLAYER};
+    let phantom = ObjectId(0x6000_0001);
+    let staff = ObjectId(0x6F00_0001);
+    let local = ObjectId(0x5000_0001);
+    let monster = ObjectId(0x6000_0002);
+    let club = ObjectId(0x6000_0003);
+    let mut world = World::new();
+    made(&mut world, phantom, ("Bob@coldeve", PLAYER), None);
+    made(&mut world, staff, ("Staff", 0), Some(phantom));
+    made(&mut world, local, ("Ann", PLAYER), None);
+    made(&mut world, monster, ("Drudge Prowler", ATTACKABLE), None);
+    made(&mut world, club, ("Club", 0), Some(monster));
+    let mut profile = AppraisalProfile::default();
+    profile.tables.ints = Some(PackedHash {
+        table_size: 16,
+        entries: vec![(0x19, 42), (0x71, 2)],
+    });
+    profile.tables.strings = Some(PackedHash {
+        table_size: 8,
+        entries: vec![(4, "Aluvian".into()), (5, "the Bloodletter".into())],
+    });
+    for id in [phantom, staff, local, monster, club] {
+        world.set_appraise_info(id, profile.clone(), &mut NullSink);
+    }
+    world.selected = Some(staff);
+    let mut hud = Hud::new();
+    hud.gender_names = Some(dereth_assets::tables::EnumMapper {
+        id: dereth_primitives::DataId(0x1000_000C),
+        base_emp_did: dereth_primitives::DataId(0),
+        bucket_index: 0,
+        id_to_string: vec![(1, "Male".into()), (2, "Female".into())],
+    });
+    let page = OtherWorldView {
+        player: phantom,
+        level: Some(42),
+        heritage: Some("Aluvian".into()),
+        gender: Some("Female".into()),
+        title: Some("the Bloodletter".into()),
+    };
+    let of = |world: &World, id| {
+        let view = HudView { hud: &hud, world };
+        view.appraisal(id).expect("an appraisal").other_world
+    };
+    assert_eq!(of(&world, phantom), Some(page.clone()));
+    assert_eq!(of(&world, staff), Some(page.clone()), "its holder's page");
+    for id in [local, monster, club] {
+        assert_eq!(of(&world, id), None, "{id:?}, of this world");
+    }
+    let captured = GameSnapshot::from_view(&HudView {
+        hud: &hud,
+        world: &world,
+    });
+    assert_eq!(
+        captured.appraisal(staff).and_then(|a| a.other_world),
+        Some(page.clone())
+    );
+
+    // They walk away with the page open: it is still their page. The same id given to a monster,
+    // and examined, is a monster's.
+    let now = dereth_primitives::ServerTime(2.0);
+    world.delete_object(phantom, now, &mut NullSink);
+    assert_eq!(of(&world, phantom), Some(page), "after they have gone");
+    made(&mut world, phantom, ("Drudge Prowler", ATTACKABLE), None);
+    world.set_appraise_info(phantom, profile, &mut NullSink);
+    assert_eq!(of(&world, phantom), None, "a monster with the id");
+}
+
+/// The view says who is a player of another world, whose name an interface splits before its
+/// world: a player under a stand-in id with an address for a name, never what one holds, a player
+/// of this world, or a monster the server numbered in the same block. The snapshot keeps it.
+///
+/// Behaviour: presentation.other-worlds.a-name-keeps-its-address-with-the-world-set-apart
+#[test]
+fn the_view_says_which_names_are_addresses_of_players_of_another_world() {
+    use dereth_client_contract::snapshot::GameSnapshot;
+    use dereth_rules::weenie::bitfield::{ATTACKABLE, PLAYER};
+    let phantom = ObjectId(0x6000_0001);
+    let others = [
+        (ObjectId(0x6F00_0001), ("Staff", 0), Some(phantom)),
+        (ObjectId(0x5000_0001), ("Ann@coldeve", PLAYER), None),
+        (ObjectId(0x6000_0002), ("Drudge@home", ATTACKABLE), None),
+    ];
+    let mut world = dereth_client_model::World::new();
+    made(&mut world, phantom, ("Bob@coldeve", PLAYER), None);
+    for (id, described, holder) in others {
+        made(&mut world, id, described, holder);
+    }
+    let hud = Hud::new();
+    for (id, theirs) in std::iter::once((phantom, true)).chain(others.map(|o| (o.0, false))) {
+        // Selected, so the snapshot holds it.
+        world.selected = Some(id);
+        let view = HudView {
+            hud: &hud,
+            world: &world,
+        };
+        assert_eq!(view.is_from_another_world(id), theirs, "{id:?}");
+        let captured = GameSnapshot::from_view(&view);
+        assert_eq!(
+            captured.is_from_another_world(id),
+            theirs,
+            "{id:?} captured"
+        );
+    }
+}
+
 /// Behaviour: allegiance.oath.shared-cost-facts-survive-snapshots
 #[test]
 fn oath_cost_reads_live_breaks_and_survives_the_snapshot() {
@@ -876,6 +1036,36 @@ fn a_creature_type_is_named_with_a_space_where_the_dat_spells_an_underscore() {
     assert_eq!(a.gender_heritage_display.as_deref(), Some("Fire Elemental"));
 }
 
+/// Behaviour: appraisal.presentation.variants-preserve-order-and-world-facts
+/// An appraisal leaves out what the world doesn't have yet: a count of Enlightenment or of titles
+/// the server sends all the same, and armor's protection against nether damage.
+#[test]
+fn an_appraisal_leaves_out_the_systems_the_world_lacks() {
+    use dereth_client_model::{Weenie, World};
+    use dereth_protocol::{archive::PackedHash, types::appraisal::AppraisalProfile};
+    let id = ObjectId(7);
+    let mut world = World::new();
+    world.tables.weenies.insert(id, Weenie::new(id));
+    let mut profile = AppraisalProfile::default();
+    profile.tables.ints = Some(PackedHash {
+        table_size: 8,
+        entries: vec![(0x106, 3), (0x186, 0)],
+    });
+    world.appraisal.set(id, profile);
+    let mut hud = Hud::new();
+    let read = |hud: &Hud| {
+        let a = HudView { hud, world: &world }
+            .appraisal(id)
+            .expect("an appraisal");
+        (a.num_character_titles, a.enlightenment, a.no_nether)
+    };
+    assert_eq!(read(&hud), (Some(3), Some(0), false), "the end of retail");
+    for system in ["titles", "enlightenment", "void_magic"] {
+        assert!(hud.era.announced_features.set(system, false));
+    }
+    assert_eq!(read(&hud), (None, None, true));
+}
+
 /// A tell from `sender` under `name`, addressed to the player `me`.
 fn a_tell_to(me: ObjectId, sender: u32, name: &str, message: &str) -> SessionEvent {
     ui_event(&dereth_protocol::comms::CommunicationHearDirectSpeech {
@@ -1160,7 +1350,7 @@ fn a_short_component_table_takes_the_mapper_with_the_most_entries_of_those_it_ov
 fn a_world_whose_overlay_holds_its_own_map_picture_draws_it_and_retail_draws_the_games() {
     use crate::assets::MAP_PICTURE;
     use dereth_assets::Decode as _;
-    use dereth_client_contract::panels::map::{page_names, PageNames, WorldPlaces};
+    use dereth_client_contract::panels::map::{page_names, GameMap, PageNames, WorldPlaces};
     use dereth_dat::overlay::{OverlayDir, OverlayWriter};
     let world = dereth_client_model::World::default();
     let store = dereth_dat::testing::open_store_or_fail();
@@ -1234,6 +1424,20 @@ fn a_world_whose_overlay_holds_its_own_map_picture_draws_it_and_retail_draws_the
         names_of(&own),
         PageNames::Own(WorldPlaces(Vec::new().into()))
     );
+
+    // The game's own map of an earlier month is no picture of the world's own: it is drawn with
+    // the places it shows.
+    assert_eq!(retail.game_map, Some(GameMap::LAST));
+    let old = dereth_dat::testing::open_classic_store_or_fail();
+    let before = era_of(&old);
+    assert_eq!(before.game_map, Some(GameMap::FEB_2005));
+    let (_, rs, bytes) = dereth_assets::texture_lookup::TextureLookup::new(&old, 0)
+        .resolve(MAP_PICTURE)
+        .expect("February 2005's map");
+    let earlier = rs.encode(rs.payload(&bytes).expect("its pixels"));
+    let dated = era_of(&overlay("dated", MAP_PICTURE, &earlier));
+    assert!(!dated.own_map_picture && !dated.draws_own_map());
+    assert_eq!(names_of(&dated), PageNames::Notes(GameMap::FEB_2005));
 
     // An overlay of other records leaves the game's picture and its notes.
     let other = era_of(&overlay("other", DataId(0x0600_4D10), &[1, 2, 3]));
@@ -1436,4 +1640,83 @@ fn a_thing_the_client_could_not_put_in_the_world_is_not_on_the_radar() {
     };
     assert!(shown(OPEN), "the portal in the world is on the radar");
     assert!(!shown(WALLED), "the portal in no cell is on the radar");
+}
+
+/// Behaviour: radar.filter.an-early-world-leaves-out-monsters-that-stand-still
+/// On a world from before March 2002 a monster is on the radar only while it moves. Players, people
+/// and things are on it standing still.
+#[test]
+fn an_early_worlds_radar_leaves_out_the_monsters_that_stand_still() {
+    use dereth_client_contract::radar::{bitfield, radar_enum, showable};
+    let entry = |id: u32, creature: bool, bits: u32| RadarEntry {
+        id: ObjectId(id),
+        in_world: true,
+        radar_enum: radar_enum::SHOW_ALWAYS,
+        is_attackable: creature,
+        is_player: bits & bitfield::PLAYER != 0,
+        bitfield: bits,
+        ..Default::default()
+    };
+    let mut hud = Hud::new();
+    hud.radar = vec![
+        entry(1, true, bitfield::ATTACKABLE),
+        entry(2, true, bitfield::ATTACKABLE),
+        entry(3, true, bitfield::ATTACKABLE | bitfield::PLAYER),
+        entry(4, true, 0),
+        entry(5, false, 0),
+    ];
+    hud.leave_out_still_monsters(|id| id == ObjectId(2));
+    let shown: Vec<u32> = hud
+        .radar
+        .iter()
+        .filter(|e| showable(e))
+        .map(|e| e.id.0)
+        .collect();
+    assert_eq!(shown, [2, 3, 4, 5]);
+}
+
+/// Behaviour: radar.filter.an-early-world-leaves-out-monsters-that-stand-still
+/// Every era a server can name has still monsters on its radar, and so has a server that says
+/// nothing or has an older table of systems.
+#[test]
+fn a_world_that_says_nothing_of_the_radar_shows_still_monsters() {
+    use dereth_primitives::era::{EraFeatures, EraId};
+    for era in EraId::ALL {
+        assert!(era.features().still_creatures_on_radar, "{era}");
+    }
+    assert!(EraFeatures::default().still_creatures_on_radar);
+    assert!(
+        crate::interaction::Interaction::new()
+            .era_features
+            .still_creatures_on_radar
+    );
+}
+
+/// Behaviour: fellowship.panel.an-early-world-shows-an-even-part-of-the-experience
+#[test]
+fn an_early_worlds_fellowship_panel_shows_an_even_part_of_the_experience() {
+    use dereth_rules::fellowship::{Fellow, Fellowship};
+    for (bonus, percent) in [(true, 75), (false, 50)] {
+        let mut hud = Hud::new();
+        assert!(hud.era.announced_features.set("fellowship_bonus", bonus));
+        let mut world = dereth_client_model::World::new();
+        world.fellowship = Some(Fellowship {
+            members: [1, 2].map(|id| (ObjectId(id), Fellow::default())).into(),
+            share_xp: true,
+            even_xp_split: true,
+            ..Fellowship::default()
+        });
+        let view = HudView {
+            hud: &hud,
+            world: &world,
+        };
+        let shares: Vec<i32> = view
+            .fellowship()
+            .expect("a fellowship")
+            .members
+            .iter()
+            .map(|m| m.xp_percent)
+            .collect();
+        assert_eq!(shares, [percent, percent]);
+    }
 }

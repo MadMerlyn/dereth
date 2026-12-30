@@ -314,7 +314,7 @@ pub fn distance_2d_squared(a: &PPosition, p: &PPosition) -> f32 {
 }
 
 /// Collision geometry for a setup id: a test's synthetic setup, else the dat's.
-fn setup_geometry(w: &World, data_did: u32) -> Option<Arc<SetupGeometry>> {
+pub(crate) fn setup_geometry(w: &World, data_did: u32) -> Option<Arc<SetupGeometry>> {
     if let Some(g) = w.phys_ext.synthetic_setups.get(&data_did) {
         return Some(Arc::clone(g));
     }
@@ -781,6 +781,22 @@ pub fn get_velocity(w: &World, h: PhysHandle) -> Vector3 {
         .map_or(Vector3::ZERO, |o| vector3_of_data(o.cached_velocity))
 }
 
+/// Not ACE's (V-shots-lead-along-the-ground): the velocity a shot leads the body by. On the ground
+/// that is the body's own across, and up or down as the ground it stands on slopes: a body that has
+/// just been lifted onto a step rose its height within one physics step, and led by that (ACE's
+/// `CachedVelocity` as it stands) a shot goes over its head. In the air it is the cached velocity.
+#[must_use]
+pub fn velocity_to_lead(o: &dereth_physics::PhysicsObj) -> Vector3 {
+    let v = o.cached_velocity;
+    let n = o.contact_plane.normal;
+    let up = if o.transient_state.in_contact() && n.z >= dereth_physics::globals::FLOOR_Z {
+        -(n.x * v.x + n.y * v.y) / n.z
+    } else {
+        v.z
+    };
+    Vector3::new(v.x, v.y, up)
+}
+
 /// `(PhysicsObj.TransientState & TransientStateFlags.OnWalkable) != 0` (a field read).
 #[must_use]
 pub fn on_walkable(w: &World, h: PhysHandle) -> bool {
@@ -870,13 +886,18 @@ pub fn set_ethereal(w: &mut World, h: PhysHandle, ethereal: bool, send_event: bo
 /// landblock while entering the world, the entry is discarded (ACE's custom check).
 // ACE: PhysicsObj.enter_world
 pub fn enter_world(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
-    prepare_mover(w, h);
+    let forced = ext(w, h).is_some_and(|e| e.weenie_obj.is_storage || e.weenie_obj.is_corpse);
+    enter_world_by(w, h, pos, forced)
+}
+
+/// [`enter_world`], put into its cell at `pos` as it is when `forced`, whatever stands there.
+fn enter_world_by(w: &mut World, h: PhysHandle, pos: &PPosition, forced: bool) -> bool {
+    prepare_mover_to(w, h, pos.cell);
     let Some(e) = ext_mut(w, h) else { return false };
     if !e.has_part_array {
         return false;
     }
     e.entering_world = true;
-    let storage_or_corpse = e.weenie_obj.is_storage || e.weenie_obj.is_corpse;
 
     // enter_world(bool slide): `UpdateTime = PhysicsTimer.CurrentTime`
     let now = physics_timer_current_time(w);
@@ -884,7 +905,7 @@ pub fn enter_world(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
         o.update_time = now;
     }
 
-    let mut success = if storage_or_corpse {
+    let mut success = if forced {
         // SetPosition: `if (WeenieObj.IsStorage || WeenieObj.IsCorpse) return ForceIntoCell(...)`
         w.physics.force_into_cell(h, pos);
         let placed = w.physics.get(h).is_some_and(|o| o.cell.is_some());
@@ -1013,24 +1034,64 @@ pub fn enter_world_as_recorded(w: &mut World, h: PhysHandle, pos: &PPosition) ->
     }
     if !now(w).is_some_and(|p| at(&p, &target)) {
         w.physics.force_into_cell(h, &target);
-        // It rests there as on a level floor at its feet: the contact it has is the one of a
-        // placement somewhere else, against which gravity would take it off the spot.
-        if let Some(o) = w.physics.get_mut(h) {
-            o.contact_plane = dereth_primitives::shape::Plane {
-                normal: Vec3::new(0.0, 0.0, 1.0),
-                d: -target.frame.origin.z,
-            };
-            o.contact_plane_cell_id = target.cell;
-            o.transient_state.set_contact(true);
-            o.transient_state.set_on_walkable_bit(true);
-            o.transient_state.set_sliding(false);
-            o.velocity_vector = Vec3::ZERO;
-            o.calc_acceleration();
-        }
+        rest_at(w, h, &target);
         sync_cell(w, h);
         process_notices(w);
     }
     now(w).is_some_and(|p| at(&p, &target))
+}
+
+/// The body put at `target` rests there as on a level floor at its feet: the contact it has is
+/// the one of a placement somewhere else, or none, against which gravity would take it off the
+/// spot.
+fn rest_at(w: &mut World, h: PhysHandle, target: &PPosition) {
+    if let Some(o) = w.physics.get_mut(h) {
+        o.contact_plane = dereth_primitives::shape::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: -target.frame.origin.z,
+        };
+        o.contact_plane_cell_id = target.cell;
+        o.transient_state.set_contact(true);
+        o.transient_state.set_on_walkable_bit(true);
+        o.transient_state.set_sliding(false);
+        o.velocity_vector = Vec3::ZERO;
+        o.calc_acceleration();
+    }
+}
+
+/// [`enter_world`] for a hot spot of the world database that [`enter_world_as_recorded`] found no
+/// room for: it stands where it is recorded, in the room that holds the spot. It hurts what comes
+/// within its reach, so it needs no free room of its own.
+// DIVERGE (V-hotspot-stands-as-recorded): ACE doesn't create a hot spot whose sphere is partly in
+// the floor or a wall with no free room near.
+pub fn enter_world_at_its_record(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
+    let target = w
+        .physics
+        .adjust_position(pos, Vec3::ZERO)
+        .map_or(*pos, |(p, _)| p);
+    w.physics.leave_cell(h);
+    w.physics.remove_shadows_from_cells(h);
+    if !enter_world_by(w, h, &target, true) {
+        return false;
+    }
+    rest_at(w, h, &target);
+    true
+}
+
+/// How far above its spot a creature that found no room on it is tried again: as far as a
+/// scattered one's tries start above theirs.
+const ABOVE_ITS_SPOT: f32 = 0.05;
+
+/// [`enter_world`] for a creature that found no room at `pos`: placed a little above it, it comes
+/// down onto what is under it. A recorded spot is where retail's creature had come to rest, and
+/// one resting beside a ramp or on uneven ground can touch it there, which refuses the placement.
+// DIVERGE (V-creature-settles-on-its-spot): ACE doesn't create a creature its spot has no room for.
+pub fn enter_world_from_above(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
+    let mut above = *pos;
+    above.frame.origin.z += ABOVE_ITS_SPOT;
+    w.physics.leave_cell(h);
+    w.physics.remove_shadows_from_cells(h);
+    enter_world(w, h, &above)
 }
 
 /// Not ACE (V534): whether a body not yet in the world, placed at `pos` as entering the world
@@ -1249,10 +1310,58 @@ fn landblock_env_cells(w: &World, landblock: LandblockId) -> Vec<CellId> {
 /// change and routing its collisions.
 // ACE: PhysicsObj.SetPosition
 pub fn set_position(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
-    prepare_mover(w, h);
+    prepare_mover_to(w, h, pos.cell);
     let ok = w.physics.set_position(h, pos);
     after_physics(w, h);
     ok
+}
+
+/// Not ACE's (V-arrival-finds-room): where [`set_position`] would put the body for `pos`, without
+/// moving it: `pos` itself where there is room, else the nearest free place the placement finds
+/// around it, up to 4 m away. `None` where it finds none, or no cell.
+pub fn place_for(w: &mut World, h: PhysHandle, pos: &PPosition) -> Option<PPosition> {
+    prepare_mover_to(w, h, pos.cell);
+    let t = w.physics.placement_transition(h, pos)?;
+    let cell = t.sphere_path.curr_cell?;
+    Some(PPosition::new(cell, t.sphere_path.curr_pos.frame))
+}
+
+/// [`place_for`] for `wo`, which has no body yet: where the body it enters the world with would
+/// stand. One like it is made for the question and taken away again.
+pub fn place_for_newcomer(w: &mut World, wo: ObjectGuid, pos: &PPosition) -> Option<PPosition> {
+    let state = crate::world_objects::world_object_networking::get_physics_state_or_default(w, wo);
+    let (setup, scale) = {
+        let o = w.objects.get(wo)?;
+        (o.setup_table_id(), o.obj_scale().unwrap_or(1.0))
+    };
+    let h = make_object(w, setup, wo.full(), true);
+    let record = WeenieObject::new(w, wo);
+    set_weenie_obj(w, h, record);
+    set_scale_static(w, h, scale);
+    set_state(w, h, state);
+    let place = place_for(w, h, pos);
+    w.physics.destroy(h);
+    w.phys_ext.objs.remove(&h);
+    place
+}
+
+/// Not ACE's (V-arrival-finds-room): puts the body at `pos` as it is, whatever stands there: a
+/// teleport to a spot with no room around it.
+pub fn stand_at(w: &mut World, h: PhysHandle, pos: &PPosition) {
+    let target = w
+        .physics
+        .adjust_position(pos, Vec3::ZERO)
+        .map_or(*pos, |(p, _)| p);
+    w.physics.force_into_cell(h, &target);
+    // no footing: it is found where the body next comes to a free place
+    if let Some(o) = w.physics.get_mut(h) {
+        o.transient_state.set_contact(false);
+        o.transient_state.set_on_walkable_bit(false);
+        o.transient_state.set_sliding(false);
+        o.velocity_vector = Vec3::ZERO;
+        o.calc_acceleration();
+    }
+    after_physics(w, h);
 }
 
 /// Completely removes a body from the server: its cell and landblock lists, its collisions, every
@@ -1460,6 +1569,118 @@ pub fn transition(
     // the house barriers' answers for this mover (the transition runs the entry check)
     prepare_mover(w, h);
     w.physics.transition(h, from, to, admin_move)
+}
+
+/// Not ACE's (V550): the creatures whose shapes the body reaches into where it stands. A body only
+/// gets inside one by being put there (a teleport's destination beside it): no step or sweep ends
+/// inside.
+#[must_use]
+pub fn creatures_stood_in(w: &World, h: PhysHandle) -> Vec<PhysHandle> {
+    let Some(body) = w.physics.get(h) else {
+        return Vec::new();
+    };
+    let ctx = w.physics.transition_ctx(None);
+    let mut inside = Vec::new();
+    for shadow in &body.shadow_objects {
+        let Some(cell) = ctx.cells.get(&shadow.cell_id.0) else {
+            continue;
+        };
+        for &other in &cell.shadow_object_list {
+            if other != h
+                && !inside.contains(&other)
+                && server_record(w, other).is_some_and(|e| e.weenie_obj.is_creature)
+                && w.physics.overlaps(h, other)
+            {
+                inside.push(other);
+            }
+        }
+    }
+    inside
+}
+
+/// Not ACE's (V550): lets every body pass through `bodies` until [`restore_states`] is given the
+/// states this answers.
+#[must_use]
+pub fn let_through(
+    w: &mut World,
+    bodies: &[PhysHandle],
+) -> Vec<(PhysHandle, dereth_physics::PhysicsState)> {
+    bodies
+        .iter()
+        .filter_map(|&b| {
+            let o = w.physics.get_mut(b)?;
+            let solid = o.state;
+            o.state.set_ethereal_bit(true);
+            o.state.set_ignores_collisions(true);
+            Some((b, solid))
+        })
+        .collect()
+}
+
+/// Not ACE's (V550): gives the bodies [`let_through`] opened their states back.
+pub fn restore_states(w: &mut World, states: &[(PhysHandle, dereth_physics::PhysicsState)]) {
+    for &(b, state) in states {
+        if let Some(o) = w.physics.get_mut(b) {
+            o.state = state;
+        }
+    }
+}
+
+/// Not ACE's (V550): what the body stands on, which its next transition starts from.
+#[derive(Clone, Copy, Debug)]
+pub struct Footing {
+    transient_state: dereth_physics::TransientState,
+    contact_plane: dereth_primitives::shape::Plane,
+    contact_plane_cell_id: dereth_primitives::CellId,
+    sliding_normal: Vec3,
+}
+
+/// Not ACE's (V550): the body's footing, for [`set_footing`] to give back after a sweep.
+#[must_use]
+pub fn footing(w: &World, h: PhysHandle) -> Option<Footing> {
+    w.physics.get(h).map(|o| Footing {
+        transient_state: o.transient_state,
+        contact_plane: o.contact_plane,
+        contact_plane_cell_id: o.contact_plane_cell_id,
+        sliding_normal: o.sliding_normal,
+    })
+}
+
+/// Not ACE's (V550): gives the body the footing [`footing`] answered.
+pub fn set_footing(w: &mut World, h: PhysHandle, footing: &Footing) {
+    if let Some(o) = w.physics.get_mut(h) {
+        o.transient_state = footing.transient_state;
+        o.contact_plane = footing.contact_plane;
+        o.contact_plane_cell_id = footing.contact_plane_cell_id;
+        o.sliding_normal = footing.sliding_normal;
+    }
+}
+
+/// Not ACE's (V550): the body's next transition starts as from a level floor at `at`.
+pub fn stand_level(w: &mut World, h: PhysHandle, at: &PPosition) {
+    if let Some(o) = w.physics.get_mut(h) {
+        o.contact_plane = dereth_primitives::shape::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: -at.frame.origin.z,
+        };
+        o.contact_plane_cell_id = at.cell;
+        o.transient_state.set_contact(true);
+        o.transient_state.set_on_walkable_bit(true);
+    }
+}
+
+/// Not ACE's (V550): the body's next transition starts from what `t`, which isn't committed, left
+/// it standing on.
+pub fn stand_as_left(w: &mut World, h: PhysHandle, t: &dereth_physics::Transition) {
+    let ci = &t.collision_info;
+    if let Some(o) = w.physics.get_mut(h) {
+        o.contact_plane = ci.contact_plane;
+        o.contact_plane_cell_id = ci.contact_plane_cell_id;
+        o.transient_state.set_contact(ci.contact_plane_valid);
+        o.transient_state.set_on_walkable_bit(
+            ci.contact_plane_valid && ci.contact_plane.normal.z >= dereth_physics::globals::FLOOR_Z,
+        );
+    }
 }
 
 /// Commits a finished transition of the body (the shared crate's commit, A13: frame and cell,
@@ -1796,7 +2017,7 @@ pub fn handle_visible_obj(w: &mut World, h: PhysHandle, obj: PhysHandle) -> bool
         // (`enter_create_set`).
         object_maint::enter_create_set(w, h, obj)
     } else {
-        object_maint::leave_create_set(w, h, obj);
+        object_maint::move_out_of_create_set(w, h, obj);
 
         false
     }
@@ -2197,6 +2418,14 @@ impl dereth_physics::transition::EntryRestrictionHost for BarrierAnswers {
 /// changes an answer, so each is the one ACE would get.
 // ACE: ObjCell.check_entry_restrictions
 pub fn prepare_mover(w: &mut World, h: PhysHandle) {
+    let at = w.physics.get(h).map_or(0, |o| o.position.cell.0);
+    prepare_mover_to(w, h, CellId(at));
+}
+
+/// [`prepare_mover`] for a body about to be placed in `to`, which may be anywhere: the answers are
+/// those of the barriers around there and around where it is now.
+// DIVERGE (V180): ACE asks at the cell being entered, wherever the body came from.
+fn prepare_mover_to(w: &mut World, h: PhysHandle, to: CellId) {
     if !is_player(w, h) {
         return;
     }
@@ -2211,15 +2440,25 @@ pub fn prepare_mover(w: &mut World, h: PhysHandle) {
     let Some((cell, mover_id)) = w.physics.get(h).map(|o| (o.position.cell.0, o.id)) else {
         return;
     };
-    let barriers: Vec<u32> = w
+    let barriers: Vec<(u16, u32)> = w
         .phys_ext
         .restriction_objs
         .iter()
-        .filter(|(&lb, _)| get_block_dist(u32::from(lb) << 16, cell) <= 1)
-        .flat_map(|(_, objs)| objs.iter().copied())
+        .filter(|(&lb, _)| {
+            let lb = u32::from(lb) << 16;
+            get_block_dist(lb, cell) <= 1 || get_block_dist(lb, to.0) <= 1
+        })
+        .flat_map(|(&lb, objs)| objs.iter().map(move |&obj| (lb, obj)))
         .collect();
     let mut answers = BTreeMap::new();
-    for id in barriers {
+    for (lb, id) in barriers {
+        // DIVERGE (V-house-before-its-visitors): on a landblock just loaded the house is still to
+        // come, and comes now. ACE makes it at the landblock's next tick, but asks nothing of the
+        // cell a body is placed in.
+        if server_object_manager::get_object_a(w, id).is_none() {
+            let block = empyrean_entity::LandblockId::new((u32::from(lb) << 16) | 0xFFFF);
+            crate::entity::landblock::put_objects_in_now(w, block);
+        }
         // `var restrictionObj = ServerObjectManager.GetObjectA(RestrictionObj);` (a missing one
         // collides: no answer, which the host reads as closed)
         let Some(barrier) = server_object_manager::get_object_a(w, id) else {

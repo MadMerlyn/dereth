@@ -651,6 +651,7 @@ impl Call<'_, '_> {
                     .chain(held.keys().copied().map(ObjectId))
                     .collect()
             });
+        let hidden = f.world.hidden_by_choice();
         let ids = f
             .world
             .tables
@@ -687,8 +688,9 @@ impl Call<'_, '_> {
                     })
             })
             .filter(|(k, _)| Some(*k) != player || monster.is_none())
-            // What is out of the world is not drawn, and is not found until it stands in it again.
-            .filter(|(k, _)| !f.places.out_of_world(*k))
+            // What is out of the world, or what the player chose not to see, is not drawn, and is
+            // not found until it stands in it, or is shown, again.
+            .filter(|(k, _)| !f.places.out_of_world(*k) && !hidden.contains(*k))
             .filter(|(k, _)| parity.as_ref().is_none_or(|p| p.contains(k)))
             .map(|(k, _)| k);
         Ok(found_objects(
@@ -1259,6 +1261,10 @@ impl Call<'_, '_> {
         };
         let interactive = self.slot.activation_until >= frame.local_time;
         let me = self.slot.manifest.id.to_string();
+        let notice = match args.get("notice") {
+            Value::Nil => None,
+            v => Some(v.as_str().ok_or_else(|| bad("notice is text"))?),
+        };
         let action: &'static str = match name {
             "session.select_character" => "session.select_character",
             "session.logout" => "session.logout",
@@ -1275,6 +1281,17 @@ impl Call<'_, '_> {
         let id = self.shared.actions.allocate();
         if let Some(s) = self.shared.session.request(&me, id, name, args, frame)? {
             self.shared.actions.settle_later(s);
+        }
+        // A host with no character screen of its own logs out without it.
+        if let Some(text) = notice.filter(|_| {
+            action == "session.logout"
+                && self
+                    .config
+                    .capabilities
+                    .contains(&HostCapability::SessionNotice)
+        }) {
+            let plugin = crate::told_name(&self.slot.manifest);
+            self.shared.session.set_notice(plugin, text);
         }
         Ok(Value::Int(id))
     }
@@ -2343,10 +2360,9 @@ impl HostCalls for Call<'_, '_> {
                 });
                 // What the client lets the player spend, by its own rule: the purse in pyreals, else the
                 // vendor's count of its currency less what was bought there since its list came.
-                #[allow(clippy::cast_possible_wrap)]
                 let money = match model.trade_currency() {
                     None => model.total_value,
-                    Some(_) => (profile.trade_num as i32).saturating_sub(model.last_sale),
+                    Some(_) => model.trade_left(),
                 };
                 let name = shop
                     .vendor

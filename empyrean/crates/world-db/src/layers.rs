@@ -18,6 +18,7 @@
 //! | `[[rules]]`, the world's own rules (`empyrean_common::world_rules`) | `rules` |
 //! | `[[loot_mutation]]`, a world's own mutation script (`empyrean_content::loot_pools`) | `loot-mutation <name>` (`loot-mutation casters.caster.txt`); its text one field |
 //! | `[[loot_spells]]`, `[[loot_cantrips]]`, a world's own spell selections and cantrips (`empyrean_content::loot_pools`) | `loot-spells <code>` (`loot-spells 6`), `loot-cantrips <kind>` (`loot-cantrips melee`); its families one list |
+//! | `[[loot_heritage]]`, how often a kind of magic loot is for one heritage (`empyrean_content::loot_pools`) | `loot-heritage <kind>` (`loot-heritage weapon`); the heritages it draws from one list, the classes with one of their own another |
 //! | `[[loot_pool]]`, `[[loot_mix]]`, a world's own loot pools and kind mixes (`empyrean_content::loot_pools`) | `loot-pool <tier> <kind>` (`loot-pool 3 weapon`), `loot-mix <number> <group>` (`loot-mix 2601 magicitem`), the name in lower case; its entries one list |
 //!
 //! A weenie's property tables (`int`, `did`, `skill`, ..., `spell_book`, `book`) merge by key, so a
@@ -33,7 +34,9 @@ use std::path::Path;
 use dereth_pack::conflict::{Item, Override};
 use dereth_pack::fold::{fold, fold_each, resolve, Folded, Input, Merge, Resolved, Snapshot};
 pub use dereth_pack::fold::{Finding, Severity};
-use dereth_pack::lineage::{Ack, Features, Migrate, MigrateTo, Restore, BASE};
+use dereth_pack::lineage::{
+    Ack, Features, Migrate, MigrateTo, Restore, RestoreFile, RestoreStep, BASE,
+};
 use dereth_pack::pack::PackHeader;
 use dereth_pack::provenance::{Provenance, Source};
 use dereth_pack::records::{self, Kinds, RowKinds};
@@ -41,11 +44,14 @@ use dereth_pack::Loc;
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::era::{EraFeatures, EraId};
 use empyrean_common::world_rules::WorldRules;
+use empyrean_content::models::world::{Event, Quest};
+use empyrean_content::server_marks::{RememberedEvent, ServerQuest};
 use empyrean_content::WorldContent;
 use toml::{Table, Value};
 
 use crate::files::{rows_only, PACK};
 use crate::kinds;
+use crate::month::{join, side_by_side};
 use crate::value::{id_of, R};
 use crate::world::Ac1World;
 
@@ -148,7 +154,7 @@ pub fn item_form(text: &str) -> Option<String> {
             [name] => Some(format!("{head} {}", name.to_lowercase())),
             _ => None,
         },
-        "loot-cantrips" => match words.as_slice() {
+        "loot-cantrips" | "loot-heritage" => match words.as_slice() {
             [kind] => Some(format!("{head} {}", kind.to_lowercase())),
             _ => None,
         },
@@ -161,9 +167,21 @@ pub fn item_form(text: &str) -> Option<String> {
     }
 }
 
-/// The rules row's tables a layer sets one key of: each system, each formula setting and each
-/// property is a field of its own.
-const RULES_MAPS: &[&str] = &["features", "formulas", "properties"];
+/// The rules row's tables a layer sets one key of: each system, each formula setting, each
+/// property and each tier of rares is a field of its own.
+const RULES_MAPS: &[&str] = &["features", "formulas", "properties", "rares"];
+
+/// The fields of a kind of row that fold key by key; the schema calls each a map or a table
+/// ([`crate::schema`]), for whoever folds the rows by it.
+#[must_use]
+pub fn maps_of(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "weenie" => WEENIE_MAPS,
+        "rules" => RULES_MAPS,
+        "loot_policy" => &["pools", "tiers"],
+        _ => &[],
+    }
+}
 
 impl RowKinds for Ac1Rows {
     fn item(&self, kind: &str, t: &Table) -> Result<Item, String> {
@@ -264,6 +282,7 @@ impl RowKinds for Ac1Rows {
             "loot_spells" => Item::new(format!("loot-spells {}", n("code")?)),
             "loot_cantrips" => Item::new(format!("loot-cantrips {}", text_of(t, "kind")?)),
             "loot_mutation" => Item::new(format!("loot-mutation {}", text_of(t, "script")?)),
+            "loot_heritage" => Item::new(format!("loot-heritage {}", text_of(t, "kind")?)),
             "rules" => Item::new("rules"),
             "version" => Item::new("version"),
             other => return Err(format!("no kind of row is called {other}")),
@@ -271,8 +290,7 @@ impl RowKinds for Ac1Rows {
     }
 
     fn is_map(&self, kind: &str, field: &str) -> bool {
-        (kind == "weenie" && WEENIE_MAPS.contains(&field))
-            || (kind == "rules" && RULES_MAPS.contains(&field))
+        maps_of(kind).contains(&field)
     }
 
     fn removal(&self, text: &str) -> Result<String, String> {
@@ -410,114 +428,146 @@ pub fn content_of(
     era: EraId,
     stamp: DotNetDateTime,
 ) -> R<WorldContent> {
-    let mut c = WorldContent {
+    let empty = || WorldContent {
         era,
         ..WorldContent::default()
     };
-    // One item at a time, its table dropped once it is read: never every table of the world at once.
-    let mut one = |item: &str, kind: &str, table: &Table| -> R<()> {
-        let err = |e: String| format!("{item}: {e}");
-        match kind {
-            "weenie" => c.weenies.push(kinds::weenie_of(table, stamp).map_err(err)?),
-            "placement" => c
-                .landblock_instances
-                .push(kinds::placement_of(table, stamp).map_err(err)?),
-            "encounter" => c
-                .encounters
-                .push(kinds::encounter_of(table, stamp).map_err(err)?),
-            "cook_book" => c
-                .cook_books
-                .push(kinds::cook_book_of(table, stamp).map_err(err)?),
-            "recipe" => c.recipes.push(kinds::recipe_of(table, stamp).map_err(err)?),
-            "recipe_vital" => {
-                let (k, mut v) = kinds::keyed_of::<
-                    empyrean_content::models::world::RecipeVitalRequirement,
-                >(table, "recipe", stamp)
-                .map_err(err)?;
-                v.id = k;
-                c.recipe_vital_requirements.push(v);
-            }
-            "spell" => {
-                let (k, mut v) =
-                    kinds::keyed_of::<empyrean_content::models::world::Spell>(table, "id", stamp)
-                        .map_err(err)?;
-                v.id = k;
-                c.spells.push(v);
-            }
-            "quest" => c
-                .quests
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "event" => c
-                .events
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "poi" => c
-                .points_of_interest
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "house_portal" => c
-                .house_portals
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "treasure_death" => {
-                let (k, mut v) = kinds::keyed_of::<empyrean_content::models::world::TreasureDeath>(
-                    table, "type", stamp,
-                )
-                .map_err(err)?;
-                v.treasure_type = k;
-                c.treasure_death.push(v);
-            }
-            "grouped_treasure" => c
-                .grouped_treasure
-                .push(kinds::grouped_treasure_of(table).map_err(err)?),
-            "treasure_wielded" => c
-                .treasure_wielded
-                .extend(kinds::wielded_of(table, stamp).map_err(err)?),
-            "treasure_gem_count" => c
-                .treasure_gem_count
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "treasure_material_base" => c
-                .treasure_material_base
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "treasure_material_color" => c
-                .treasure_material_color
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            "treasure_material_groups" => c
-                .treasure_material_groups
-                .extend(kinds::material_groups_of(table, stamp).map_err(err)?),
-            "loot_policy" => c
-                .loot_policies
-                .push(kinds::loot_policy_of(table).map_err(err)?),
-            "loot_pool" => c.loot_pools.push(kinds::loot_pool_of(table).map_err(err)?),
-            "loot_mix" => c.loot_mixes.push(kinds::loot_mix_of(table).map_err(err)?),
-            "loot_spells" => c
-                .loot_spells
-                .push(kinds::loot_spells_of(table).map_err(err)?),
-            "loot_cantrips" => c
-                .loot_cantrips
-                .push(kinds::loot_cantrips_of(table).map_err(err)?),
-            "loot_mutation" => c
-                .loot_mutations
-                .push(kinds::loot_mutation_of(table).map_err(err)?),
-            "rules" => c.rules = Some(kinds::rules_of(table).map_err(err)?),
-            // The world builder's: checked, and not served.
-            "name_table" => kinds::name_table_of(table).map_err(err)?,
-            "version" => c
-                .versions
-                .push(kinds::Fields::take(table, stamp).map_err(err)?),
-            other => return Err(format!("{item}: no kind of row is called {other}")),
-        }
-        Ok(())
-    };
-    let mut first: Option<String> = None;
-    records::each_table(&Ac1Rows, world, kinds, |e, kind, table| {
-        if first.is_none() {
-            if let Err(why) = one(&e.item.name, kind, &table) {
-                first = Some(why);
+    // No item's row reads another's, so a few thousand at a time are read side by side and joined
+    // in their order. Each table is dropped once it is read: never every table of the world at once.
+    let items: Vec<_> = world.iter_by_name().collect();
+    let pieces: Vec<_> = items.chunks(ROWS_AT_ONCE).collect();
+    let mut c = empty();
+    for piece in side_by_side(&pieces, |piece| {
+        let mut c = empty();
+        for e in *piece {
+            if let Some((kind, table)) = records::table_of(&Ac1Rows, e, kinds) {
+                row_into(&mut c, &e.item.name, kind, &table, stamp)?;
             }
         }
-    });
-    match first {
-        Some(why) => Err(why),
-        None => Ok(c),
+        Ok::<_, String>(c)
+    }) {
+        join(&mut c, piece?);
     }
+    Ok(c)
+}
+
+/// How many items one thread reads before it takes the next: enough that the threads seldom meet,
+/// few enough that none is left with a long piece at the end.
+pub(crate) const ROWS_AT_ONCE: usize = 4096;
+
+/// The row `table` of the item `item`, of a kind called `kind`, put with what `c` has.
+///
+/// # Errors
+/// A kind there isn't, and a table that doesn't read as its kind.
+pub(crate) fn row_into(
+    c: &mut WorldContent,
+    item: &str,
+    kind: &str,
+    table: &Table,
+    stamp: DotNetDateTime,
+) -> R<()> {
+    let err = |e: String| format!("{item}: {e}");
+    match kind {
+        "weenie" => c.weenies.push(kinds::weenie_of(table, stamp).map_err(err)?),
+        "placement" => c
+            .landblock_instances
+            .push(kinds::placement_of(table, stamp).map_err(err)?),
+        "encounter" => c
+            .encounters
+            .push(kinds::encounter_of(table, stamp).map_err(err)?),
+        "cook_book" => c
+            .cook_books
+            .push(kinds::cook_book_of(table, stamp).map_err(err)?),
+        "recipe" => c.recipes.push(kinds::recipe_of(table, stamp).map_err(err)?),
+        "recipe_vital" => {
+            let (k, mut v) = kinds::keyed_of::<
+                empyrean_content::models::world::RecipeVitalRequirement,
+            >(table, "recipe", stamp)
+            .map_err(err)?;
+            v.id = k;
+            c.recipe_vital_requirements.push(v);
+        }
+        "spell" => {
+            let (k, mut v) =
+                kinds::keyed_of::<empyrean_content::models::world::Spell>(table, "id", stamp)
+                    .map_err(err)?;
+            v.id = k;
+            c.spells.push(v);
+        }
+        "quest" => {
+            let mark = kinds::mark_of(table, "server", ServerQuest::NAMES).map_err(err)?;
+            let quest: Quest = kinds::Fields::take(table, stamp).map_err(err)?;
+            if let Some(mark) = mark {
+                c.marks.quests.insert(quest.name.to_lowercase(), mark);
+            }
+            c.quests.push(quest);
+        }
+        "event" => {
+            let mark = kinds::mark_of(table, "remembered", RememberedEvent::NAMES).map_err(err)?;
+            let event: Event = kinds::Fields::take(table, stamp).map_err(err)?;
+            if let Some(mark) = mark {
+                c.marks.events.insert(event.name.to_lowercase(), mark);
+            }
+            c.events.push(event);
+        }
+        "poi" => c
+            .points_of_interest
+            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        "house_portal" => c
+            .house_portals
+            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        "treasure_death" => {
+            let (k, mut v) = kinds::keyed_of::<empyrean_content::models::world::TreasureDeath>(
+                table, "type", stamp,
+            )
+            .map_err(err)?;
+            v.treasure_type = k;
+            c.treasure_death.push(v);
+        }
+        "grouped_treasure" => c
+            .grouped_treasure
+            .push(kinds::grouped_treasure_of(table).map_err(err)?),
+        "treasure_wielded" => c
+            .treasure_wielded
+            .extend(kinds::wielded_of(table, stamp).map_err(err)?),
+        "treasure_gem_count" => c
+            .treasure_gem_count
+            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        "treasure_material_base" => c
+            .treasure_material_base
+            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        "treasure_material_color" => c
+            .treasure_material_color
+            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        "treasure_material_groups" => c
+            .treasure_material_groups
+            .extend(kinds::material_groups_of(table, stamp).map_err(err)?),
+        "loot_policy" => c
+            .loot_policies
+            .push(kinds::loot_policy_of(table).map_err(err)?),
+        "loot_pool" => c.loot_pools.push(kinds::loot_pool_of(table).map_err(err)?),
+        "loot_mix" => c.loot_mixes.push(kinds::loot_mix_of(table).map_err(err)?),
+        "loot_spells" => c
+            .loot_spells
+            .push(kinds::loot_spells_of(table).map_err(err)?),
+        "loot_cantrips" => c
+            .loot_cantrips
+            .push(kinds::loot_cantrips_of(table).map_err(err)?),
+        "loot_mutation" => c
+            .loot_mutations
+            .push(kinds::loot_mutation_of(table).map_err(err)?),
+        "loot_heritage" => c
+            .loot_heritages
+            .push(kinds::loot_heritage_of(table).map_err(err)?),
+        "rules" => c.rules = Some(kinds::rules_of(table).map_err(err)?),
+        // The world builder's: checked, and not served.
+        "name_table" => kinds::name_table_of(table).map_err(err)?,
+        "version" => c
+            .versions
+            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        other => return Err(format!("{item}: no kind of row is called {other}")),
+    }
+    Ok(())
 }
 
 /// A world of layers: its base, a whole known world, then each patch in order.
@@ -529,6 +579,11 @@ pub struct Layers {
     pub base_packs: Vec<(String, BTreeMap<String, String>)>,
     pub base_overrides: Vec<Override>,
     pub patches: Vec<PatchLayer>,
+    /// Feature dates beyond the last requested layer. A system switched on later
+    /// can be absent in a layer whose era would otherwise supply it.
+    pub later_features: Vec<(String, Features)>,
+    /// Whether the world has layers beyond these, left out.
+    pub cut: bool,
     /// The classes a weenie the base doesn't have may take, inclusive: the world's own. A weenie
     /// another world's row brings (`from = "source"`) keeps its source's class.
     pub authored_classes: Option<(u32, u32)>,
@@ -572,8 +627,16 @@ pub struct PatchLayer {
 /// A layer's restore as a check was given it ([`Folding::with_restored`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Restored {
-    /// Built: the overlay folder it lies in, over the layer's files.
-    Built(std::path::PathBuf),
+    /// Built, over the layer's files.
+    Built {
+        /// The overlay folder it lies in.
+        dir: std::path::PathBuf,
+        /// What the month's records named and lacked that the build filled, a line each: reports
+        /// of the layer.
+        filled: Vec<String>,
+        /// The rooms none of the restore's files holds, a line each: errors of the layer.
+        lacking: Vec<String>,
+    },
     /// Not built, and so its closure not checked; the line says why.
     NotChecked(String),
     /// Wrong as it is written (a capture the archive doesn't offer, of another file): an error of
@@ -619,7 +682,7 @@ pub fn key_fields(kind: &str) -> &'static [&'static str] {
         "loot_pool" => &["kind", "tier"],
         "loot_mix" => &["group", "selection"],
         "loot_spells" => &["code"],
-        "loot_cantrips" => &["kind"],
+        "loot_cantrips" | "loot_heritage" => &["kind"],
         "loot_mutation" => &["script"],
         _ => &[],
     }
@@ -727,6 +790,8 @@ pub struct Folding {
     kept: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     /// The data files a check looks a layer's records up in; none, and closure isn't checked.
     dats: Option<crate::closure::Dats>,
+    /// Whether the world has layers beyond these, so that what a later one does isn't known.
+    cut: bool,
 }
 
 /// What a check finds in one layer.
@@ -734,23 +799,24 @@ pub struct Folding {
 pub struct LayerCheck {
     pub id: String,
     /// What folding found in the layer: conflicts, stale removals, drift, no-ops, shadowed edits
-    /// (but a row's own key set again, [`key_fields`]).
+    /// (except a row's own key and a placement repeating its required cell).
     pub findings: Vec<Finding>,
     /// What the layer breaks: a reference the world below it didn't have and it has to nothing
-    /// ([`crate::refs`]), a weenie outside the world's own classes, a row that doesn't read as its
-    /// kind, its loot ([`crate::loot`]), a record it names that its data files lack
-    /// ([`crate::closure`]), a thing characters may hold that it removes with no word in its
-    /// `migrations.toml` of what it becomes, and an entry there for what the world doesn't have.
+    /// ([`crate::refs`]), a placed spawner with a spot in another landblock ([`crate::spots`]), a
+    /// weenie outside the world's own classes, a row that doesn't read as its kind, its loot
+    /// ([`crate::loot`]), a record it names that its data files lack ([`crate::closure`]), a thing
+    /// characters may hold that it removes with no word in its `migrations.toml` of what it
+    /// becomes, and an entry there for what the world doesn't have.
     pub problems: Vec<String>,
-    /// The references to nothing a snapshot brings (the base's, a checkpoint's), its loot's
-    /// half-made swap and the records its data files lack: its source's own, said once, where it
-    /// brings them.
+    /// The references to nothing a snapshot brings (the base's, a checkpoint's), its spawners with
+    /// spots in another landblock, its loot's half-made swap and the records its data files lack:
+    /// its source's own, said once, where it brings them.
     pub inherited: Vec<String>,
     /// What the layer finds but is no fault of its rows: the records it names that the layer's
     /// data files lack, named below where no data files were checked for them, or named only by
-    /// the destinations of portals nothing places; such a destination outside its room now; and,
-    /// while the layer isn't written, what its data files find and what it removes unmigrated,
-    /// that would be its errors.
+    /// the destinations of portals nothing places; such a destination outside its room now; ACE's
+    /// own spawners with spots in another landblock; and, while the layer isn't written, what its
+    /// data files find and what it removes unmigrated, that would be its errors.
     pub warnings: Vec<String>,
     /// What is worth saying but no fault: the swap to ACE's loot, the data files it couldn't
     /// look its records up in, and the rooms the world names that changed under it.
@@ -842,15 +908,61 @@ fn removed_unmigrated(below: &Holdings, at: &Holdings, migrations: &[Migrate]) -
         .collect()
 }
 
-/// What's wrong with a layer's `migrations.toml`: an entry for anything but a weenie or a spell,
-/// for one the world below doesn't have, or to one the world at the layer doesn't have.
-fn check_migrations(below: &Holdings, at: &Holdings, migrations: &[Migrate]) -> Vec<String> {
+/// Check each destination even when no portal or object names that room.
+fn check_moved_rooms(
+    files: &crate::closure::Checker,
+    changes: &[Migrate],
+    problems: &mut Vec<String>,
+) {
+    use empyrean_content::world_migrations::Held;
+    for m in changes {
+        let MigrateTo::Item(target) = &m.to else {
+            continue;
+        };
+        let Some(Held::Rooms(target)) = Held::parse(target) else {
+            continue;
+        };
+        if let Some(cell) = files.missing_room(target) {
+            problems.push(format!(
+                "migrations.toml line {}: {target} moves characters to a missing room {cell:08X}",
+                m.at.line
+            ));
+        }
+    }
+}
+
+/// Check a change of training, saved rooms or the items before and after this layer.
+/// At a checkpoint an item may also be a class of its source's (`own`) that the layer's packs give
+/// another number: a character from a world of the source's data holds it under the source's.
+fn check_migrations(
+    below: &Holdings,
+    at: &Holdings,
+    own: &BTreeSet<u32>,
+    migrations: &[Migrate],
+) -> Vec<String> {
+    use empyrean_content::world_migrations::Held;
     let mut out = Vec::new();
     for m in migrations {
         let line = m.at.line;
+        // The server's, not a character's (`crate::server_marks`).
+        if m.to == MigrateTo::Forgotten {
+            continue;
+        }
+        if let Some(held) =
+            Held::parse(&m.item).filter(|h| !matches!(h, Held::Weenie(_) | Held::Spell(_)))
+        {
+            let to = match &m.to {
+                MigrateTo::Item(target) => Held::parse(target),
+                MigrateTo::Removed { .. } | MigrateTo::Forgotten => None,
+            };
+            if let Err(e) = held.check_target(to) {
+                out.push(format!("migrations.toml line {line}: {held}: {e}"));
+            }
+            continue;
+        }
         if !(m.item.starts_with("weenie ") || m.item.starts_with("spell ")) {
             out.push(format!(
-                "migrations.toml line {line}: {}: only a weenie or a spell is migrated",
+                "migrations.toml line {line}: {}: expected a weenie, a spell, a skill change or rooms",
                 m.item
             ));
             continue;
@@ -863,7 +975,9 @@ fn check_migrations(below: &Holdings, at: &Holdings, migrations: &[Migrate]) -> 
                 ));
             }
         }
-        if !below.items.contains(&m.item) {
+        let of_the_source =
+            matches!(Held::parse(&m.item), Some(Held::Weenie(c)) if own.contains(&c));
+        if !below.items.contains(&m.item) && !of_the_source {
             out.push(format!(
                 "migrations.toml line {line}: {}: the world below the layer doesn't have it",
                 m.item
@@ -910,9 +1024,12 @@ impl Folding {
             restored: BTreeMap::new(),
             kept: Vec::new(),
             dats: None,
+            cut: layers.cut,
         };
         let mut switches = Vec::with_capacity(layers.patches.len());
-        for p in layers.patches {
+        // No patch's rows are read by another's.
+        let deltas = side_by_side(&layers.patches, |p| delta_of(&p.packs, &p.overrides));
+        for (p, delta) in layers.patches.into_iter().zip(deltas) {
             let iterations = p.iterations;
             let era = match (p.era, p.features.as_ref().and_then(|f| f.era.as_deref())) {
                 (Some(e), _) => Some(e),
@@ -925,8 +1042,7 @@ impl Folding {
             let migrations = p.migrations;
             let restore = p.restore;
             let written = p.written || p.checkpoint.is_some() || p.pending.is_some();
-            let (merge, k) =
-                delta_of(&p.packs, &p.overrides).map_err(|e| format!("{}: {e}", p.id))?;
+            let (merge, k) = delta.map_err(|e| format!("{}: {e}", p.id))?;
             if let Some(todo) = p.pending {
                 // Its snapshot is read when a fold comes to it.
                 f.push(
@@ -966,7 +1082,11 @@ impl Folding {
                 *f.eras.last_mut().expect("a layer was pushed") = e;
             }
         }
+        for (id, features) in layers.later_features {
+            switches.push((id, Some(features)));
+        }
         f.dated = dated_systems(era, &switches)?;
+        f.dated.truncate(f.ids.len());
         Ok(f)
     }
 
@@ -990,6 +1110,37 @@ impl Folding {
     pub fn with_dats(mut self, dats: crate::closure::Dats) -> Self {
         self.dats = Some(dats);
         self
+    }
+
+    /// When the last layer uses both base files unchanged, stage it as a restore
+    /// with no edits. Revising that pair sends the original records back to players
+    /// who still have the preceding month's changes. Check the result as an overlay.
+    pub fn restore_unchanged_pair(&mut self) {
+        let Some((slot, iterations)) = self.restores.last_mut().zip(self.iterations.last()) else {
+            return;
+        };
+        if slot.is_some() {
+            return;
+        }
+        let mut restore = Restore::default();
+        for name in ["portal", "cell"] {
+            let Some(&base) = iterations.get(name) else {
+                return;
+            };
+            restore.files.insert(
+                name.to_owned(),
+                RestoreFile {
+                    base,
+                    // Take every entry in the file, even if its own iteration
+                    // exceeds the iteration the file is known by.
+                    steps: vec![RestoreStep::UpTo {
+                        iteration: u32::MAX,
+                        held: Vec::new(),
+                    }],
+                },
+            );
+        }
+        *slot = Some(restore);
     }
 
     /// Each layer with a restore, by id, with its restore, lowest first.
@@ -1114,6 +1265,19 @@ impl Folding {
         (content, problems)
     }
 
+    /// The world at the last layer, its rows those in the folder `dir` ([`crate::month`]) and not
+    /// the layers' own, with the systems the layer has by date; its ids not yet numbered. Nothing
+    /// is checked.
+    ///
+    /// # Errors
+    /// As [`crate::month::read`], and a world without layers.
+    pub fn given(&self, dir: &std::path::Path) -> R<crate::month::Month> {
+        let era = self.eras.last().ok_or("the world has no layers")?;
+        let mut month = crate::month::read(dir, *era, self.stamp)?;
+        with_dated_systems(&mut month.content, self.dated.last());
+        Ok(month)
+    }
+
     /// The world at layer `n`, its ids not yet numbered; the layers are folded up to it, and
     /// spent.
     ///
@@ -1163,9 +1327,10 @@ impl Folding {
     }
 
     /// Every layer checked, in one fold that spends the layers: what folding found in it, what
-    /// the world at it names but doesn't have that the world below it had, its loot, and (given
-    /// data files, [`Folding::with_dats`]) the records it names that its files lack and the rooms
-    /// it names that changed under it ([`crate::closure`]). What a snapshot brings, at the base or
+    /// the world at it names but doesn't have that the world below it had, its placed spawners
+    /// with spots in another landblock ([`crate::spots`]), its loot, and (given data files,
+    /// [`Folding::with_dats`]) the records it names that its files lack and the rooms it names
+    /// that changed under it ([`crate::closure`]). What a snapshot brings, at the base or
     /// a checkpoint, is its source's ([`LayerCheck::inherited`]); a layer that changes nothing has
     /// the world below it, and is looked up in its own data files when it names them. What a
     /// layer's data files find is its error only once its rows are written; until then, a
@@ -1227,6 +1392,7 @@ impl Folding {
         mut each: Option<&mut dyn FnMut(usize, WorldContent)>,
     ) -> (Vec<LayerCheck>, Option<R<WorldContent>>) {
         let mut inputs = std::mem::take(&mut self.inputs);
+        let whole = !self.cut && upto + 1 >= inputs.len();
         inputs.truncate(upto + 1);
         let inputs = last_checkpoint(inputs);
         let snapshots: Vec<bool> = (0..inputs.len())
@@ -1264,6 +1430,8 @@ impl Folding {
         let mut loot_below: Option<crate::loot::Loot> = None;
         // What characters may hold of the world below, while it read.
         let mut held_below: Option<Holdings> = None;
+        // What the server itself counts and remembers, by the layers so far.
+        let mut marks = crate::server_marks::Watch::default();
         // The records the world names, for its data files; and what the files below said.
         let mut named: Option<crate::closure::Named> = None;
         let mut files = dats.map(crate::closure::Checker::new);
@@ -1282,9 +1450,14 @@ impl Folding {
                     o.problems.push(e.clone());
                 }
                 let its_migrations = migrations.get(n).map_or(&[][..], Vec::as_slice);
+                let its_classes = match read.classes.borrow().get(n) {
+                    Some(classes) if !its_migrations.is_empty() => classes.clone(),
+                    _ => BTreeSet::new(),
+                };
+                o.problems.extend(marks.forgets(its_migrations));
                 if !changes[n] {
                     if let Some(h) = &held_below {
-                        o.problems.extend(check_migrations(h, h, its_migrations));
+                        o.problems.extend(check_migrations(h, h, &its_classes, its_migrations));
                     }
                 }
                 if changes[n] {
@@ -1297,14 +1470,30 @@ impl Folding {
                             kept = Some(Err(e));
                         }
                         Ok(c) => {
-                            let dangling = crate::refs::dangling(&c);
-                            let new = dangling.iter().filter(|d| !below.contains(*d)).cloned();
+                            let (dangling, children) = crate::refs::for_layer(&c);
+                            let new = |d: &&String| !below.contains(*d);
                             if snapshots[n] {
-                                o.inherited.extend(new);
+                                o.inherited.extend(dangling.iter().chain(&children).filter(new).cloned());
                             } else {
-                                o.problems.extend(new);
+                                o.problems.extend(dangling.iter().filter(new).cloned());
+                                let missing = children.iter().filter(new);
+                                if layer_written {
+                                    o.problems.extend(missing.cloned());
+                                } else {
+                                    o.warnings.extend(missing.map(|e| {
+                                        format!("{e}; not an error until the layer is written")
+                                    }));
+                                }
                             }
-                            below = dangling.into_iter().collect();
+                            o.problems.extend(marks.world(n, &c));
+                            let spots = crate::spots::misplaced(&c);
+                            if snapshots[n] {
+                                o.inherited.extend(spots.errors.iter().chain(&spots.known).filter(new).cloned());
+                            } else {
+                                o.problems.extend(spots.errors.iter().filter(new).cloned());
+                                o.warnings.extend(spots.known.iter().filter(new).cloned());
+                            }
+                            below = dangling.into_iter().chain(children).chain(spots.errors).chain(spots.known).collect();
                             let loot = crate::loot::Loot::of(&c);
                             let l = crate::loot::check(loot_below.as_ref(), &loot, snapshots[n]);
                             o.problems.extend(l.errors);
@@ -1322,7 +1511,7 @@ impl Folding {
                                     }));
                                 }
                                 o.problems
-                                    .extend(check_migrations(h, &held, its_migrations));
+                                    .extend(check_migrations(h, &held, &its_classes, its_migrations));
                             }
                             held_below = Some(held);
                             if has_dats {
@@ -1341,6 +1530,9 @@ impl Folding {
                     }
                 }
                 if !(changes[n] || own_files(n)) {
+                    if let Some(files) = &files {
+                        check_moved_rooms(files, its_migrations, &mut o.problems);
+                    }
                     own[n] = o;
                     return;
                 }
@@ -1349,15 +1541,25 @@ impl Folding {
                     let its = iterations.get(n).unwrap_or(&empty);
                     let said = match restore {
                         _ if !restores_files(n) => files.layer(names, its, snapshots[n]),
-                        Some(Restored::Built(dir)) => {
-                            files.layer_restored(names, its, dir, snapshots[n])
+                        Some(Restored::Built {
+                            dir,
+                            filled,
+                            lacking,
+                        }) => {
+                            o.reports.extend(filled.iter().cloned());
+                            files.layer_restored(names, its, dir, snapshots[n]).map(|mut said| {
+                                said.errors.extend(lacking.iter().cloned());
+                                said
+                            })
                         }
                         Some(Restored::NotChecked(why)) => {
+                            files.not_checked(names);
                             o.reports.push(why.clone());
                             own[n] = o;
                             return;
                         }
                         Some(Restored::Wrong(_)) | None => {
+                            files.not_checked(names);
                             o.reports.push(
                                 "closure not checked: the layer's month is restored, and its restore wasn't built"
                                     .into(),
@@ -1368,6 +1570,7 @@ impl Folding {
                     };
                     match said {
                         Ok(said) => {
+                            check_moved_rooms(files, its_migrations, &mut o.problems);
                             if layer_written {
                                 o.problems.extend(said.errors);
                             } else {
@@ -1386,6 +1589,11 @@ impl Folding {
             })
             .layers;
         let failed = read.failed.take();
+        if whole && failed.is_none() {
+            for (n, e) in marks.never_ended(upto) {
+                own[n].problems.push(e);
+            }
+        }
         let kinds = read.kinds.into_inner();
         // A row's key, set again by every row of its item, is no change and hides none.
         let keyed = |item: &str, field: Option<&String>| {
@@ -1401,7 +1609,14 @@ impl Folding {
                 .findings
                 .into_iter()
                 .filter(|f| match f {
-                    Finding::NoOp { item, field, .. } => !keyed(item, Some(field)),
+                    // Every placement edit names the cell for the spatial checks, even
+                    // when only the coordinates change. A different cell can still
+                    // shadow a previous move.
+                    Finding::NoOp { item, field, .. } => {
+                        !(keyed(item, Some(field))
+                            || (field == "cell"
+                                && kinds.get(item).is_some_and(|k| k == "placement")))
+                    }
                     Finding::Shadowed { item, field, .. } => !keyed(item, field.as_ref()),
                     _ => true,
                 })
@@ -1489,11 +1704,12 @@ impl Read {
 
 /// `layers` folded: the world at the last and what each layer's fold found; every item's kind;
 /// and the classes some snapshot has, which a world's own weenies needn't take from its range.
+/// `era` is the base's, whose systems the patches switch from.
 ///
 /// # Errors
 /// What reading the base or a patch finds.
-pub fn fold_inputs(layers: Layers) -> R<(Folded<Value>, Kinds, BTreeSet<u32>)> {
-    let mut f = Folding::new(layers, EraId::default(), DotNetDateTime::default())?;
+pub fn fold_inputs(layers: Layers, era: EraId) -> R<(Folded<Value>, Kinds, BTreeSet<u32>)> {
+    let mut f = Folding::new(layers, era, DotNetDateTime::default())?;
     let inputs = last_checkpoint(std::mem::take(&mut f.inputs));
     let read = f.read();
     let folded = fold(read.layers(inputs));

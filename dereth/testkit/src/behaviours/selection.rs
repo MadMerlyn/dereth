@@ -6,7 +6,7 @@
 
 // `behaviour!` is `#[macro_export]`ed by `mod.rs` above this module's declaration, so it is in
 // textual scope here and needs no import.
-use super::{Behaviour, Evidence, Tier, RETAIL};
+use super::{Behaviour, Evidence, Tier, RETAIL, THIS_CLIENT};
 
 /// This subject's rows, in id order.
 pub static ROWS: &[Behaviour] = &[
@@ -104,6 +104,26 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O465-LAST-ATTACKER"),
         station: "dereth-client-model::cpu::selection::last_attacker::the_distance_gate_is_the_radar_range_and_it_excludes_the_boundary_at_both_ranges",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "selection.pick.a-click-at-the-side-of-an-ultrawide-view-finds-what-is-drawn-there",
+        says: "On a 21:9 or 32:9 window, a click on a body drawn at the far left or right of the view \
+               finds that body.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-CLICK"),
+        station: "dereth-client::gpu::rendering::ultrawide_view::a_click_at_the_side_of_an_ultrawide_view_finds_the_body_drawn_there",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "selection.pick.a-scaled-object-is-clicked-at-the-size-it-is-drawn",
+        says: "A creature or anything else the server draws larger or smaller than its shape was \
+               made takes a click anywhere on it as drawn, and none beside it, and the nearer of \
+               two things is still the one found, whatever size either is.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCALED-PICK"),
+        station: "dereth-client-runtime::lib::pick_geometry::tests::an_object_drawn_larger_or_smaller_is_clicked_at_the_size_it_is_drawn",
         tier: Tier::Cpu,
     },
     behaviour! {

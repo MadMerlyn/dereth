@@ -95,6 +95,7 @@ fn housing_commands_follow_the_announced_feature() {
         inter.era_features = dereth_primitives::era::EraFeatures {
             housing,
             apartments: housing,
+            house_available: housing,
             ..dereth_primitives::era::EraId::Launch.features()
         };
         for command in ["@hr", "@hslist Cottage"] {
@@ -980,6 +981,152 @@ fn the_make_shortcut_key_fills_the_first_empty_slot_or_says_why_not() {
     );
 }
 
+/// A thing the client will not make a shortcut to (the shopkeeper's own, or one the pack has no
+/// room for), dropped on a used slot of the bar: the shortcut that was there goes to the next empty
+/// slot, and the server is told of its new place. With every other slot taken it stays.
+///
+/// Behaviour: shortcut.bar.a-refused-drop-moves-the-shortcut-that-was-there-to-the-next-free-slot
+#[test]
+fn a_refused_drop_on_a_used_slot_keeps_the_shortcut_that_was_there() {
+    const PLAYER: ObjectId = ObjectId(0x5000_0001);
+    const VENDOR: ObjectId = ObjectId(0x7000_0001);
+    const OLD: ObjectId = ObjectId(0x8000_0010);
+    const NEW: ObjectId = ObjectId(0x8000_0011);
+    const OTHER: ObjectId = ObjectId(0x8000_0100);
+    let last = dereth_client_model::player::SHORTCUT_SLOTS;
+    // Whose the thing dropped is, the slots taken, and where the old shortcut goes from slot 3.
+    for (owner, taken, to) in [
+        (Some(VENDOR), vec![3], 4),
+        (Some(VENDOR), vec![3, 4, 5], 6),
+        (Some(VENDOR), (3..last).collect(), 0),
+        (Some(VENDOR), (0..last).collect(), 3),
+        (None, vec![3], 4),
+    ] {
+        let case = format!("owner {owner:?}, slots taken {taken:?}");
+        let mut game = dereth_client_model::World::new();
+        game.player = Some(PLAYER);
+        game.shop.vendor_id = Some(VENDOR);
+        // A pack with no room.
+        let mut player = dereth_client_model::weenie::Weenie::new(PLAYER);
+        player.pwd.items_capacity = Some(0);
+        game.tables.weenies.insert(PLAYER, player);
+        for (id, container) in [(OLD, Some(PLAYER)), (NEW, owner)] {
+            let mut w = dereth_client_model::weenie::Weenie::new(id);
+            w.pwd.container_id = container;
+            game.tables.weenies.insert(id, w);
+        }
+        for n in &taken {
+            game.player_system
+                .add_shortcut(dereth_protocol::login::ShortCutData {
+                    index: i32::try_from(*n).unwrap(),
+                    object_id: if *n == 3 {
+                        OLD
+                    } else {
+                        ObjectId(OTHER.0 + u32::try_from(*n).unwrap())
+                    },
+                    spell_id: 0,
+                });
+        }
+
+        let mut inter = Interaction::new();
+        let drop = UiRequest::DragDrop {
+            item: NEW,
+            target: DropTarget::ShortcutSlot(3),
+        };
+        inter.queue(Vec::new(), vec![drop]);
+        inter.run_ui_requests(&mut game, false, ServerTime(1.0));
+
+        assert_eq!(game.player_system.shortcut_slot_of(NEW), None, "{case}");
+        assert_eq!(game.player_system.shortcut_slot_of(OLD), Some(to), "{case}");
+        assert!(
+            matches!(
+                inter.pending_requests(),
+                [Request::RemoveShortCut(off), Request::AddShortCut(on)]
+                    if off.index == 3
+                        && on.shortcut.object_id == OLD
+                        && usize::try_from(on.shortcut.index) == Ok(to)
+            ),
+            "{case}: {:?}",
+            inter.pending_requests()
+        );
+    }
+}
+
+/// A thing fixed in place, a creature and the shopkeeper's own goods get no shortcut, by the key or
+/// by a drop on a slot: the player is told so, and nothing is asked of the server, a pick-up
+/// included. A player passes that check, though a creature: the player's own main pack goes on the
+/// bar, and for another player it is the pick-up that is refused.
+///
+/// Behaviour: shortcut.bar.a-thing-fixed-in-place-and-a-creature-get-no-shortcut
+#[test]
+fn a_thing_fixed_in_place_and_a_creature_get_no_shortcut() {
+    use dereth_rules::weenie::{bitfield, item_type};
+    const PLAYER: ObjectId = ObjectId(0x5000_0001);
+    const VENDOR: ObjectId = ObjectId(0x7000_0001);
+    const THING: ObjectId = ObjectId(0x8000_0010);
+    let creature = item_type::CREATURE;
+    // The object, its description bits, its type, whose it is, and whether it may be a shortcut.
+    for (what, id, bits, kind, owner, eligible) in [
+        ("Door", THING, bitfield::STUCK, 0, None, false),
+        ("Drudge", THING, 0, creature, None, false),
+        ("Statue", THING, bitfield::STUCK, creature, None, false),
+        ("Lamp", THING, 0, 0, Some(VENDOR), false),
+        ("Visitor", THING, bitfield::PLAYER, creature, None, true),
+        ("Tester", PLAYER, bitfield::PLAYER, creature, None, true),
+    ] {
+        for by_key in [true, false] {
+            let mut game = dereth_client_model::World::new();
+            game.player = Some(PLAYER);
+            game.shop.vendor_id = Some(VENDOR);
+            game.tables
+                .weenies
+                .insert(PLAYER, dereth_client_model::weenie::Weenie::new(PLAYER));
+            let mut w = dereth_client_model::weenie::Weenie::new(id);
+            w.pwd.name = what.to_owned();
+            w.pwd.bitfield = bits;
+            w.pwd.obj_type = kind;
+            w.pwd.container_id = owner;
+            game.tables.weenies.insert(id, w);
+
+            let mut inter = Interaction::new();
+            let ask = if by_key {
+                UiRequest::CreateShortcut(id)
+            } else {
+                UiRequest::DragDrop {
+                    item: id,
+                    target: DropTarget::ShortcutSlot(3),
+                }
+            };
+            inter.queue(Vec::new(), vec![ask]);
+            inter.run_ui_requests(&mut game, false, ServerTime(1.0));
+
+            let case = format!("{what}, by key {by_key}");
+            let told: Vec<(u32, String)> = game
+                .scroll
+                .pending()
+                .iter()
+                .map(|f| (f.chat_type, f.body.clone()))
+                .collect();
+            let refusal = (0x1A, format!("You cannot make a shortcut to the {what}"));
+            let sent = inter.pending_requests();
+            if !eligible {
+                assert_eq!(told, [refusal], "{case}");
+                assert!(sent.is_empty(), "{case}: {sent:?}");
+            } else if id == PLAYER {
+                let slot = if by_key { 0 } else { 3 };
+                assert!(told.is_empty(), "{case}: {told:?}");
+                assert_eq!(game.player_system.shortcut_at(slot), Some(id), "{case}");
+            } else {
+                assert!(
+                    !told.is_empty() && !told.contains(&refusal),
+                    "{case}: {told:?}"
+                );
+                assert!(sent.is_empty(), "{case}: {sent:?}");
+            }
+        }
+    }
+}
+
 /// Every `PlayerOption_*` row names the option its action spells, no action or option twice.
 #[test]
 fn the_player_option_actions_name_their_own_options() {
@@ -1044,11 +1191,11 @@ fn an_option_key_does_nothing_where_the_world_leaves_its_row_out() {
     assert_eq!(inter.stats.option_actions_toggled, 1);
 }
 
-/// Behaviour: presentation.era.house-recalls-follow-the-apartments
+/// Behaviour: presentation.era.house-commands-follow-their-months
 /// `@house recall` on a world with houses and no apartments answers here and sends nothing, as
 /// `@hr` does; `@house open` is the houses' and still goes out.
 #[test]
-fn a_house_recall_is_refused_locally_without_apartments() {
+fn a_house_command_is_refused_locally_on_a_world_without_it() {
     use dereth_primitives::era::EraFeatures;
     let run = |features: EraFeatures, line: &str| {
         let mut game = dereth_client_model::World::new();
@@ -1064,15 +1211,19 @@ fn a_house_recall_is_refused_locally_without_apartments() {
         inter.run_ui_requests(&mut game, false, ServerTime(1.0));
         inter.take_pending_requests().len()
     };
-    let houses_only = EraFeatures {
-        apartments: false,
+    let first_houses = EraFeatures {
+        mansion_recall: false,
+        house_available: false,
         ..EraFeatures::ALL
     };
-    for line in ["@house recall", "@hr", "@hom", "@house mansion_recall"] {
-        assert_eq!(run(houses_only, line), 0, "{line}");
+    for line in ["@hom", "@house mansion_recall"] {
+        assert_eq!(run(first_houses, line), 0, "{line}");
         assert_eq!(run(EraFeatures::ALL, line), 1, "{line}");
     }
-    assert_eq!(run(houses_only, "@house open"), 1);
+    assert_eq!(run(first_houses, "@house available cottages"), 0);
+    for line in ["@house recall", "@hr", "@house open"] {
+        assert_eq!(run(first_houses, line), 1, "{line}");
+    }
 }
 
 #[test]
@@ -1212,6 +1363,93 @@ fn the_select_self_give_drop_and_main_pack_keys_act_on_the_selection() {
     game.selected = Some(ROCK);
     assert!(press(&mut game, action::SELECTION_DROP.0).is_empty());
     assert!(said(&game, "You must pick that up first"));
+}
+
+/// The previous-selection key never selects a player of another world the player has since chosen
+/// not to see, nor what one holds, and leaves the selection as it was; it goes back to anything
+/// else, a monster the server numbered in the same block among them, and to them again once they
+/// are shown.
+///
+/// Behaviour: presentation.other-worlds.hidden-leaves-them-out-of-the-picture-the-radar-and-selection
+#[test]
+fn the_previous_selection_key_passes_over_one_the_player_chose_not_to_see() {
+    use dereth_client_contract::actions::{Action, ActionId};
+    use dereth_client_contract::options::other_worlds::{Look, PLAYERS_OF_OTHER_WORLDS};
+    use dereth_client_contract::options::store;
+    use dereth_protocol::types::{physicsdesc::flags, PhysicsDesc, PublicWeenieDesc};
+    use dereth_rules::weenie::bitfield::{ATTACKABLE, PLAYER};
+    const BODY: u32 = 0x0200_0001;
+    const RIGHT_HAND: u32 = 1;
+    const VISITOR: ObjectId = ObjectId(0x6000_0001);
+    const WAND: ObjectId = ObjectId(0x6F00_0001);
+    const MONSTER: ObjectId = ObjectId(0x6000_0002);
+    const CHEST: ObjectId = ObjectId(0x8000_0010);
+    let mut game = dereth_client_model::World::new();
+    game.register_physics_setup(
+        BODY,
+        dereth_client_model::objects::PhysicsSetupFacts::Ready {
+            holding_locations: [RIGHT_HAND].into(),
+        },
+    );
+    for (id, name, bits, holder) in [
+        (VISITOR, "Bob@coldeve", PLAYER, None),
+        (WAND, "Wand", 0, Some(VISITOR)),
+        (MONSTER, "Drudge Prowler", ATTACKABLE, None),
+        (CHEST, "Chest", 0, None),
+    ] {
+        let create = dereth_protocol::objects::ObjectCreatePayload {
+            id,
+            physicsdesc: PhysicsDesc {
+                bitfield: flags::SETUP | holder.map_or(0, |_| flags::PARENT),
+                setup_id: Some(BODY),
+                parent: holder.map(|h| (h, RIGHT_HAND)),
+                ..PhysicsDesc::default()
+            },
+            wdesc: PublicWeenieDesc {
+                name: name.into(),
+                bitfield: bits,
+                ..PublicWeenieDesc::default()
+            },
+            ..Default::default()
+        };
+        game.create_or_merge(&create, ServerTime(1.0), &mut Notices::default())
+            .expect("it is made");
+    }
+    let phys = crate::selection_geometry::SceneSelectionPhysics::default();
+    let mut inter = Interaction::new();
+    let mut back_from_the_chest_to = |game: &mut dereth_client_model::World, before: ObjectId| {
+        game.set_selected_object(Some(before), false, &mut Notices::default());
+        game.set_selected_object(Some(CHEST), false, &mut Notices::default());
+        let left = inter.on_actions(
+            vec![Action::begin(ActionId(
+                action::SELECTION_PREVIOUS_SELECTION.0,
+            ))],
+            game,
+            &phys,
+            0.0,
+            false,
+            dereth_primitives::LocalTime(1.0),
+            None,
+        );
+        assert!(left.is_empty(), "the key is taken");
+        game.selected
+    };
+    store::init();
+    for look in [Look::Solid, Look::Faded, Look::Hidden, Look::Solid] {
+        assert!(store::set_value(
+            PLAYERS_OF_OTHER_WORLDS,
+            dereth_client_contract::PrefValue::Int(look.value())
+        ));
+        for (id, theirs) in [(VISITOR, true), (WAND, true), (MONSTER, false)] {
+            let want = if theirs && look.hides() { CHEST } else { id };
+            assert_eq!(
+                back_from_the_chest_to(&mut game, id),
+                Some(want),
+                "{id:?} {look:?}"
+            );
+        }
+    }
+    store::clear();
 }
 
 /// Event `0x0318` queues its one string for a message box, exactly as `0x0004` does.

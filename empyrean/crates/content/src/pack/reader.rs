@@ -206,6 +206,14 @@ impl Pack {
                 found: u64::from(header.flags & format::FLAG_RECIPE_VITALS != 0),
             });
         }
+        let has_marks = tables.iter().any(|t| t.table_id == TableId::SERVER_MARKS.0);
+        if has_marks != (header.flags & format::FLAG_SERVER_MARKS != 0) {
+            return Err(PackError::HeaderField {
+                field: "server marks table capability",
+                expected: u64::from(has_marks),
+                found: u64::from(header.flags & format::FLAG_SERVER_MARKS != 0),
+            });
+        }
         if total != header.index_count {
             return Err(PackError::HeaderField {
                 field: "index_count vs sum of record_count",
@@ -231,6 +239,17 @@ impl Pack {
         {
             return Err(PackError::InvalidRules(
                 "the rules are one record, key 1".into(),
+            ));
+        }
+        // Not ACE: a world's marks for the whole server are one record, key 1, that reads.
+        if result.count(TableId::SERVER_MARKS) > 0
+            && (result.count(TableId::SERVER_MARKS) != 1
+                || result
+                    .get::<crate::server_marks::ServerMarks>(TableId::SERVER_MARKS, 1)?
+                    .is_none())
+        {
+            return Err(PackError::InvalidServerMarks(
+                "the marks are one record, key 1".into(),
             ));
         }
         // Not ACE: a world's keys are one record, key 1, that reads.
@@ -269,11 +288,11 @@ impl Pack {
             }
         }
         // Not ACE: a world's migrations each read, keyed from 1 in order.
-        for (n, (key, _)) in result
-            .all::<crate::world_migrations::LayerMigrations>(TableId::MIGRATIONS)?
-            .into_iter()
-            .enumerate()
-        {
+        let migrations =
+            result.all::<crate::world_migrations::LayerMigrations>(TableId::MIGRATIONS)?;
+        crate::world_migrations::LayerMigrations::check_sequence(migrations.iter().map(|(_, m)| m))
+            .map_err(PackError::InvalidMigrations)?;
+        for (n, (key, _)) in migrations.into_iter().enumerate() {
             if key != n as u64 + 1 {
                 return Err(PackError::InvalidMigrations(format!(
                     "migrations under key {key}, not {}",
@@ -311,6 +330,14 @@ impl Pack {
                 return Err(PackError::InvalidLootPools(format!(
                     "{} under key {key:#x}",
                     m.item()
+                )));
+            }
+        }
+        for (key, h) in result.all::<crate::loot_pools::LootHeritage>(TableId::LOOT_HERITAGE)? {
+            if key != h.key() {
+                return Err(PackError::InvalidLootPools(format!(
+                    "{} under key {key:#x}",
+                    h.item()
                 )));
             }
         }

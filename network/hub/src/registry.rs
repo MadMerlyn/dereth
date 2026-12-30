@@ -12,7 +12,8 @@
 //! A world runs one game ([`Game`]): its registration names it, or its heartbeats do, and a world
 //! named by neither runs `dereth`. The game is kept in the world's registry record, not in its
 //! registration's column, so that a hub of an earlier version reading the registry reads every
-//! world as it wrote it.
+//! world as it wrote it. So is the phase group the hub's operator may put a world in
+//! ([`Registry::set_phase_group`]), which the public answers leave out.
 //!
 //! A world of Asheron's Call may say which era it plays ([`ERAS`]): its registration names it, and
 //! it is kept in the registry record beside the game. A world that names none is listed with none,
@@ -21,6 +22,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dereth_network_protocol::address::is_network_slug;
+use dereth_network_protocol::probe::Month;
 use dereth_network_protocol::{heartbeat, Federation, Game};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -245,6 +247,11 @@ pub struct Registration {
     /// registry record, as the game is.
     #[serde(default, skip_serializing)]
     pub era: Option<String>,
+    /// The month of the game the world plays, named with its era. A new world that names none is
+    /// listed with none; a replaced registration that names none leaves the world's month as it was,
+    /// unless it names another era. Kept in the registry record, as the era is.
+    #[serde(default, skip_serializing)]
+    pub month: Option<Month>,
 }
 
 /// The eras a world of Asheron's Call may say it plays, spelled exactly so: the end of retail,
@@ -260,6 +267,49 @@ fn era_refused(game: Game, era: &str) -> Option<&'static str> {
         Some("era: an Asheron's Call 2 world plays the end of retail (eor)")
     } else {
         None
+    }
+}
+
+/// Why a world may not say it plays `month`, if it may not: an id is lowercase letters, digits and
+/// hyphens, a title plain text, each at most 64 bytes, as a world says them itself, and the date a
+/// day.
+fn month_refused(month: &Month) -> Option<&'static str> {
+    let fits = |s: &str| !s.trim().is_empty() && s.len() <= 64;
+    let id = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let day = |d: &str| {
+        d.len() == 10
+            && d.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            })
+    };
+    if !fits(&month.id) || !month.id.bytes().all(id) {
+        Some("month.id: 1-64 lowercase letters, digits and hyphens")
+    } else if !fits(&month.title) || !crate::text::is_plain(&month.title, false) {
+        Some("month.title: 1-64 bytes of plain text")
+    } else if !day(&month.date) {
+        Some("month.date: a day, YYYY-MM-DD")
+    } else {
+        None
+    }
+}
+
+/// The month a world's registry record names, when it names one.
+fn month_of(registry: &Value) -> Option<Month> {
+    serde_json::from_value(registry["month"].clone()).ok()
+}
+
+/// Writes `month` into a world's registry record, or takes it out for none.
+fn set_month(registry: &mut Value, month: Option<&Month>) {
+    if let Some(record) = registry.as_object_mut() {
+        match month {
+            Some(m) => {
+                record.insert("month".to_owned(), json!(m));
+            }
+            None => {
+                record.remove("month");
+            }
+        }
     }
 }
 
@@ -361,6 +411,7 @@ impl Registration {
                     },
                     game: None,
                     era: None,
+                    month: None,
                 },
                 Err(_) => return Err(RegistryError::bad(first.to_string())),
             },
@@ -487,11 +538,22 @@ impl Registration {
     /// The registration as a world of `game` keeps it, its ruleset as [`ruleset_of`] reads it.
     ///
     /// # Errors
-    /// A 400 for a ruleset the game's worlds may not name ([`Self::check_ruleset`]).
+    /// A 400 for a ruleset the game's worlds may not name ([`Self::check_ruleset`]), or an era or a
+    /// month they may not say they play.
     fn for_game(&self, game: Game) -> Result<Self> {
         self.check_ruleset(game)?;
         if let Some(why) = self.era.as_deref().and_then(|e| era_refused(game, e)) {
             return Err(RegistryError::bad(why));
+        }
+        if let Some(month) = &self.month {
+            if game != Game::Dereth || self.era.is_none() {
+                return Err(RegistryError::bad(
+                    "month: a month of Asheron's Call, named with its era",
+                ));
+            }
+            if let Some(why) = month_refused(month) {
+                return Err(RegistryError::bad(why));
+            }
         }
         Ok(Self {
             ruleset: ruleset_of(game, &self.ruleset).to_owned(),
@@ -548,6 +610,18 @@ fn set_game(registry: &mut Value, game: Game) {
             record.insert("game".to_owned(), json!(game));
         }
     }
+}
+
+/// Whether `name` may name a phase group: 2 to 12 of `a-z`, `0-9` and single inner hyphens, as a
+/// world's slug on the network is spelled.
+#[must_use]
+pub fn is_phase_group(name: &str) -> bool {
+    dereth_network_protocol::address::is_slug(name)
+}
+
+/// The phase group a world's registry record names, if it names one.
+pub(crate) fn phase_group_of(registry: &Value) -> Option<String> {
+    registry["phaseGroup"].as_str().map(str::to_owned)
 }
 
 /// Which games a list of worlds shows, as its `game` query names them.
@@ -1436,6 +1510,7 @@ impl Registry {
         });
         set_game(&mut registry, r.game.unwrap_or_default());
         set_era(&mut registry, r.era.as_deref());
+        set_month(&mut registry, r.month.as_ref());
         self.db.execute(
             "INSERT INTO servers(id, slug, metadata, key_hash, created_at, registry) VALUES (?, ?, ?, ?, ?, ?)",
             params![
@@ -1478,16 +1553,24 @@ impl Registry {
             ));
         }
         let game = r.game.unwrap_or(row.game);
-        let was_era = era_of(&row.registry);
+        let (was_era, was_month) = (era_of(&row.registry), month_of(&row.registry));
         let mut named = r.clone();
         named.era = r.era.clone().or_else(|| was_era.clone());
+        // A month stands only with the era it was named with.
+        if r.month.is_none() && game == row.game && named.era == was_era {
+            named.month.clone_from(&was_month);
+        }
         let kept = named.for_game(game)?;
         let r = &kept;
         let mut registry = row.registry.clone();
         set_game(&mut registry, game);
         set_era(&mut registry, r.era.as_deref());
+        set_month(&mut registry, r.month.as_ref());
         if r.era != was_era {
             self.event_by(&row.id, "era-set", actor, &json!({ "era": r.era }))?;
+        }
+        if r.month != was_month {
+            self.event_by(&row.id, "month-set", actor, &json!({ "month": r.month }))?;
         }
         if game != row.game {
             self.event_by(&row.id, "game-set", actor, &json!({ "game": game }))?;
@@ -1710,6 +1793,52 @@ impl Registry {
     /// Database errors only.
     pub fn federation(&self, slug: &str) -> Result<Option<(String, Federation)>> {
         Ok(self.row(slug)?.map(|r| (r.metadata.name, r.federation)))
+    }
+
+    /// Puts a world in the phase group `group`, or in none (`None`), as the hub's operator does:
+    /// two worlds phase only within one group, and every world in none is in one together. Kept in
+    /// the world's registry record (`phaseGroup`), so the registry's schema does not change, with a
+    /// `phase-group` event when it changes. A serving hub takes a change at its next tick. Answers
+    /// the world as the hub's operator sees it ([`Self::server_in_full`]).
+    ///
+    /// # Errors
+    /// 400 for a name that cannot name a phase group ([`is_phase_group`]), 404.
+    pub fn set_phase_group(&self, slug: &str, group: Option<&str>) -> Result<Value> {
+        self.set_phase_group_by(slug, group, None)
+    }
+
+    /// [`Self::set_phase_group`], by `actor` ([`Self::event_by`]).
+    pub(crate) fn set_phase_group_by(
+        &self,
+        slug: &str,
+        group: Option<&str>,
+        actor: Option<&str>,
+    ) -> Result<Value> {
+        if group.is_some_and(|g| !is_phase_group(g)) {
+            return Err(RegistryError::bad(
+                "group: 2 to 12 of a-z and 0-9, with single hyphens between them",
+            ));
+        }
+        let row = self.row(slug)?.ok_or_else(RegistryError::not_found)?;
+        if phase_group_of(&row.registry).as_deref() != group {
+            let mut registry = row.registry.clone();
+            if let Some(record) = registry.as_object_mut() {
+                match group {
+                    Some(g) => {
+                        record.insert("phaseGroup".to_owned(), json!(g));
+                    }
+                    None => {
+                        record.remove("phaseGroup");
+                    }
+                }
+            }
+            self.db.execute(
+                "UPDATE servers SET registry = ? WHERE id = ?",
+                params![registry.to_string(), row.id],
+            )?;
+            self.event_by(&row.id, "phase-group", actor, &json!({ "group": group }))?;
+        }
+        Ok(self.server_in_full(slug)?.expect("present"))
     }
 
     /// Keeps where a browser reaches a world, as its link's `hello` named it: its WebSocket
@@ -1967,6 +2096,7 @@ impl Registry {
             "federation": row.federation.word(),
             "game": row.game,
             "era": row.registry["era"],
+            "month": row.registry["month"],
             "ip": ip, "port": port, "software": software, "transport": "udp",
             "createdAt": row.created_at,
             "status": self.status(row, at),
@@ -2008,9 +2138,27 @@ impl Registry {
             .map(|r| self.render(&r, at)))
     }
 
-    /// One world as the operator API shows it ([`Self::render`]).
+    /// One world as the hub's operator and its admins see it, `pending` or not: as the public
+    /// answers show it, with its phase group (`phaseGroup`, `null` for none), which they leave out.
+    ///
+    /// # Errors
+    /// Database errors only.
+    pub fn server_in_full(&self, slug: &str) -> Result<Option<Value>> {
+        let at = self.now();
+        Ok(self.row(slug)?.map(|r| self.render_in_full(&r, at)))
+    }
+
+    /// [`Self::render`], with the world's phase group.
+    fn render_in_full(&self, row: &Row, at: SystemTime) -> Value {
+        let mut v = self.render(row, at);
+        v["phaseGroup"] = json!(phase_group_of(&row.registry));
+        v
+    }
+
+    /// One world as the operator API shows it: as the public answers do, with its phase group,
+    /// which its operator reads and does not set ([`Self::server_in_full`]).
     pub(crate) fn render_row(&self, row: &Row) -> Value {
-        self.render(row, self.now())
+        self.render_in_full(row, self.now())
     }
 
     /// Every world, by slug.
@@ -2026,7 +2174,8 @@ impl Registry {
             .collect())
     }
 
-    /// Every world, `pending` ones included, by slug: for the hub's operator.
+    /// Every world, `pending` ones included, by slug: for the hub's operator, each with its phase
+    /// group ([`Self::server_in_full`]).
     ///
     /// # Errors
     /// Database errors only.
@@ -2035,7 +2184,7 @@ impl Registry {
         Ok(self
             .all_rows()?
             .iter()
-            .map(|r| self.render(r, at))
+            .map(|r| self.render_in_full(r, at))
             .collect())
     }
 
@@ -2632,6 +2781,25 @@ impl crate::core::Directory for Registry {
 
     fn key(&self, slug: &str) -> Option<String> {
         self.live_key(slug)
+    }
+
+    fn phase_group(&self, slug: &str) -> crate::phase::Group {
+        use crate::phase::Group;
+        match self.row(slug) {
+            Ok(row) => row
+                .and_then(|r| phase_group_of(&r.registry))
+                .map_or(Group::None, Group::In),
+            Err(_) => Group::Unread,
+        }
+    }
+
+    fn phasing(&self) -> Option<crate::phase::Set> {
+        use crate::settings::Setting;
+        let on = self.setting(Setting::Phasing).ok()? != 0;
+        let per_sec = self.setting(Setting::PhasingPerSecond).ok()?;
+        #[allow(clippy::cast_precision_loss)] // ten at most
+        let pace = crate::phase::pace_of(per_sec as f64);
+        Some(crate::phase::Set { on, pace })
     }
 
     fn person_code(
@@ -3536,6 +3704,69 @@ mod tests {
         assert_eq!(r.register(&shard).map_err(|e| e.status).err(), Some(400));
     }
 
+    /// Spec: hub: a world's registration may name the month it plays, with its era; it is shown with
+    /// the world and kept in its registry record, never in its registration's column, and the change
+    /// is audited. A replaced registration that names none keeps the month while the era stands, and
+    /// loses it with another era. A month without an era, of an Asheron's Call 2 world, or not
+    /// spelled as a month is refused.
+    #[test]
+    fn a_registration_names_the_month_its_world_plays() {
+        let (_, c) = clock();
+        let r = Registry::open(":memory:", "dereth.network", c).expect("open");
+        let coast = json!({
+            "id": "2002-11-the-iron-coast", "title": "The Iron Coast", "date": "2002-11-12",
+        });
+        let naming = |slug: &str, era: &Value, month: &Value| {
+            let mut v = serde_json::to_value(reg(slug)).expect("a registration");
+            v["era"] = era.clone();
+            v["month"] = month.clone();
+            Registration::from_json(&v).expect("read")
+        };
+        let launch = json!("launch");
+        r.register(&reg("coldeve")).expect("registered");
+        r.register(&naming("frostfell", &launch, &coast))
+            .expect("registered");
+        let month = |slug: &str| r.server(slug).expect("read").expect("present")["month"].clone();
+        assert_eq!(
+            month("coldeve"),
+            Value::Null,
+            "named none: listed with none"
+        );
+        assert_eq!(month("frostfell"), coast);
+        let (metadata, record) = columns(&r, "frostfell");
+        assert!(metadata.get("month").is_none(), "{metadata}");
+        assert_eq!(record["month"], coast);
+        // Replaced by an operator's page that knows no months: kept, while the era stands.
+        r.update(&reg("frostfell")).expect("replaced");
+        assert_eq!(month("frostfell"), coast);
+        r.update(&naming("frostfell", &json!("infiltration"), &Value::Null))
+            .expect("replaced");
+        assert_eq!(month("frostfell"), Value::Null, "another era's");
+        let log = r.audit("frostfell").expect("the log");
+        let set = log.as_array().expect("events").iter();
+        assert_eq!(set.filter(|e| e["kind"] == "month-set").count(), 1);
+
+        let refused = |era: &Value, field: &str, said: &str| {
+            let mut m = coast.clone();
+            m[field] = json!(said);
+            let r = r.register(&naming("tusker", era, &m));
+            assert_eq!(r.map_err(|e| e.status).err(), Some(400), "{era} {m}");
+        };
+        refused(&Value::Null, "id", "2002-11-the-iron-coast");
+        refused(&launch, "id", "The Iron Coast");
+        refused(&launch, "id", &"a".repeat(65));
+        refused(&launch, "title", " ");
+        refused(&launch, "title", "The Iron\u{202e} Coast");
+        refused(&launch, "date", "November 2002");
+        let mut shard = serde_json::to_value(reg("shardfall")).expect("a registration");
+        shard["game"] = json!("auberean");
+        shard["ruleset"] = json!("Standard");
+        shard["era"] = json!("eor");
+        shard["month"] = coast.clone();
+        let shard = Registration::from_json(&shard).expect("read");
+        assert_eq!(r.register(&shard).map_err(|e| e.status).err(), Some(400));
+    }
+
     /// Spec: hub: a world's announced WebSocket endpoint is in its audit log each time it changes
     /// or is withdrawn, as the world's own event; announcing the same address again to keep it
     /// fresh logs nothing.
@@ -3632,6 +3863,90 @@ mod tests {
         assert!(
             serde_json::from_value::<Heartbeat>(json!({ "state": "online", "game": "ac2" }))
                 .is_err()
+        );
+    }
+
+    /// Spec: registry: the hub's operator puts a world in a phase group named like a network slug,
+    /// or in none; the group is kept in its registry record, never its registration, survives a
+    /// replaced registration, is shown to the hub's operator and to the routing and left out of
+    /// the public answers, and each change, and only a change, is an event of the world's log.
+    #[test]
+    fn a_world_is_put_in_a_phase_group_or_in_none() {
+        use crate::core::Directory as _;
+        use crate::phase::Group;
+        let (_, c) = clock();
+        let r = Registry::open(":memory:", "dereth.network", c).expect("open");
+        r.register(&reg("coldeve")).expect("registered");
+        assert_eq!(r.phase_group("coldeve"), Group::None, "in none to start");
+        assert_eq!(
+            r.server_in_full("coldeve").expect("read").expect("present")["phaseGroup"],
+            Value::Null
+        );
+        for bad in [
+            "e",
+            "East",
+            "east-",
+            "-east",
+            "ea--st",
+            "east_coast",
+            "a-very-long-name",
+            "",
+        ] {
+            assert_eq!(
+                r.set_phase_group("coldeve", Some(bad))
+                    .map_err(|e| e.status),
+                Err(400),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            r.set_phase_group("nowhere", Some("east"))
+                .map_err(|e| e.status),
+            Err(404)
+        );
+        let shown = r.set_phase_group("coldeve", Some("east-2")).expect("set");
+        assert_eq!(shown["phaseGroup"], json!("east-2"));
+        r.set_phase_group("coldeve", Some("east-2"))
+            .expect("set again");
+        assert_eq!(r.phase_group("coldeve"), Group::In("east-2".into()));
+        let (metadata, record) = columns(&r, "coldeve");
+        assert_eq!(record["phaseGroup"], json!("east-2"));
+        assert!(metadata.get("phaseGroup").is_none(), "{metadata}");
+        r.update(&reg("coldeve")).expect("replaced");
+        assert_eq!(r.phase_group("coldeve"), Group::In("east-2".into()));
+        assert!(r
+            .public_server("coldeve")
+            .expect("read")
+            .expect("public")
+            .get("phaseGroup")
+            .is_none());
+        assert!(r
+            .server("coldeve")
+            .expect("read")
+            .expect("present")
+            .get("phaseGroup")
+            .is_none());
+        assert!(r.all().expect("read")[0].get("phaseGroup").is_none());
+        assert_eq!(
+            r.everything().expect("read")[0]["phaseGroup"],
+            json!("east-2")
+        );
+        r.set_phase_group("coldeve", None).expect("cleared");
+        assert_eq!(r.phase_group("coldeve"), Group::None);
+        assert!(columns(&r, "coldeve").1.get("phaseGroup").is_none());
+        let events: Vec<Value> = r
+            .audit("coldeve")
+            .expect("the log")
+            .as_array()
+            .expect("events")
+            .iter()
+            .filter(|e| e["kind"] == "phase-group")
+            .map(|e| e["details"].clone())
+            .collect();
+        assert_eq!(
+            events,
+            vec![json!({ "group": null }), json!({ "group": "east-2" })],
+            "newest first, one for each change"
         );
     }
 

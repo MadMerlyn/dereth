@@ -46,6 +46,8 @@ use crate::entity::put_item_in_container_event::PutItemInContainerEvent;
 use crate::entity::unique_table::UniqueTable;
 use crate::managers::landblock_manager;
 use crate::managers::player_manager::player_session;
+use crate::managers::quest_manager::{self, QuestOwner};
+use crate::managers::server_state;
 use crate::network::game_event::events::game_event_communication_transient_string::game_event_communication_transient_string;
 use crate::network::game_event::events::game_event_inventory_server_save_failed::game_event_inventory_server_save_failed;
 use crate::network::game_event::events::game_event_item_server_says_contain_id::game_event_item_server_says_contain_id;
@@ -74,6 +76,8 @@ use crate::sessions::SessionData;
 use crate::world_objects::container;
 use crate::world_objects::creature_equipment;
 use crate::world_objects::entity::creature_attribute::{CreatureAttribute, StatCtx};
+use crate::world_objects::managers::emote_manager;
+use crate::world_objects::player_database;
 use crate::world_objects::world_object::{self, WorldObject};
 use crate::world_objects::world_object_networking;
 use crate::World;
@@ -1872,9 +1876,7 @@ fn put_item_in_container_pickup_done(
                 RegenerationType::PickUp,
             );
 
-            if quest_solve {
-                shims::emote_manager_on_quest(w, item, this);
-            }
+            quest_solve.picked_up(w, this, item);
 
             if is_from_a_player_corpse {
                 let root = item_root_owner.expect("a corpse root owner");
@@ -1951,6 +1953,8 @@ fn put_item_in_container_pickup_done(
                 }
             }
         }
+    } else {
+        quest_solve.left_behind(w, this);
     }
     enqueue_pickup_done(w, this, pickup_motion);
 }
@@ -1983,6 +1987,38 @@ fn verify_container_open_status(
     true
 }
 
+/// What picking an item up does with its quest.
+enum QuestSolve {
+    /// Nothing: it has none, or this pickup is no solve of it.
+    No,
+    /// ACE's `questSolve`: the item's own script counts it.
+    ByItem,
+    /// Not ACE (V-server-quests): only the first may have it, and this player has claimed it.
+    Claimed(String, server_state::Claimed),
+}
+
+impl QuestSolve {
+    /// The item is in the player's hands.
+    fn picked_up(self, w: &mut World, this: ObjectGuid, item: ObjectGuid) {
+        match self {
+            Self::No => {}
+            Self::ByItem => shims::emote_manager_on_quest(w, item, this),
+            Self::Claimed(..) => {
+                emote_manager::on_quest_answered(w, item, this, true);
+                // The claim is written; so is the item it was for.
+                player_database::save_player_to_database(w, this);
+            }
+        }
+    }
+
+    /// The item stayed where it was.
+    fn left_behind(self, w: &mut World, this: ObjectGuid) {
+        if let Self::Claimed(quest, claimed) = self {
+            quest_manager::give_back(w, this, &quest, claimed);
+        }
+    }
+}
+
 /// Returns `Some((questSolve, isFromAPlayerCorpse))` where ACE returns true.
 // ACE: Player.VerifyQuest
 fn verify_quest(
@@ -1990,8 +2026,8 @@ fn verify_quest(
     this: ObjectGuid,
     item: ObjectGuid,
     item_root_owner: Option<ObjectGuid>,
-) -> Option<(bool, bool)> {
-    let mut quest_solve = false;
+) -> Option<(QuestSolve, bool)> {
+    let mut quest_solve = QuestSolve::No;
     let mut is_from_a_player_corpse = false;
 
     if let Some(quest_restriction) = obj(w, item).quest_restriction() {
@@ -2019,8 +2055,21 @@ fn verify_quest(
             || (item_found_on_corpse && !item_found_on_my_corpse)
         {
             // item is controlled by a generator or is on a corpse that is not my own
+            if quest_manager::is_taken_by_others(w, this, &quest) {
+                quest_manager::handle_taken_error(w, this);
+                return None;
+            }
             if shims::quest_manager_can_solve(w, this, &quest) {
-                quest_solve = true;
+                quest_solve = if quest_manager::only_the_first_may(w, &quest) {
+                    let claimed = quest_manager::claim(w, &mut QuestOwner::Creature(this), &quest);
+                    let Some(claimed) = claimed else {
+                        save_failed(w, this, item.full(), WeenieError::ActionCancelled);
+                        return None;
+                    };
+                    QuestSolve::Claimed(quest, claimed)
+                } else {
+                    QuestSolve::ByItem
+                };
             } else {
                 shims::quest_manager_handle_solve_error(w, this, &quest);
                 return None;
@@ -2514,9 +2563,7 @@ pub fn handle_action_get_and_wield_item(
                             RegenerationType::PickUp,
                         );
 
-                        if quest_solve {
-                            shims::emote_manager_on_quest(w, item, this);
-                        }
+                        quest_solve.picked_up(w, this, item);
 
                         if is_from_a_player_corpse {
                             let root = root_owner.expect("a corpse root owner");
@@ -2531,6 +2578,8 @@ pub fn handle_action_get_and_wield_item(
                             );
                             dispatch::save_biota_to_database::save_biota_to_database(w, item, true);
                         }
+                    } else {
+                        quest_solve.left_behind(w, this);
                     }
                     enqueue_pickup_done(w, this, pickup_motion);
                 });
@@ -2865,7 +2914,11 @@ pub fn check_weapon_collision(
     let player_name = name(w, this);
     let conflicts = |g: ObjectGuid| {
         let o = obj(w, g);
-        o.is_two_handed() || o.is_caster_weapon() || o.is_ammo_launcher()
+        o.is_two_handed()
+            || o.is_caster_weapon()
+            || o.is_ammo_launcher()
+            // DIVERGE: V-early-thrown-weapons-without-shield, not before December 2001.
+            || (w.era.formulas.thrown_weapons_exclude_shields && o.is_thrown_weapon())
     };
 
     if let (Some(item), Some(wielded_location)) = (item, wielded_location) {
@@ -2891,8 +2944,11 @@ pub fn check_weapon_collision(
             EquipMask::MissileWeapon => {
                 // Should not have any items in either hand for ammo launchers (bows, atlatls)
                 // Thrown weapons (ie. phials) can have a shield
-                if let Some(offhand) = creature_equipment::get_equipped_off_hand(w, this)
-                    .filter(|_| i.is_ammo_launcher())
+                // DIVERGE: V-early-thrown-weapons-without-shield, not before December 2001.
+                if let Some(offhand) =
+                    creature_equipment::get_equipped_off_hand(w, this).filter(|_| {
+                        i.is_ammo_launcher() || w.era.formulas.thrown_weapons_exclude_shields
+                    })
                 {
                     log::warn!("'{player_name}' tried to wield '{item_name}' ({item}) in slot {wielded_location:?}, which conflicts with '{}'", name(w, offhand));
                     return false;
@@ -5085,7 +5141,10 @@ fn give_object_to_npc(
         return;
     }
 
-    if shims::emote_manager_is_busy(w, target) {
+    // DIVERGE (V-one-answer-pays-once): someone waiting for this player's answer is as busy.
+    if shims::emote_manager_is_busy(w, target)
+        || crate::world_objects::managers::emote_manager::awaits_answer(w, target, this)
+    {
         save_failed(w, this, item.full(), WeenieError::None);
         let target_name = name(w, target);
         weenie_error_with_string(
@@ -5185,6 +5244,34 @@ fn give_object_to_npc(
 
             crate::world_objects::player_house::handle_action_abandon_house(w, this);
 
+            return;
+        }
+
+        // DIVERGE: V-early-people-keep-gifts, before November 2001 one who takes gifts keeps what
+        // they have no answer for.
+        if w.era.formulas.people_keep_unwanted_items
+            && obj(w, target).allow_give()
+            && !obj(w, target).is_player()
+            && !dispatch::is_sticky_attuned_or_contains_sticky_attuned::is_sticky_attuned_or_contains_sticky_attuned(w, item)
+        {
+            if let Some(Some(given)) = remove_item_for_give(w, this, item, from, amount, false) {
+                if item == given {
+                    if let Some(m) = contain_id(w, this, item, target) {
+                        send(w, this, m);
+                    }
+                }
+                let stack_size = obj(w, given).stack_size().unwrap_or(1);
+                let stack_msg = if stack_size != 1 {
+                    format!("{} ", format_n0(stack_size))
+                } else {
+                    String::new()
+                };
+                let item_name = shims::get_name_with_material(w, given, Some(stack_size));
+                let message = format!("You give {} {stack_msg}{item_name}.", name(w, target));
+                system_chat(w, this, &message, ChatMessageType::Broadcast);
+                broadcast_sound(w, target, Sound::ReceiveItem);
+                destroy(w, given);
+            }
             return;
         }
 
@@ -5550,12 +5637,36 @@ fn on_put_item_in_container(
     ));
 }
 
+/// Who gives, as a gift needs it. ACE's gift holds the object itself, so it still arrives from an
+/// item that gave it and then deleted itself; here that item is gone from the store by then.
+#[derive(Debug, Clone)]
+pub struct Giver {
+    guid: ObjectGuid,
+    name: String,
+    weenie_class_id: u32,
+    silent: bool,
+}
+
+impl Giver {
+    pub fn of(w: &World, giver: ObjectGuid) -> Self {
+        let o = obj(w, giver);
+        Self {
+            guid: giver,
+            name: name(w, giver).to_string(),
+            weenie_class_id: o.biota.weenie_class_id,
+            silent: o
+                .get_property(PropertyBool::NpcInteractsSilently)
+                .unwrap_or(false),
+        }
+    }
+}
+
 /// ACE's defaults: `amount = 1`, `palette = 0`, `shade = 0`. `emoter` is `None` for ACE's null.
 // ACE: Player.GiveFromEmote
 pub fn give_from_emote(
     w: &mut World,
     this: ObjectGuid,
-    emoter: Option<ObjectGuid>,
+    emoter: Option<&Giver>,
     weenie_class_id: u32,
     amount: i32,
     palette: i32,
@@ -5571,9 +5682,9 @@ pub fn give_from_emote(
         if let Some(emoter) = emoter {
             log::warn!(
                 "Player.GiveFromEmote: Emoter is {} (0x{}) | WCID: {}",
-                name(w, emoter),
-                emoter,
-                obj(w, emoter).biota.weenie_class_id
+                emoter.name,
+                emoter.guid,
+                emoter.weenie_class_id
             );
         }
 
@@ -5608,7 +5719,7 @@ pub fn give_from_emote(
         } else {
             item_being_given.get_name().unwrap_or_default()
         };
-        let message = format!("{} tries to give you {count}{item_name}.", name(w, emoter));
+        let message = format!("{} tries to give you {count}{item_name}.", emoter.name);
         system_chat(w, this, &message, ChatMessageType::Broadcast);
 
         return;
@@ -5621,9 +5732,9 @@ pub fn give_from_emote(
             let Some(item) = create_new_world_object(w, weenie_class_id) else {
                 log::warn!(
                     "Player.GiveFromEmote: Emoter is {} (0x{}) | WCID: {} is not able to be created.",
-                    name(w, emoter),
-                    emoter,
-                    obj(w, emoter).biota.weenie_class_id
+                    emoter.name,
+                    emoter.guid,
+                    emoter.weenie_class_id
                 );
                 return;
             };
@@ -5651,9 +5762,9 @@ pub fn give_from_emote(
     } else {
         log::warn!(
             "Player.GiveFromEmote: itemStacks <= 0: emoter: {} (0x{}) - {} | weenieClassId: {weenie_class_id} | amount: {amount}",
-            name(w, emoter),
-            emoter,
-            obj(w, emoter).biota.weenie_class_id
+            emoter.name,
+            emoter.guid,
+            emoter.weenie_class_id
         );
 
         if shims::property_manager_get_bool(w, "iou_trades") {
@@ -5674,7 +5785,7 @@ pub fn give_from_emote(
 pub fn try_create_for_give(
     w: &mut World,
     this: ObjectGuid,
-    giver: ObjectGuid,
+    giver: &Giver,
     item_being_given: ObjectGuid,
 ) -> bool {
     let gives_message = |w: &World, verb: &str| {
@@ -5686,13 +5797,13 @@ pub fn try_create_for_give(
         };
         format!(
             "{} {verb} {count}{}.",
-            name(w, giver),
+            giver.name,
             shims::get_name_with_material(w, item_being_given, stack_size)
         )
     };
 
     if dispatch::is_unique_or_contains_unique::is_unique_or_contains_unique(w, item_being_given)
-        && !check_uniques(w, this, &[item_being_given], Some(giver))
+        && !check_uniques(w, this, &[item_being_given], Some(giver.guid))
     {
         return false;
     }
@@ -5703,10 +5814,7 @@ pub fn try_create_for_give(
         return false;
     }
 
-    if !obj(w, giver)
-        .get_property(PropertyBool::NpcInteractsSilently)
-        .unwrap_or(false)
-    {
+    if !giver.silent {
         let message = gives_message(w, "gives you");
         system_chat(w, this, &message, ChatMessageType::Broadcast);
 
@@ -5746,7 +5854,9 @@ pub fn check_uniques(
         let current = container::get_num_inventory_items_of_wcid(w, this, wcid);
 
         if current.wrapping_add(entry.count) > entry.max {
-            let msg_target = giver.filter(|&g| obj(w, g).is_player()).unwrap_or(this);
+            let msg_target = giver
+                .filter(|&g| w.objects.get(g).is_some_and(WorldObject::is_player))
+                .unwrap_or(this);
 
             weenie_error(w, msg_target, WeenieError::TooManyUniqueItems);
 

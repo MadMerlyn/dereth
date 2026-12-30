@@ -4,14 +4,17 @@
 //! A small sphere is swept from one end toward the other through the collision the body walks in,
 //! the camera's own sweep: the cells' walls and floors, the ground, buildings, and the objects that
 //! stop a body (a closed door, a tree, a rock), creatures aside. The line is clear when the sphere
-//! reaches the far end; with an end on a landblock the world has not loaded, it cannot be told.
+//! reaches the far end. It cannot be told with an end on a landblock the world has not loaded, or
+//! where the line starts in a room not loaded or gets to one before anything blocks it.
 //! Asked to, a line is swept wider, keeping a margin from what would block it, and creatures block
 //! it too: each a column as wide as its body and as tall, from its feet.
 
 use std::cell::RefCell;
 
+use dereth_physics::cell::Cell;
+use dereth_physics::geom::sphere::Ray;
 use dereth_physics::{PhysHandle, PhysicsWorld, Sphere};
-use dereth_primitives::{ObjectId, Position, Vec3};
+use dereth_primitives::{CellId, ObjectId, Position, Vec3};
 
 use crate::frame_hook::{RayHit, RayWhat, SightAsk, SightSeen, WalkSeen, WalkWhy};
 
@@ -20,6 +23,43 @@ pub const SIGHT_RADIUS: f32 = 0.15;
 
 /// How near the far end the sphere must come for the line to be clear, metres.
 const REACH: f32 = 0.1;
+
+/// Whether object `id` is in plain sight from `from`, a line from there meeting it at `at`: no
+/// wall, floor, ground or shut door comes first, people and creatures aside, as [`Sight::clear`]
+/// looks. The line ends just over `at`, so that it does not graze the ground `id` stands on. True
+/// where it cannot be told: an end on a landblock not loaded.
+#[must_use]
+pub fn in_plain_sight(
+    world: &PhysicsWorld,
+    mover: PhysHandle,
+    from: &Position,
+    at: &Position,
+    id: ObjectId,
+) -> bool {
+    let start = placed(world, from);
+    if !resident(world, &start) || !resident(world, at) {
+        return true;
+    }
+    let cell = start.cell;
+    let mut end = Position::new(cell, at.frame);
+    end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, at, Vec3::ZERO);
+    end.frame.origin.z += SIGHT_RADIUS;
+    let Some(t) = world.look_along(
+        mover,
+        dereth_physics::globals::VIEWER_OBJECT_INFO_STATE,
+        Sphere::new(Vec3::ZERO, SIGHT_RADIUS),
+        cell,
+        &start,
+        &end,
+    ) else {
+        return true;
+    };
+    dereth_physics::math::distance(&t.sphere_path.curr_pos, &end) <= REACH
+        || t.collision_info
+            .last_collided_object
+            .and_then(|h| world.get(h))
+            .is_some_and(|o| o.id == id)
+}
 
 /// The world a line of sight is swept through, for one frame, whose bodies the frame also reads.
 pub struct Sight<'w> {
@@ -53,20 +93,18 @@ impl<'w> Sight<'w> {
     }
 
     /// Whether the straight line from `from` to `to` is clear; `None` when the sweep cannot be
-    /// made (no place to start it from).
+    /// made (no place to start it from), or the line starts in, or gets to, a room or a landblock
+    /// that is not loaded.
     #[must_use]
     pub fn clear(&self, from: &Position, to: &Position) -> Option<bool> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, from) || !resident(&world, to) {
-            return None;
-        }
         // The cell the raised start stands in: indoors, the interior cell holding the point (a
         // metre up may be another room's); outdoors, its land cell.
-        let start_cell = world
-            .adjust_position(from, Vec3::ZERO)
-            .and_then(|(_, c)| c)
-            .unwrap_or(from.cell);
-        let start = Position::new(start_cell, from.frame);
+        let start = placed(&world, from);
+        if !resident(&world, &start) || !loaded(&world, from) || !resident(&world, to) {
+            return None;
+        }
+        let start_cell = start.cell;
         // The far end in the start's own space, across landblocks.
         let mut end = *to;
         end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, to, Vec3::ZERO);
@@ -79,24 +117,21 @@ impl<'w> Sight<'w> {
             &start,
             &end,
         )?;
-        Some(dereth_physics::math::distance(&t.sphere_path.curr_pos, &end) <= REACH)
+        reaches(&world, &start, &t.sphere_path.curr_pos, &end, to)
     }
 
     /// The straight line from `from` to `to` as [`Self::clear`] sweeps it, wider by `ask`'s
     /// margin, and, when `ask` says so, blocked by creatures too (those it names aside): whether
-    /// it is clear, and where it is first blocked and by which object. `None` when the sweep cannot
-    /// be made.
+    /// it is clear, and where it is first blocked and by which object. `None` where
+    /// [`Self::clear`] answers it.
     #[must_use]
     pub fn look(&self, from: &Position, to: &Position, ask: &SightAsk) -> Option<SightSeen> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, from) || !resident(&world, to) {
+        let start = placed(&world, from);
+        if !resident(&world, &start) || !loaded(&world, from) || !resident(&world, to) {
             return None;
         }
-        let start_cell = world
-            .adjust_position(from, Vec3::ZERO)
-            .and_then(|(_, c)| c)
-            .unwrap_or(from.cell);
-        let start = Position::new(start_cell, from.frame);
+        let start_cell = start.cell;
         let mut end = *to;
         end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, to, Vec3::ZERO);
         let end = Position::new(start_cell, end.frame);
@@ -109,9 +144,10 @@ impl<'w> Sight<'w> {
             &start,
             &end,
         )?;
+        let reached = reaches(&world, &start, &t.sphere_path.curr_pos, &end, to)?;
         // The first thing in the way: how far along the line, where, and which object.
         let mut first: Option<(f32, Position, Option<ObjectId>)> = None;
-        if dereth_physics::math::distance(&t.sphere_path.curr_pos, &end) > REACH {
+        if !reached {
             let at = t.sphere_path.curr_pos;
             let object = t
                 .collision_info
@@ -156,26 +192,19 @@ impl<'w> Sight<'w> {
 }
 
 impl Sight<'_> {
-    /// The cell `p` stands in, and `p` in it: indoors, the interior cell holding the point;
-    /// outdoors, its land cell.
     fn placed(world: &mut PhysicsWorld, p: &Position) -> Position {
-        let cell = world
-            .adjust_position(p, Vec3::ZERO)
-            .and_then(|(_, c)| c)
-            .unwrap_or(p.cell);
-        Position::new(cell, p.frame)
+        placed(world, p)
     }
 
     /// Where a sphere of `radius` swept from `from` to `to` first meets something, and what:
-    /// `Some(None)` where it reaches `to`. `None` when the sweep cannot be made, or an end is on a
-    /// landblock not loaded.
+    /// `Some(None)` where it reaches `to`. `None` where [`Self::clear`] answers it.
     #[must_use]
     pub fn ray(&self, from: &Position, to: &Position, radius: f32) -> Option<Option<RayHit>> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, from) || !resident(&world, to) {
+        let start = placed(&world, from);
+        if !resident(&world, &start) || !loaded(&world, from) || !resident(&world, to) {
             return None;
         }
-        let start = Self::placed(&mut world, from);
         let mut end = *to;
         end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, to, Vec3::ZERO);
         let end = Position::new(start.cell, end.frame);
@@ -187,7 +216,7 @@ impl Sight<'_> {
             &start,
             &end,
         )?;
-        if dereth_physics::math::distance(&t.sphere_path.curr_pos, &end) <= REACH {
+        if reaches(&world, &start, &t.sphere_path.curr_pos, &end, to)? {
             return Some(None);
         }
         let ci = &t.collision_info;
@@ -252,7 +281,8 @@ impl Sight<'_> {
             .and_then(|h| world.get(h))
             .map(|o| o.id);
         // The ground under the way it went, every so often: where it falls away by more than a
-        // step, the walk goes off a ledge there.
+        // step, the walk goes off a ledge there. Where it went, counted from the start's block.
+        let to = dereth_physics::math::pos_localtoglobal(&start, &at, Vec3::ZERO);
         let way = dereth_physics::math::xy_distance(&start, &at);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // LINT-OK: a count
         let samples = (way / WALK_SAMPLE).ceil() as u32;
@@ -262,20 +292,26 @@ impl Sight<'_> {
             let f = (k as f32 / samples as f32).min(1.0);
             let mut p = start;
             p.frame.origin = Vec3::new(
-                start.frame.origin.x + (at.frame.origin.x - start.frame.origin.x) * f,
-                start.frame.origin.y + (at.frame.origin.y - start.frame.origin.y) * f,
+                start.frame.origin.x + (to.x - start.frame.origin.x) * f,
+                start.frame.origin.y + (to.y - start.frame.origin.y) * f,
                 last.unwrap_or(start.frame.origin.z),
             );
             // The previous sample's height can be below the next room's
             // floor on an uphill ramp. If it is outside all visible rooms,
             // resolve the room at the top of the downward probe instead.
-            let mut cell = world.adjust_position(&p, Vec3::ZERO).and_then(|(_, c)| c);
-            if cell.is_none() && p.cell.index() >= 0x100 {
+            let mut found = world.adjust_position(&p, Vec3::ZERO);
+            if found.and_then(|(_, c)| c).is_none() && p.cell.index() >= 0x100 {
                 let mut top = p;
                 top.frame.origin.z += WALK_STEP + GROUND_RADIUS;
-                cell = world.adjust_position(&top, Vec3::ZERO).and_then(|(_, c)| c);
+                found = world.adjust_position(&top, Vec3::ZERO).map(|(mut q, c)| {
+                    q.frame.origin.z = p.frame.origin.z;
+                    (q, c)
+                });
             }
-            p.cell = cell.unwrap_or(p.cell);
+            // A sample past the block's edge is counted from the next block's corner.
+            if let Some((q, Some(cell))) = found {
+                p = Position::new(cell, q.frame);
+            }
             let ground = ground_below(&mut world, self.mover, &p, WALK_STEP);
             match (last, ground) {
                 (Some(a), Some(b)) if a - b <= WALK_STEP => last = Some(b),
@@ -285,10 +321,11 @@ impl Sight<'_> {
                     let g = ((k - 1) as f32 / samples as f32).min(1.0);
                     let mut stop = start;
                     stop.frame.origin = Vec3::new(
-                        start.frame.origin.x + (at.frame.origin.x - start.frame.origin.x) * g,
-                        start.frame.origin.y + (at.frame.origin.y - start.frame.origin.y) * g,
+                        start.frame.origin.x + (to.x - start.frame.origin.x) * g,
+                        start.frame.origin.y + (to.y - start.frame.origin.y) * g,
                         last.unwrap_or(start.frame.origin.z),
                     );
+                    let stop = placed(&world, &stop);
                     return Some(WalkSeen {
                         clear: false,
                         stop: Some(stop),
@@ -314,11 +351,11 @@ impl Sight<'_> {
 
     /// Where the body is put down to stand at `at`, as the client puts a body down: `Some(None)`
     /// where that is more than `within` metres off. `None` when the placement cannot be made, or
-    /// `at` is on a landblock not loaded.
+    /// `at` is on a landblock or in a room not loaded.
     #[must_use]
     pub fn stand(&self, at: &Position, within: f32) -> Option<Option<Position>> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, at) {
+        if !loaded(&world, at) {
             return None;
         }
         let asked = Self::placed(&mut world, at);
@@ -414,7 +451,100 @@ const WALK_REACH: f32 = 0.3;
 /// drop, metres.
 const WALK_STEP: f32 = 1.5;
 
-/// Whether the landblock `p` stands in is loaded: a line with an end where none is cannot be told.
+/// The cell `p` stands in, and `p` in it: indoors, the interior cell holding the point; outdoors,
+/// its land cell, the place counted from that cell's own landblock where `p` lies past the edge of
+/// the block it names.
+pub(crate) fn placed(world: &PhysicsWorld, p: &Position) -> Position {
+    match world.adjust_position(p, Vec3::ZERO) {
+        Some((at, cell)) => Position::new(cell.unwrap_or(at.cell), at.frame),
+        None => *p,
+    }
+}
+
+/// Whether what `p` stands in is loaded: its landblock and, indoors, its room. A dungeon holds only
+/// the rooms the player's room sees, so a loaded landblock does not mean that all its rooms are. A
+/// point past the edge of the room it names, in no loaded room that one sees, may be in one of
+/// those that are not.
+fn loaded(world: &PhysicsWorld, p: &Position) -> bool {
+    if !resident(world, p) {
+        return false;
+    }
+    if p.cell.index() < 0x100 {
+        return true;
+    }
+    let cells = dereth_physics::CellResolver::new(world.land());
+    let Some(room) = cells.get_visible(p.cell) else {
+        return false;
+    };
+    cells
+        .find_visible_child_cell(&room, p.frame.origin)
+        .is_some()
+        || room
+            .stab_list()
+            .iter()
+            .all(|c| c.index() < 0x100 || cells.get_visible(*c).is_some())
+}
+
+/// Whether a sphere swept from `start` toward `end`, the place `to` in `start`'s own space, and
+/// stopped at `at`, got there. `None` where that cannot be told: it went through a room that is not
+/// loaded, or got to a place in one. What stops it in the loaded rooms stops it whatever lies past.
+fn reaches(
+    world: &PhysicsWorld,
+    start: &Position,
+    at: &Position,
+    end: &Position,
+    to: &Position,
+) -> Option<bool> {
+    if passes_unloaded(world, start, at) {
+        return None;
+    }
+    let reached = dereth_physics::math::distance(at, end) <= REACH;
+    (!reached || loaded(world, to)).then_some(reached)
+}
+
+/// Whether the straight line from `start` to `at` goes through a doorway into a room that is not
+/// loaded. Nothing stops a sphere in there, so what it meets past the doorway cannot be told.
+fn passes_unloaded(world: &PhysicsWorld, start: &Position, at: &Position) -> bool {
+    let cells = dereth_physics::CellResolver::new(world.land());
+    let a = start.frame.origin;
+    let b = dereth_physics::math::pos_localtoglobal(start, at, Vec3::ZERO);
+    let (mut id, mut gone) = (start.cell, 0.0);
+    for _ in 0..MAX_DOORWAYS {
+        let Some(Cell::Env { geom, .. }) = cells.get_visible(id) else {
+            // Out on the land, whose landblock is loaded or stops the sweep.
+            return false;
+        };
+        let point = dereth_physics::math::globaltolocal(&geom.frame, a);
+        let end = dereth_physics::math::globaltolocal(&geom.frame, b);
+        let dir = Vec3::new(end.x - point.x, end.y - point.y, end.z - point.z);
+        let ray = Ray { point, dir };
+        // The first doorway out of this room past the one the line came in by.
+        let next = geom
+            .portals
+            .iter()
+            .filter(|p| (p.plane().normal.dot(dir) > 0.0) == p.portal_side)
+            .filter_map(|p| Some((p.portal.polygon_hits_ray(&ray, false)?, p.other_cell_id)))
+            .filter(|(t, _)| (gone..=1.0).contains(t))
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        let Some((t, other)) = next else {
+            return false;
+        };
+        let other = CellId(other);
+        if other.index() < 0x100 || other.0 == u32::MAX {
+            return false;
+        }
+        if cells.get_visible(other).is_none() {
+            return true;
+        }
+        (id, gone) = (other, t);
+    }
+    false
+}
+
+/// The most doorways a line is followed through.
+const MAX_DOORWAYS: usize = 64;
+
+/// Whether the landblock `p` stands in is loaded.
 fn resident(world: &PhysicsWorld, p: &Position) -> bool {
     #[allow(clippy::cast_possible_truncation)] // LINT-OK: a cell id's top half is its landblock
     let block = dereth_primitives::LandblockId((p.cell.0 >> 16) as u16);

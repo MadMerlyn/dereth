@@ -379,7 +379,7 @@ pub struct Snapshot {
 }
 
 /// The data sets the Library downloads, the list built in, read once.
-fn catalogue() -> &'static Catalogue {
+pub(crate) fn catalogue() -> &'static Catalogue {
     static LIST: std::sync::OnceLock<Catalogue> = std::sync::OnceLock::new();
     LIST.get_or_init(Catalogue::built_in)
 }
@@ -1121,8 +1121,8 @@ impl Backend {
 
     /// `w`, when it is a world this launcher hosts, as the launcher knows it: up or down as its
     /// supervisor says, whatever any ping answered; its players, when the world itself gave no
-    /// count; its rules, from its settings; and its era, from its settings while the world says
-    /// none itself.
+    /// count; its rules, from its settings; and its era and month, from its settings and its
+    /// folder while the world says none itself.
     fn as_hosted(&self, mut w: World) -> World {
         let Some(h) = self.hosted.get(&w.slug) else {
             return w;
@@ -1147,6 +1147,7 @@ impl Backend {
                 w.era = Some(era.clone());
                 w.era_source = Some(Told::Host);
                 w.era_state = EraState::Known;
+                w.month.clone_from(&h.month);
             }
         }
         w.host_phase = Some(h.phase.clone());
@@ -2536,6 +2537,12 @@ impl Backend {
     /// Stop the download that is going; what it downloaded is kept for the next try.
     pub fn cancel_get_dats(&mut self) {
         self.download_cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// How the last download goes, or went.
+    #[must_use]
+    pub fn download_status(&self) -> Option<crate::downloads::Status> {
+        self.download.clone()
     }
 
     /// Forget how the last download went, once it is over.
@@ -4690,6 +4697,48 @@ mod tests {
         assert_eq!(w.ruleset.as_deref(), Some("PvE"));
     }
 
+    /// A hosted world on a month of the game shows it while it is stopped and says nothing; once it
+    /// says an era of its own, what it says is shown.
+    #[test]
+    fn a_hosted_worlds_month_is_shown_while_it_says_none() {
+        use dereth_launch::world::Month;
+        let (mut b, _dir) = backend("hosted-month");
+        let (host, slug) = hosted_empyrean(&mut b, "eor");
+        b.refresh_hosted();
+        assert_eq!(b.world(&slug).unwrap().month, None);
+        let may = Month::of("2014-05-may-patch", "May Patch", "2014-05-08");
+        crate::host_world::save(
+            &host,
+            &crate::host_world::Record {
+                named: may.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        b.refresh_hosted();
+        let w = b.world(&slug).unwrap();
+        assert_eq!((w.month, w.era_source), (may, Some(Told::Host)));
+
+        let _running = supervisor_says(&host, "running", None);
+        let june = Month::of(
+            "2001-06-chains-of-command",
+            "Chains of Command",
+            "2001-06-19",
+        );
+        b.live.insert(
+            slug.clone(),
+            LiveStatus {
+                state: WorldState::Online,
+                era: Some("launch".into()),
+                month: june.clone(),
+                ..LiveStatus::default()
+            },
+        );
+        b.refresh_hosted();
+        let w = b.world(&slug).unwrap();
+        assert_eq!((w.month, w.era_source), (june, Some(Told::World)));
+    }
+
     /// A launch of an Asheron's Call 2 world is kept as any launch is: the account for the world,
     /// what was played there last, the combination first on Play, and the running game, which
     /// Discord shows as that game's.
@@ -6751,6 +6800,7 @@ mod tests {
                         software: "Empyrean".into(),
                         software_version: "0.2.0".into(),
                         world_name: "Loopback".into(),
+                        month: None,
                     }
                     .encode(),
                     _ => return,
@@ -7471,7 +7521,7 @@ mod tests {
         assert_eq!(view.chosen, None, "nothing chosen: the page asks");
         assert_eq!(
             view.offers.iter().map(|o| o.name).collect::<Vec<_>>(),
-            ["Horizon", "Phosphor", "Modern", "Classic"]
+            ["Horizon", "Phosphor", "Modern", "Fixed", "Classic"]
         );
         let json = serde_json::to_string(&b.snapshot()).unwrap();
         assert!(json.contains("\"interface\":{\"chosen\":null"), "{json}");

@@ -655,17 +655,22 @@ fn a_playtest_stays_in_the_world_where_a_scripted_entry_logs_off_at_once() {
 mod backdrop_vista;
 mod bulk_patch;
 mod found_as_drawn;
+mod land_sounds;
 mod login_tunnel;
+mod other_worlds;
 mod patch_rebuild;
 mod places_learned;
+mod plugin_notice;
 mod position_hold;
 mod refused_records;
 mod relayed_patch;
 mod rooms_held;
 mod rooms_lost;
+mod silent_blind;
 mod teleport_arrival;
 mod travel_feed;
 mod travel_rounds;
+mod world_lists;
 mod world_refusal;
 mod world_watch;
 
@@ -1106,9 +1111,11 @@ ac1999=Classic
     )
     .unwrap();
     let mut app = start("ac1999", Interface::Horizon);
+    // Said in the chat, not on the status line, which a chat window leaves out.
     let said = app.objects.world.scroll.drain().into_iter().any(|l| {
-        l.body
-            .contains("Classic needs Classic data files: starting in Horizon.")
+        l.chat_type != dereth_client_model::scroll::LOCAL_ERROR_TYPE
+            && l.body
+                .contains("Classic needs Classic data files: starting in Horizon.")
     });
     if classic_files {
         assert_eq!(Interface::chosen(), Interface::Classic);

@@ -762,6 +762,10 @@ struct EnvCellDraw {
     remaster: remaster_bridge::RoomRecord,
 }
 
+/// What a static pool is built for: the player's cell, the resident blocks, and the rooms they
+/// draw ([`BlockDraw::cells_serial`]).
+type StaticPoolKey = (u32, Vec<(i32, i32)>, u64);
+
 /// A cell's baked statics as cell drawing offers them: part by part.
 ///
 /// The client keeps an object's parts, not its triangles, in every cell the object is
@@ -784,6 +788,10 @@ struct CellObjects {
     guests: Vec<(u32, u32)>,
     /// This cell's parts registered in land cells, as `(land cell id, part index)`.
     outdoors: Vec<(u32, u32)>,
+    /// Per static of the cell, in the dat's order: the other cells the search for the cells it
+    /// is registered in came to, the block's rooms that were not held then among them. The
+    /// search goes no further than such a room, so it is made again when one is taken in.
+    reaches: Vec<Vec<CellId>>,
 }
 
 /// One part of a baked cell static, as the per-object test and the once-a-frame rule need it.
@@ -1409,6 +1417,9 @@ pub struct SceneDraw {
     /// `App::frame`; read by [`WorldScene::view_params`], which is where it reaches both the
     /// device rect and the projection's aspect.
     game_viewport: Option<dereth_render::camera::Viewport>,
+    /// The window's size in pixels when the world last streamed: [`Self::pose_skins`] runs without
+    /// the device.
+    window: (u32, u32),
     /// Every resident block's geometry, keyed by `(block_x, block_y)` rather than by window
     /// index so that a scroll moves nothing: [`LandblockWindow::update_block`] already moves
     /// the slots, and this only has to gain what it fetched and lose what it released.
@@ -1460,15 +1471,15 @@ pub struct SceneDraw {
     /// The floor under the world's ambient light, `0xRRGGBB`; 0 for none. See
     /// [`Self::set_ambient_floor`].
     ambient_floor: u32,
-    /// What the static pool was last built for: the player's cell id and the resident block
-    /// set. Retail rebuilds on the cell change alone; this build's blocks can arrive after
-    /// the cell did, so a new resident block is a rebuild too (a superset of retail's
-    /// rebuilds).
-    static_pool_key: Option<(u32, Vec<(i32, i32)>)>,
+    /// What the static pool was last built for ([`Self::static_pool_key_now`]). Retail rebuilds
+    /// on the cell change alone, once the cells it takes in are there; this build's blocks and
+    /// rooms can arrive after the cell did, so a change of those drawn is a rebuild too (a
+    /// superset of retail's rebuilds).
+    static_pool_key: Option<StaticPoolKey>,
     /// The cells whose light records the two pools take, as the client's visible-cell table
-    /// holds them for the player's cell ([`Self::light_cells`]); `None` takes every cell's.
-    /// Built with the static pool.
-    light_cells: Option<BTreeSet<u32>>,
+    /// holds them for the player's cell ([`Self::light_cells`]), and each one's turn in it; `None`
+    /// takes every cell's. Built with the static pool.
+    light_cells: Option<BTreeMap<u32, usize>>,
     /// `character_parts[i]` draws `part_array.parts[i]`. Built once: nothing here
     /// swaps a part's `gfxobj_id`, because that is `ObjDesc` and comes from the server.
     character_parts: Vec<PartLevels>,
@@ -1698,7 +1709,7 @@ pub struct SceneDraw {
     /// Rooms made ahead and made ready to draw, a few a frame, not yet taken in.
     ready_draws: baking::KeptDraws,
     /// The pictures the rooms made ahead draw with, made with them.
-    ahead_pictures: HashMap<DataId, Arc<PrefetchedTexture>>,
+    ahead_pictures: HashMap<PictureKey, Arc<PrefetchedTexture>>,
     /// The last ask the rooms-ahead thread has answered.
     rooms_ahead_answered: u64,
     /// What the scene's own parts of the last frame took on the processor.
@@ -3140,6 +3151,11 @@ struct GroundChoice {
     drawn: u32,
 }
 
+/// What models drawn as fixed objects wear, by model: each of its parts' texture swaps and
+/// palette, `None` for a part that keeps its own. A tool that stands a world's creatures in its
+/// landblocks gives it ([`SceneDraw::dress_models`]); a client's is empty.
+pub type DressedModels = HashMap<DataId, Arc<[Option<dereth_animation::parts::SurfaceOverrides>]>>;
+
 /// The three memos an [`ObjectBaker`] would otherwise hold for the length of one bake, kept for
 /// the length of the session because a block can enter the window at any time.
 pub(crate) struct BakeCache {
@@ -3233,6 +3249,8 @@ pub(crate) struct BakeCache {
     /// resulting value: the value the *live* preference holds, re-read by
     /// [`WorldScene::update_from_preferences`] on every frame the option moves.
     pub(crate) image_scale: dereth_render::texture::ImageScale,
+    /// What the fixed objects' models wear, which each of their parts is baked in.
+    pub(crate) dressed: Arc<DressedModels>,
     /// How many surface resolves were left pending on the mip worker, ever. A bake compares it
     /// before and after to learn whether it has to be taken again.
     pub(crate) pending_surfaces: u64,
@@ -3257,8 +3275,8 @@ pub(crate) struct BakeCache {
     /// The pictures of the surfaces a bake off the frame decoded, by surface, while the frame
     /// finishes that bake: a surface resolved then takes its picture from here instead of
     /// decoding it. Empty at any other time.
-    // ORDER-OK: looked up by surface only.
-    pub(crate) prefetched: HashMap<DataId, Arc<PrefetchedTexture>>,
+    // ORDER-OK: looked up by picture only.
+    pub(crate) prefetched: HashMap<PictureKey, Arc<PrefetchedTexture>>,
     /// While the remaster draws the world: the one texel every textured surface this cache
     /// resolves takes in place of its picture, which is then neither decoded nor uploaded.
     /// `None` while the scene draws the world itself.
@@ -3407,6 +3425,23 @@ pub(crate) struct SurfaceAppearance {
     /// The shift palette, as the recipe that builds it. `None` leaves the `RenderSurface`'s own
     /// `default_palette_id` in place.
     pub(crate) palette: Option<PaletteComposition>,
+}
+
+/// A picture a surface draws with: its own, or its own under what the model wears.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PictureKey {
+    pub(crate) surface: DataId,
+    pub(crate) appearance: SurfaceAppearance,
+}
+
+impl From<DataId> for PictureKey {
+    /// `surface`'s own picture.
+    fn from(surface: DataId) -> Self {
+        Self {
+            surface,
+            appearance: SurfaceAppearance::default(),
+        }
+    }
 }
 
 /// A shift palette as modified-palette construction plus the build:
@@ -3628,6 +3663,8 @@ struct ObjectBaker<'a> {
     parts: Option<Vec<CellStaticPart>>,
     /// The index among the cell's statics of the object being placed.
     object: u32,
+    /// What the part being placed wears ([`BakeCache::dressed`]).
+    wears: Option<dereth_animation::parts::SurfaceOverrides>,
     /// Bounding spheres worked out ahead of [`Self::finish`], by surface.
     // ORDER-OK: looked up by key only.
     spheres: HashMap<BatchKey, (Vec3, f32)>,
@@ -3683,6 +3720,7 @@ impl<'a> ObjectBaker<'a> {
             instances: 0,
             parts: None,
             object: 0,
+            wears: None,
             spheres: HashMap::new(),
             #[cfg(feature = "remaster")]
             placed: Vec::new(),
@@ -3700,9 +3738,9 @@ impl<'a> ObjectBaker<'a> {
     /// One physics body at a world frame: compose each part's frame, scale its mesh, and append
     /// its triangles to the right group.
     ///
-    /// Scaled frame composition places a part
-    /// ([`dereth_world_render::objects::parts::combine_scaled`]); the mesh itself is scaled
-    /// separately through `gfxobj_scale`, and conflating the two makes parts drift apart.
+    /// A part stands at its setup's own offset, whatever the object's scale: generated scenery
+    /// takes its scale once its parts are placed, and nothing places them again. Only the meshes
+    /// are scaled, through `gfxobj_scale`, so a tree at 0.8 has its crown at the full height.
     #[cfg(test)]
     fn add_object(&mut self, obj_id: DataId, frame: &Frame, scale: f32) {
         self.add_object_kind(obj_id, frame, scale, false);
@@ -3737,8 +3775,9 @@ impl<'a> ObjectBaker<'a> {
             .entry(obj_id)
             .or_insert_with(|| resolve_parts(store, obj_id))
             .clone();
-        let s = Vec3::new(scale, scale, scale);
+        let dress = self.cache.dressed.get(&obj_id).cloned();
         for (index, part) in parts.into_iter().enumerate() {
+            self.wears = dress.as_ref().and_then(|d| d.get(index)?.clone());
             // The part draw guard `if (gfxobj[deg_level] != NULL)`.
             // A baked mesh stands for the near band, and at `d = 0` eleven of the retail
             // dat's degrade records select their `FLT_MAX` terminator, whose `gfxobj_id` is 0:
@@ -3747,9 +3786,9 @@ impl<'a> ObjectBaker<'a> {
                 self.cache.parts_not_drawn += 1;
                 continue;
             }
-            let world = dereth_world_render::objects::parts::combine_scaled(frame, &part.frame, s);
+            let world = dereth_terrain::math::combine(frame, &part.frame);
             // The part's mesh scale, `gfxobj_scale`: the setup's default scale for the part
-            // times the object's. The offset above takes the object's scale alone.
+            // times the object's. The offset above takes neither.
             let mesh_scale = Vec3::new(
                 part.scale.x * scale,
                 part.scale.y * scale,
@@ -3959,13 +3998,23 @@ impl<'a> ObjectBaker<'a> {
                 })
             });
             // Scenery, buildings and statics carry no object-description overrides; block
-            // initialization makes them straight from the dat.
+            // initialization makes them straight from the dat. Only a tool's models wear any.
+            let appearance = if self.wears.is_some() {
+                let textures = TextureStore::with_environment_texture_detail(
+                    store,
+                    self.cache.environment_texture_detail,
+                );
+                self.cache
+                    .appearance_for(store, &textures, g.surface, self.wears.as_ref())
+            } else {
+                SurfaceAppearance::default()
+            };
             let key = BatchKey {
                 material: GroupKey {
                     surface: g.surface,
                     two_sided: g.two_sided,
                     tiled: g.tiled,
-                    appearance: SurfaceAppearance::default(),
+                    appearance,
                 },
                 building_pass,
                 instance: blends.then_some(self.instances),
@@ -4225,18 +4274,14 @@ impl BakerAssembly {
         }
     }
 
-    /// The surfaces whose pictures [`ObjectBaker::finish`] resolves, with no appearance of
-    /// their own: the surface records, each once.
-    pub(super) fn surfaces(&self) -> Vec<DataId> {
-        let mut out: Vec<DataId> = self
-            .order
-            .iter()
-            .filter(|k| k.material.appearance == SurfaceAppearance::default())
-            .filter_map(|k| k.material.surface)
-            .collect();
-        out.sort_unstable_by_key(|id| id.0);
-        out.dedup();
-        out
+    /// The pictures [`ObjectBaker::finish`] resolves its surfaces to.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = PictureKey> + '_ {
+        self.order.iter().filter_map(|k| {
+            Some(PictureKey {
+                surface: k.material.surface?,
+                appearance: k.material.appearance.clone(),
+            })
+        })
     }
 }
 

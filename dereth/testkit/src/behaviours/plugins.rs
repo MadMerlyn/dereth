@@ -38,6 +38,34 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-cast-behind-one-refused-after-its-windup-waits-for-the-servers-second-end",
+        says: "A server that refuses a cast once the character has said its words (the target went out \
+               of reach, or the spell can't be cast there) ends it twice: with the refusal, and with \
+               no error when the character's motion is over. The next busy-gated action waits for \
+               that second end, so no cast is answered by the end of the one before it, and goes \
+               after two seconds when none comes. One refused before the words holds nothing up; a \
+               wielded caster's own spell, which has no words, is always waited for.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CAST-SECOND-END"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them",
+        says: "A cast the server refuses fails its promise though the server acknowledges it with no \
+               error: refused in words, as a transient line before the character says the spell's \
+               words, it fails with the server's words, and so does a wielded caster's own spell; \
+               refused with an error in the same frame as the acknowledgement, it fails with the \
+               error. A transient line that comes once the character has said the spell's words, and \
+               the word that the character linked with a lifestone or a portal, fail no cast.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CAST-REFUSED-IN-WORDS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_cast_the_server_refuses_in_words_fails_with_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-click-loots-a-corpse-one-awaited-request-at-a-time",
         says: "A click on a plugin's button starts a loot: the corpse is opened, only the item the \
                loot profile cannot decide from what every client sees is appraised, and each \
@@ -257,6 +285,16 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TRAIN-SKILL"),
         station: "dereth-testkit::cpu::plugins::scenario_a_skill_is_trained_only_after_the_players_gesture_at_its_price_in_credits",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer",
+        says: "A teleport notice leaves the plugin's use pending until its own answer arrives. A \
+               portal's refusal for traveling too soon still fails the use.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PORTAL-NOTICE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_teleport_notice_leaves_a_use_to_its_own_answer",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -682,6 +720,18 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-EXPRESSIONS-UB"),
         station: "dereth-testkit::cpu::plugins::scenario_utilitybelts_additions_to_the_expression_language_evaluate_as_documented",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.bindings.a-key-a-plugin-gives-is-saved-in-the-shown-interfaces-key-map-or-the-player-is-told-once",
+        says: "Under the modern, the classic and the Horizon interface alike, a key a plugin gives \
+               an action or a command is written to that interface's own key map. While the file \
+               is read-only the chat says once that the keys cannot be saved, naming it, and the \
+               file is left as it is.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-SAVED"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_key_a_plugin_gives_is_saved_in_the_shown_interfaces_key_map_or_the_player_is_told_once",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "plugins.bindings.a-key-given-to-a-plugins-command-runs-it-as-a-gesture-and-comes-off-what-had-it",
@@ -2170,7 +2220,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.interfaces.a-plugins-hotkey-and-marks-work-under-every-interface",
         says: "A plugin's hotkey runs its command, and its markers and shapes are drawn in the \
-               world, under the modern, the classic and the Horizon interface alike.",
+               world, under the modern, the classic and the Horizon interface alike. Control, Shift \
+               and Alt are let go when the window loses the focus.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-EVERY-INTERFACE"),
@@ -2455,7 +2506,7 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "plugins.nav.a-door-no-use-opens-is-opened-by-its-lever",
-        says: "A door that cannot be used, which the server publishes a lever for, is planned                as passable: at it the walk goes to the nearest lever a walk reaches, uses it (a                plate is stepped on), and walks through once the door stands open, going back to                the lever a few times if it shuts first; with no lever reached, the door is                planned round.",
+        says: "A door that cannot be used, which the server publishes a lever for, is planned                as passable: at it the walk goes to the nearest lever a walk reaches, uses it, whether or not the character can walk through it (a                plate is stepped on), and walks through once the door stands open, going back to                the lever a few times if it shuts first; with no lever reached, the door is                planned round.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-LEVER-DOOR"),
@@ -2527,6 +2578,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.a-dungeon-walked-into-from-the-land-is-planned-whole",
+        says: "A dungeon that goes on under a building is planned over every one of its rooms, \
+               though the character walked in from the land and holds only the building's rooms \
+               and those in sight: a walk from deep inside it is found.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DUNGEON-FROM-LAND"),
+        station: "dereth-navigation::dat::steering::a_walk_goes_on_inside_a_dungeon_walked_into_from_the_land",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.a-dungeons-drops-are-links-of-its-mesh-marked-and-never-walked",
         says: "The client's planner finds a dungeon's drops off its ledges when it builds the dungeon's \
                mesh and holds them as links of it, kept with it between sessions: marked, never \
@@ -2578,7 +2640,11 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked",
         says: "A held motion presses one of the game's movement controls (a step forward or back, \
                a sidestep or a turn), with the walk key when asked, for the time asked and then \
-               lets it go; an unknown motion, or one held longer than ten seconds, is refused.",
+               lets it go; an unknown motion, or one held longer than ten seconds, is refused. \
+               One asked for while the server hides the character, as it does from a teleport \
+               until the client's portal screen ends, is pressed once it is shown again, and so \
+               is a jump; a turn's three seconds are counted from then too. One the character isn't \
+               shown for within thirty seconds fails.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-MOTION"),
@@ -2605,6 +2671,18 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DUNGEON-PARTS"),
         station: "dereth-navigation::dat::parts::a_journey_between_parts_of_a_dungeon_takes_its_portal_and_none_leaves_a_part_with_no_way_out",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth",
+        says: "A journey with a creature standing on each of two ways tries each once and fails, \
+               saying `blocked` and which creature stopped the character last; it does not go \
+               back and forth between them, however far apart they stand. A way a creature \
+               stopped the character on is taken again once that creature has moved or gone.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-CREATURE-BLOCKS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_journey_a_creature_stops_says_which_creature",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted",
@@ -2760,6 +2838,17 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-STORE-UNREAD-KEPT"),
         station: "dereth-client-runtime::lib::travel::store_files_tests::a_store_file_that_does_not_read_is_left_byte_for_byte_and_the_session_keeps_what_it_learns",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.nav.a-line-into-a-dungeon-room-not-loaded-cannot-be-told",
+        says: "In a dungeon, whose rooms are loaded as the player's room sees them, a line of sight \
+               or a ray that starts in a room not loaded, gets to one or goes through one cannot be \
+               told, and no place to stand there can; one a loaded wall stops first is blocked.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SIGHT-ROOMS"),
+        station: "dereth-client::dat::world::interior_sight_probe::a_line_into_a_room_not_held_cannot_be_told_until_it_is_held",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "plugins.nav.a-list-of-known-places-that-narrows-nothing-answers-a-page-nearest-first",
@@ -3403,6 +3492,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.rooms-of-a-dungeon-walked-into-are-on-the-land-its-way-in-opens-onto",
+        says: "A building's rooms, and those of a dungeon that goes on from it, are on the stretch \
+               of land their nearest doorway to it opens onto, whatever land lies over them: a \
+               journey between two rooms of such a dungeon is a walk.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DUNGEON-LAND-DOOR"),
+        station: "dereth-client-runtime::lib::planning::land_region_tests::a_journey_inside_a_dungeon_walked_into_is_a_walk_whatever_land_lies_over_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.routes-are-searched-a-polygon-of-the-navigation-mesh-at-a-time",
         says: "The client's planner makes a region's standing places into a navigation mesh: \
                convex polygons, each over places of one floor that a body walks straight \
@@ -3502,7 +3602,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.net.requests-reach-only-the-listed-domains-over-https",
         says: "A plugin's HTTPS requests go out only when its manifest names net.http and lists \
-               the request's domain (its subdomains too), never over plain http; any other request \
+               the request's domain (its subdomains too), never over plain http, never to another \
+               site by a header and never to a private address, however it is written; any other request \
                fails its promise saying which is missing, and each settles with the answer or with \
                why it failed.",
         since: THIS_CLIENT,
@@ -3836,6 +3937,19 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-PREGAME"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_picks_a_character_and_retries_a_refused_entry",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.pregame.a-plugins-log-out-can-leave-a-notice-on-the-character-screen",
+        says: "A plugin that logs the character out can give a short notice with it. The character \
+               screen shows it after the plugin's name, above the world's own message, as one \
+               plain line of at most 200 characters, until a world is entered, the connection ends or \
+               the player closes the message; a refused entry keeps it. A log-out without a notice \
+               shows none.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-LOGOUT-NOTICE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugins_log_out_can_leave_a_notice_on_the_character_screen",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -5064,7 +5178,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "The Buffbot sample, in a world that denies combat and allows support, answers help and \
                list tells and buffs each player who tells it a profile's name in turn: each family of \
                the profile at the highest level it knows, the player told its place in line, and Done \
-               when its buffs are cast.",
+               when its buffs are cast. A player of another world is told it can't be buffed, and \
+               takes no place in the line.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-BUFFBOT-TELLS"),
@@ -5580,23 +5695,12 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises",
         says: "The Tank casts each buff at the highest level its buffed skill casts reliably (the \
                spell's difficulty and SpellDiffExcessThreshold-Buff more), climbs to a higher \
-               level once the skill reaches it, and with too little mana for a buff casts Stamina \
-               to Mana first.",
+               level once the skill reaches it, and where its mana allows refills it with Stamina \
+               to Mana before a buff would leave too little to cast that.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-PYRAMID"),
         station: "dereth-testkit::cpu::plugins::scenario_the_tank_buffs_at_the_level_its_skill_reaches_and_climbs_as_it_rises",
-        tier: Tier::Cpu,
-    },
-    behaviour! {
-        id: "plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character",
-        says: "Where two or more pieces of armor want the same item buff, the Tank casts it once \
-               on the character, which does every piece; where that shows nothing on them, it \
-               casts on each piece instead.",
-        since: THIS_CLIENT,
-        divergence: "CD-plugins",
-        evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-ARMOR-SELF"),
-        station: "dereth-testkit::cpu::plugins::tank::scenario_the_tank_buffs_the_armor_worn_with_one_cast_on_the_character",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -5627,8 +5731,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.samples.the-tank-casts-random-protections-on-players-nearby",
         says: "With VTank's RandomHelperBuffs on and nothing to fight, the Tank casts a \
-               protection it knows on a player nearby every RandomHelperIntervalSeconds; with it \
-               off, none.",
+               protection it knows on a player nearby every RandomHelperIntervalSeconds, but never \
+               on a player of another world, whom no spell reaches; with it off, none.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-HELPER-BUFFS"),
@@ -5840,7 +5944,7 @@ pub static ROWS: &[Behaviour] = &[
                from the selection (VTank's FC, /tank follow) or embedded in a meta: held within \
                NavCloseStopRange of it, straight at it, or with FollowAroundCorners along the \
                places it passed, round a wall a straight walk stops at; saved, it is VTank's follow \
-               route file.",
+               route file. A player of another world it never follows, nor asks to join.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-FOLLOW"),
@@ -6265,7 +6369,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands",
         says: "With VTank's AutoFellowManagement the Tank, leading a fellowship, recruits a player \
                who tells it xp and stands near, with VTank's own lines; tells one too far so and \
-               recruits it on its second chance once near; answers help with the commands; and \
+               recruits it on its second chance once near; tells a player of another world it \
+               recruits only players of its own world; answers help with the commands; and \
                answers nothing with the option off.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
@@ -6629,7 +6734,7 @@ pub static ROWS: &[Behaviour] = &[
                line to a monster beyond melee distance, the Tank walks round them along the \
                client's route before attacking: from there the attack would be a charge straight \
                at the monster, which their body stops short. Someone off the line does not hold \
-               the attack up.",
+               the attack up, nor does a player of another world on it, whom nothing runs into.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-CHARGE-BLOCKED"),

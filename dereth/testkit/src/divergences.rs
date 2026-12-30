@@ -299,9 +299,9 @@ pub static DIVERGENCES: &[Divergence] = &[
                  another world's folder is refused, and every record is checked against the \
                  manifest; a manifest or a record too long for one message comes in parts, taken \
                  once every part is in, and the deletions it names are written whether it comes before the \
-                 start of the patch or after it. The end of a patch waits for a manifest's missing \
-                 parts a minute at most, and then goes without them. Records are written a share \
-                 of each frame, so a backlog never holds one frame for long. A refused world is not \
+                 start of the patch or after it. The end of a patch waits for a manifest still \
+                 to come, or its missing parts, a minute at most, and then goes without them. \
+                 Records are written a share of each frame, so a backlog never holds one frame for long. A refused world is not \
                  played: the session ends before the character list, and a refusal the client can \
                  tell at the start is made before it connects. \
                  The overlay a client kept for a world over other files than those in use now is \
@@ -603,10 +603,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "CD-bulk-patch",
         title: "The patch can come as one TCP stream",
-        change: "Answering a server's update exchange with an overlay of its own, the desktop                  client asks for the patch as a stream (a flag in its answer, which a server that                  knows none ignores). A server that offers one (Empyrean) names a port and a                  single-use token; the client reads every record from a TCP connection to that                  port at the server's address, as fast as the connection carries them, and                  applies each as the record message it stands for, checked against the overlay                  manifest as before: once the manifest and the start of the patch are in, and for                  a share of each frame, so the screens go on drawing its progress. An offer it did not ask for, or cannot open, is declined                  whole; a stream that breaks, stalls or ends early is declined with the records                  still pending, which the server then sends the old way, and so is one that has brought all it can while its records still wait for the manifest or the start of the patch a minute later. In the browser,                  playing over the server's WebSocket endpoint, the client asks for the same                  stream over a second connection to that endpoint, which the page opens and the                  client paces by the bytes it grants the server, withholding them while its                  records wait to be written. --no-bulk-patch never asks. The final client had no                  such stream.",
+        change: "Answering a server's update exchange with an overlay of its own, the desktop                  client asks for the patch as a stream (a flag in its answer, which a server that                  knows none ignores). A server that offers one (Empyrean) names a port and a                  single-use token; the client reads every record from a TCP connection to that                  port at the server's address, as fast as the connection carries them, and                  applies each as the record message it stands for, checked against the overlay                  manifest as before: once the manifest and the start of the patch are in, and for                  a share of each frame, so the screens go on drawing its progress. An offer it did not ask for, or cannot open, is declined                  whole; a stream that breaks, stalls or ends early is declined with the records                  still pending, which the server then sends the old way, and so is one that has brought all it can while its records still wait for the manifest or the start of the patch a minute later, or a minute after the last part of a manifest sent in parts. The stream brings the overlay manifest too, ahead of the records, from a server that offers it so; one that ends before the manifest is whole is declined at once, and the server sends the manifest the old way as well. In the browser,                  playing over the server's WebSocket endpoint, the client asks for the same                  stream over a second connection to that endpoint, which the page opens and the                  client paces by the bytes it grants the server, withholding them while its                  records wait to be written. --no-bulk-patch never asks. The final client had no                  such stream.",
         why: "The update exchange's own messages need a fixed rate the slowest client can keep \
               up with; past it the client's lost-packet list overflows and the patch stops. A \
-              stream paced by TCP takes a large world's data in a fraction of the time.",
+              stream paced by TCP takes a large world's data in a fraction of the time. The manifest of a large world is itself many megabytes, most of the wait when only a little of the world is new.",
     },
     Divergence {
         id: "CD-chat-links",
@@ -641,9 +641,21 @@ pub static DIVERGENCES: &[Divergence] = &[
               player and a bug report something to go on instead of a client that vanished.",
     },
     Divergence {
+        id: "CD-drawn-world-map",
+        title: "The map page can show a map drawn from the world's land",
+        change: "With the Use Original Map option of the modern, fixed and classic interfaces off \
+                 (it is on at first), the map page shows the world drawn from its own land in \
+                 place of the game's picture, inside that picture's frame, with a mark on every \
+                 place the page names. The game's picture stays until the land is drawn. The wheel \
+                 zooms the drawn map and dragging moves it. The final client had its picture only, \
+                 which did neither.",
+        why: "The game's picture is small and shows one month's world; a drawn one is sharper and \
+              shows the land the player is walking on, on any world.",
+    },
+    Divergence {
         id: "CD-era-action-availability",
         title: "Commands follow the world's era",
-        change: "Commands for systems the world announces it lacks (the Marketplace and PK arena recalls, PK Lite, @die, housing, @corpse, corpse permits, @log, the later allegiance commands) are refused locally, and help leaves them out. Where @lifestone is no recall, as at launch, it asks whether to kill the character, sends only on a Yes, and its help says so. A world without spell tabs keeps one bar of favorites. Navigation only offers the recalls the world has.",
+        change: "Commands for systems the world announces it lacks (the Marketplace and PK arena recalls, PK Lite, @die, housing, @corpse, corpse permits, @log, the later allegiance commands) are refused locally, and help leaves them out. Where @lifestone is no recall, as at launch, it asks whether to kill the character, sends only on a Yes, and its help says so. A world without spell tabs keeps one bar of favorites. Navigation only offers the recalls the world has. On a world announced as from before March 2002, a monster is on the radar only while it moves, and players and people are on it always. On one from before November 2001 the fellowship panel gives fellows who share evenly an even part of the experience each.",
         why: "A client that visits different eras should offer actions the current world supports and explain unavailable commands without sending them.",
     },
     Divergence {
@@ -663,6 +675,16 @@ pub static DIVERGENCES: &[Divergence] = &[
               answer goes out for it after the server has dropped it.",
     },
     Divergence {
+        id: "CD-fixed-panels",
+        title: "An interface of fixed panels",
+        change: "The Interface option also offers the fixed panels the game had before its windows \
+                 could be moved: the vitals along the top, the chat and a nine-slot hotbar along \
+                 the bottom, a side panel for every other page, and the world drawn in what they \
+                 leave. The panels of later years open in the side panel or over the view. On any \
+                 world.",
+        why: "Many players knew the game with this interface.",
+    },
+    Divergence {
         id: "CD-horizon-status-bars",
         title: "Horizon's status bars in its own colors or the original game's",
         change: "Under the Horizon interface, the health, stamina and mana bars of its parameter \
@@ -674,6 +696,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                  neither option.",
         why: "Horizon keeps its own look, and a player who wants the bars to read as they always \
               did can have them.",
+    },
+    Divergence {
+        id: "CD-interface-pictures-beneath-a-world",
+        title: "Pictures an earlier month never had are drawn from the installed files",
+        change: "On a world whose overlay deletes pictures the final client's screens name, such \
+                 as the health bars and the indicators on a world of an earlier month, the \
+                 screens draw those from the installed files, and find the words and layouts \
+                 the month had no entry for by the installed files' entries. Every picture the \
+                 world has, changed or not, is drawn as the world has it.",
+        why: "Each month's client had screens to fit its pictures. Every month is played here \
+              under the final client's screens, which would have gaps.",
     },
     Divergence {
         id: "CD-land-reaches-its-draw-distance",
@@ -748,6 +781,39 @@ pub static DIVERGENCES: &[Divergence] = &[
                  reply still goes to the channel, and every other tell is drawn as before.",
         why: "A channel's conversation reads as a conversation among its members rather than as \
               the channel telling the player what each of them said.",
+    },
+    Divergence {
+        id: "CD-other-world-examine-page",
+        title: "Players of other worlds are examined on a page of their own",
+        change: "A world answers the examination of a player of another world, or of something \
+                 one holds, with an item's page for the final client: the character's name, \
+                 a line that the player is on another world and a line naming the world. Each \
+                 of this client's interfaces, modern, classic and Horizon, shows a page of its \
+                 own instead, in its own style: the name, that line, the player's figure where \
+                 its examine window shows one (the classic window shows the face its world \
+                 shares, or the player's icon when it shares none), and rows for the world and, \
+                 when its world shares them, the level, race, gender and title. Nothing sent \
+                 changes, and anything else examined keeps each interface's pages.",
+        why: "The page reads like the character page a player expects of a person, without \
+              the unknown attributes, value and burden the final client's pages would show.",
+    },
+    Divergence {
+        id: "CD-players-of-other-worlds",
+        title: "Players of other worlds can be faded or hidden, and clicks go through them",
+        change: "A world of the Dereth Network shows players of linked worlds as people under \
+                 its network stand-in ids, named with their addresses. This client tells one by \
+                 the id, the player flag and the address together, draws the world half of such a \
+                 name dimmer, and its Players of Other Worlds option draws them, with what they \
+                 hold, Solid (at first), Faded or Hidden: Hidden leaves them out of the picture, \
+                 off the radar, out of selection and out of what plugins are told, while what \
+                 they say still shows in chat, and choosing it says in the chat that they still \
+                 see and hear the player. Whatever the choice, a click on one, or on what one \
+                 holds, goes through to what the player sees behind, but an item dropped on one \
+                 is never given or sold to a player, a creature or a vendor behind, where the \
+                 final client gave the click to the nearest object drawn. Nothing else under \
+                 those ids is treated apart.",
+        why: "A player can tell at a glance who is visiting from another world, keep a crowded \
+              place clear of them, and is never kept from the creature in front of them by one.",
     },
     Divergence {
         id: "CD-plugins",
@@ -834,6 +900,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A Mac window is expected to resize.",
     },
     Divergence {
+        id: "CD-ultrawide-view",
+        title: "Ultrawide screens show more to the sides",
+        change: "A window wider than 16:9 shows the world as tall as a 16:9 window does and more of \
+                 it to the left and right, up to 130 degrees across. The final client's Field of \
+                 View sets the width of the view, so the wider its window, the less it shows above \
+                 and below.",
+        why: "On a 21:9 or 32:9 screen the final client's view is a low strip that shows little \
+              above and below the player.",
+    },
+    Divergence {
         id: "CD-unreadable-update-ends-the-game",
         title: "A world update the client can't read ends the game",
         change: "A record of a world's update that the client can't read (its payload is shorter \
@@ -854,6 +930,29 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A server that ignores a use made before the arrival, as Empyrean does a portal's, \
               would otherwise drop it without a word, and a player who clicks a nearby portal \
               on landing would get nothing.",
+    },
+    Divergence {
+        id: "CD-vital-plus-ten-needs-its-cost",
+        title: "The +10 button of Health, Stamina and Mana is gray until ten levels are affordable",
+        change: "On the attributes page, the +10 button of Health, Stamina or Mana goes by what \
+                 ten levels cost, as the six attributes' +10 button does. The final client lit it \
+                 as soon as one level was affordable.",
+        why: "A lit button the player can't pay for does nothing: the server refuses the raise.",
+    },
+    Divergence {
+        id: "CD-world-lists",
+        title: "A world's own portals and places come over the game connection",
+        change: "The client says in its answer to a server's update exchange that it takes the \
+                 lists the world publishes, its portals and its places, and a server that \
+                 publishes them (Empyrean, when its operator turns it on) says so. The client \
+                 then asks for them a small part at a time while it plays, for its maps and for \
+                 the routes its plugins plan, and keeps them on disk by world, so a list that \
+                 has not changed is not sent again. The built-in lists of the world's era give \
+                 way to them. A server that says nothing is asked nothing. The final client had \
+                 neither lists nor routes.",
+        why: "A world playing one month of the game has that month's portals, which no list made \
+              for a whole era has right; and a world on a player's own machine has no web address \
+              to read them from.",
     },
     Divergence {
         id: "CD-world-starting-areas",

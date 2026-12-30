@@ -14,6 +14,42 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.7.0 (2026-12-30)
+
+- Host any month of the game, from Launch to the end of retail.
+- Fixed loot falling through the floor from monsters that leave no corpse.
+- Fixed `verify-skill-credits` miscounting on worlds that aren't at the end of retail.
+- Launch: fellowships share experience by level and end when their leader leaves.
+- Players on linked worlds can now see and hear each other where they stand, when the world turns phasing on.
+- Fixed players sometimes freezing on another player's screen after a portal.
+- Armor, shields and weapons from loot now weigh what they did on retail.
+- Fixed holiday Presents and stamped Silveran Ingots vanishing without giving anything.
+- `@modifyskill` now says when the player doesn't have the skill.
+- Hot spots now hurt or heal over their whole size, as on retail.
+- Hot spots that dungeons were missing now hurt.
+- Some dungeon creatures that never appeared now do.
+- `publish_portals` now reaches every Dereth client, with no status address needed.
+- Fixed two levers missing from the Virindi Edifice.
+- Fixed dungeon doors that opened out of your sight still blocking the way.
+- Fixed large experience rewards coming out a few points off.
+- Fixed NPCs paying twice when used again while their question was open.
+- Yes/no questions now close after 10 seconds, and offers of fellowship and allegiance after 15, as on retail.
+- Plural names of items and kills now read as on retail.
+- Arriving where a creature stands now puts you beside it.
+- Fixed players who logged out in their own house coming back at their lifestone.
+- Fixed players being pulled back over and over on uneven ramps and stairs.
+- Fixed arrows and war spells flying over something that had just climbed a step.
+- Scrolls now say which spell is on them and what it does, as on retail.
+- Looking at armor with strong banes on it now shows its whole protection.
+- Monsters in the wild no longer all face north when they appear.
+- Fixed faction creatures ignoring enemies near them until attacked.
+- Fixed monsters not casting at a target when another creature stood in between.
+- Accepting a trade the other player has just changed now fails, as on retail.
+- Fixed crafts and gems being refused until you logged in again after a question timed out behind another.
+- New setting `first_on_server_per_character`: each character can do what only a server's first could.
+- Fixed logins that never finished on a bad connection to a world with a very long record list.
+- The log now says how large the backup before a database upgrade is, and when the disk is too full for it.
+
 ## 0.6.3 (2026-12-24)
 
 - Stamina and Mana Drain I to III take 25%, as on retail.

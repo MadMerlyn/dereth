@@ -162,9 +162,9 @@ pub struct ProjectileLinks {
     pub launcher: Option<ObjectGuid>,
     // ACE: WorldObject.ProjectileAmmo
     pub ammo: Option<ObjectGuid>,
-    /// Not ACE (V511): how much of the weapon's reach the shot had to fly when it left the weapon,
-    /// 0 to 1, on a world where that costs attack skill.
-    pub launch_range_ratio: Option<f64>,
+    /// Not ACE (V511): how far the shot had to fly when it left the weapon, on a world where that
+    /// costs attack skill.
+    pub launch_range: Option<super::creature_missile::LaunchRange>,
     /// Not ACE (V517): fired by a shooter that did not have the stamina the shot cost, so it
     /// arrives with half its shooter's skill.
     pub short_of_stamina: bool,
@@ -701,8 +701,8 @@ fn make_sight_object(w: &mut World) -> PhysHandle {
     sight_obj
 }
 
-/// Returns TRUE if this object has direct line-of-sight visibility to input object.
-// DIVERGE: ACE sets `SightObj.ProjectileTarget` for the sweep; the shared crate's transition has no projectile-target filter (V1).
+/// Returns TRUE if this object has direct line-of-sight visibility to input object. The probe's
+/// target is that object, so it finds an ethereal one and passes through every other creature.
 // ACE: WorldObject.IsDirectVisible
 pub fn is_direct_visible(w: &mut World, this: ObjectGuid, wo: ObjectGuid) -> bool {
     use crate::physics::phys_ext;
@@ -757,6 +757,8 @@ pub fn is_direct_visible(w: &mut World, this: ObjectGuid, wo: ObjectGuid) -> boo
         o.cell = cur_cell;
     }
 
+    phys_ext::set_projectile_target(w, sight_obj, Some(target));
+
     // perform line of sight test
     let transition = w
         .physics
@@ -777,8 +779,7 @@ pub fn is_direct_visible(w: &mut World, this: ObjectGuid, wo: ObjectGuid) -> boo
 }
 
 /// Returns TRUE if this object has direct line-of-sight visibility to a position: the sweep runs
-/// from the position back to this object.
-// DIVERGE: as for the object overload (no `ProjectileTarget` on the probe).
+/// from the position back to this object, which is the probe's target.
 // ACE: WorldObject.IsDirectVisible
 pub fn is_direct_visible_position(w: &mut World, this: ObjectGuid, pos: &Position) -> bool {
     use crate::physics::phys_ext;
@@ -829,6 +830,8 @@ pub fn is_direct_visible_position(w: &mut World, this: ObjectGuid, pos: &Positio
     if let Some(o) = w.physics.get_mut(sight_obj) {
         o.cell = cur_cell;
     }
+
+    phys_ext::set_projectile_target(w, sight_obj, Some(h));
 
     // perform line of sight test
     let transition = w
@@ -2145,11 +2148,22 @@ pub fn add_physics_obj(w: &mut crate::World, this: empyrean_entity::ObjectGuid) 
     // DIVERGE (V445): an object of the world database (a static guid) stands where the database
     // records it rather than being slid clear of, or refused by, a static of the cell dat it is
     // recorded inside; the database's positions are the ones retail's server placed it at.
+    // DIVERGE (V-hotspot-stands-as-recorded): a hot spot of the database that the room itself
+    // refuses stands where it is recorded.
+    let hot_spot = w
+        .objects
+        .get(this)
+        .is_some_and(|o| o.biota.weenie_type == WeenieType::HotSpot);
     let success = if this.is_static() {
         phys_ext::enter_world_as_recorded(w, h, &physics_location)
+            || (hot_spot && phys_ext::enter_world_at_its_record(w, h, &physics_location))
     } else {
         phys_ext::enter_world(w, h, &physics_location)
     };
+    // DIVERGE (V-creature-settles-on-its-spot): a creature put on an exact spot that finds no room
+    // there is let down onto it from a little above.
+    let success = success
+        || (put_on_a_spot(w, this) && phys_ext::enter_world_from_above(w, h, &physics_location));
 
     if !success || phys_ext::cur_cell(w, h).is_none() {
         phys_ext::destroy_object(w, h);
@@ -2169,6 +2183,17 @@ pub fn add_physics_obj(w: &mut crate::World, this: empyrean_entity::ObjectGuid) 
     }
 
     true
+}
+
+/// Not ACE: whether this is a creature the world database puts on an exact spot, itself or through
+/// what makes it, rather than one scattered about a point (whose tries start above it already) or
+/// one made in play.
+fn put_on_a_spot(w: &crate::World, this: empyrean_entity::ObjectGuid) -> bool {
+    w.objects.get(this).is_some_and(|o| {
+        o.is_creature()
+            && (this.is_static() || o.wo.world_object_generators.generator.is_some())
+            && o.wo.world_object.scatter_pos.is_none()
+    })
 }
 
 /// Copies the body's cell, origin and rotation into `Location` (without the cell check).

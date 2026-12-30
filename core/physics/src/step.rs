@@ -385,6 +385,14 @@ impl PhysicsWorld {
             .sum()
     }
 
+    /// Each cell bodies are registered in, with those bodies. Instrumentation.
+    pub fn cell_shadows(&self) -> impl Iterator<Item = (CellId, &[PhysHandle])> {
+        self.cells
+            .iter()
+            .filter(|(_, c)| !c.shadow_object_list.is_empty())
+            .map(|(id, c)| (CellId(*id), c.shadow_object_list.as_slice()))
+    }
+
     /// Notices raised and not yet drained by [`Self::drain_notices`]. Instrumentation.
     #[must_use]
     pub fn pending_notice_count(&self) -> usize {
@@ -664,6 +672,64 @@ impl PhysicsWorld {
         }
     }
 
+    /// Releases the shadows that reach into `rooms`, rooms being let go: every body reaching into
+    /// one from a room that stays keeps the room's id and not its shadow there, so it is no
+    /// longer completely visible and [`Self::register_in_cells_come_in`] registers it again when
+    /// the room is back. Bodies whose own room goes leave the world on their own.
+    pub fn release_shadows_from_rooms(&mut self, rooms: &[CellId]) {
+        for room in rooms {
+            let Some(rt) = self.cells.get_mut(&room.0) else {
+                continue;
+            };
+            for h in rt.shadow_object_list.drain(..) {
+                if let Some(o) = self.objects.get_mut(h) {
+                    for s in &mut o.shadow_objects {
+                        if s.cell_id == *room {
+                            s.cell_present = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Registers again every body that reaches a cell which was not loaded when the body was last
+    /// registered and is loaded now. Hosts call it after they load cells, as the game registers
+    /// again what is not completely visible ([`PhysicsObj::is_completely_visible`]) when it sets
+    /// up cells it holds already: each static object of the land and the rooms by the static rule
+    /// ([`Self::calc_cross_cells_static`]), and each object of a server's by the moving one
+    /// ([`Self::calc_cross_cells`]), a server's static object excepted, which the game leaves as
+    /// it is. Without it, a body in the cell that came in passes through whatever reaches into it
+    /// from the cells that were loaded before. Scaled scenery is registered at its scale here, as
+    /// the game does, where adding it to its cell registered it at 1.
+    ///
+    /// Answers how many bodies were registered.
+    pub fn register_in_cells_come_in(&mut self) -> usize {
+        let waiting: Vec<(PhysHandle, bool)> = {
+            let resolver = CellResolver::new(&*self.land);
+            let loaded = |c: CellId| resolver.get_visible(c).is_some();
+            self.objects()
+                .filter(|(_, o)| {
+                    !o.is_completely_visible()
+                        && o.shadow_objects
+                            .iter()
+                            .any(|s| !s.cell_present && loaded(s.cell_id))
+                        && o.cell.is_some_and(loaded)
+                })
+                .filter(|(_, o)| o.id.0 == 0 || !o.state.is_static())
+                .map(|(h, o)| (h, o.state.is_static()))
+                .collect()
+        };
+        for &(h, of_the_land) in &waiting {
+            if of_the_land {
+                self.calc_cross_cells_static(h);
+            } else {
+                self.calc_cross_cells(h, false);
+            }
+        }
+        waiting.len()
+    }
+
     /// Recompute the crossed cells and re-add the shadows.
     ///
     /// A `PARTICLE_EMITTER_PS` object registers a single "particle shadow" in its own cell rather
@@ -677,7 +743,7 @@ impl PhysicsWorld {
         }
         let Some(o) = self.objects.get(h) else { return };
         let pos = o.position;
-        let scale = o.scale;
+        let scale = o.part_scale();
 
         // **Arm 1: state bit `0x10000` -- `HAS_PHYSICS_BSP_PS`.** Any object whose parts carry a
         // physics mesh goes to the part-array registration path and
@@ -745,8 +811,8 @@ impl PhysicsWorld {
     /// physics mesh nor cylinder spheres is registered by its parts' boxes, where a moving
     /// object would be registered by its sorting sphere; the cells collision tests it in follow.
     ///
-    /// The parts are posed at the object's scale at the time of the call, which is why a static
-    /// is registered before it is scaled.
+    /// The parts are posed as the object has them at the time of the call
+    /// ([`crate::PhysicsObj::part_scale`]), and a static is registered before it is scaled.
     pub fn calc_cross_cells_static(&mut self, h: PhysHandle) {
         self.remove_shadows_from_cells(h);
         let Some(o) = self.objects.get(h) else { return };
@@ -757,7 +823,7 @@ impl PhysicsWorld {
             resolver.find_static_cell_list(
                 &o.position,
                 &o.geometry,
-                (o.state.has_physics_bsp(), o.scale, frames),
+                (o.state.has_physics_bsp(), o.part_scale(), frames),
                 &mut arr,
             );
         }
@@ -1496,11 +1562,13 @@ impl PhysicsWorld {
                 TransitionSeed::Sweep { admin, .. } => self.get_object_info(o, &mut t, admin),
                 TransitionSeed::Placement { .. } => 0,
             };
-            let spheres: Vec<crate::geom::Sphere> = if o.geometry.path_spheres().is_empty() {
-                vec![crate::geom::Sphere::dummy()]
-            } else {
-                o.geometry.path_spheres().to_vec()
-            };
+            // The ball that stands in for a body without spheres is the same at every scale.
+            let (spheres, scale): (Vec<crate::geom::Sphere>, f32) =
+                if o.geometry.path_spheres().is_empty() {
+                    (vec![crate::geom::Sphere::dummy()], 1.0)
+                } else {
+                    (o.geometry.path_spheres().to_vec(), o.scale)
+                };
             // The stationary-fall counter is re-seeded into a fresh transition from the transient
             // state each time.
             let ts = o.transient_state;
@@ -1513,7 +1581,7 @@ impl PhysicsWorld {
             } else {
                 0
             };
-            (s, spheres, o.scale, o.state, f)
+            (s, spheres, scale, o.state, f)
         };
         if let Some(o) = self.objects.get(h) {
             t.init_object(o, h, state);
@@ -2312,6 +2380,25 @@ impl PhysicsWorld {
         self.sweep(mover, state, sphere, start_cell, from, to, false, false)
     }
 
+    /// [`Self::sweep_sphere`] through a world that is only looked at: nothing in it changes, the
+    /// mover's velocity included.
+    #[must_use]
+    pub fn look_along(
+        &self,
+        mover: PhysHandle,
+        state: u32,
+        sphere: Sphere,
+        start_cell: CellId,
+        from: &Position,
+        to: &Position,
+    ) -> Option<Transition> {
+        let mut t = Transition::default();
+        self.sweep_in(
+            &mut t, mover, state, sphere, start_cell, from, to, false, false,
+        )
+        .then_some(t)
+    }
+
     /// [`Self::sweep_sphere`], but the sphere slides along what it meets instead of stopping
     /// where it touches: the part of each step into a wall, a floor, a ceiling, a slope or an
     /// object is taken out and the rest kept, by the slide a walking body takes along a wall it
@@ -2388,36 +2475,9 @@ impl PhysicsWorld {
     ) -> Option<Transition> {
         let idx = self.pool.make()?;
         let mut t = self.pool.take(idx);
-        t.init();
-
-        let mover_state = {
-            let Some(o) = self.objects.get(mover) else {
-                self.pool.put(idx, t);
-                self.pool.cleanup();
-                return None;
-            };
-            t.init_object(o, mover, state);
-            o.state
-        };
-        t.object_info.slides = slides;
-        t.object_info.steps = steps;
-        // Initialize one unscaled transition sphere for the viewer. The
-        // object's own `scale` is deliberately not used: the camera sphere is a world constant.
-        t.sphere_path.init_sphere(&[sphere], 1.0);
-        t.sphere_path.init_path(Some(start_cell), Some(*from), to);
-        t.sphere_path.set_check_pos(from, Some(start_cell));
-
-        let ok = {
-            let ctx = TransitionCtx {
-                land: &*self.land,
-                objects: &self.objects,
-                cells: &self.cells,
-                mover: Some(mover),
-                object_table: Some(&self.object_table),
-                entry_host: self.entry_host.as_deref(),
-            };
-            find_valid_position(&ctx, &mut t, mover_state)
-        };
+        let ok = self.sweep_in(
+            &mut t, mover, state, sphere, start_cell, from, to, slides, steps,
+        );
         self.pool.cleanup();
         if t.kill_velocity {
             if let Some(o) = self.objects.get_mut(mover) {
@@ -2426,11 +2486,45 @@ impl PhysicsWorld {
         }
         let out = std::mem::take(&mut t);
         self.pool.put(idx, t);
-        if ok {
-            Some(out)
-        } else {
-            None
-        }
+        ok.then_some(out)
+    }
+
+    /// The sweep itself, in the transition `t`: whether it found a place to end at. False for a
+    /// mover the world does not hold.
+    #[allow(clippy::too_many_arguments)]
+    fn sweep_in(
+        &self,
+        t: &mut Transition,
+        mover: PhysHandle,
+        state: u32,
+        sphere: Sphere,
+        start_cell: CellId,
+        from: &Position,
+        to: &Position,
+        slides: bool,
+        steps: bool,
+    ) -> bool {
+        t.init();
+        let Some(o) = self.objects.get(mover) else {
+            return false;
+        };
+        t.init_object(o, mover, state);
+        t.object_info.slides = slides;
+        t.object_info.steps = steps;
+        // Initialize one unscaled transition sphere for the viewer. The
+        // object's own `scale` is deliberately not used: the camera sphere is a world constant.
+        t.sphere_path.init_sphere(&[sphere], 1.0);
+        t.sphere_path.init_path(Some(start_cell), Some(*from), to);
+        t.sphere_path.set_check_pos(from, Some(start_cell));
+        let ctx = TransitionCtx {
+            land: &*self.land,
+            objects: &self.objects,
+            cells: &self.cells,
+            mover: Some(mover),
+            object_table: Some(&self.object_table),
+            entry_host: self.entry_host.as_deref(),
+        };
+        find_valid_position(&ctx, t, o.state)
     }
 
     /// The only thing that moves `ETHEREAL_PS`.
@@ -2713,7 +2807,7 @@ impl PhysicsWorld {
             Some(other) => {
                 let geometry = Arc::clone(&other.geometry);
                 let frames = other.part_frames.clone();
-                let (o_state, o_scale, o_pos) = (other.state, other.scale, other.position);
+                let (o_state, o_scale, o_pos) = (other.state, other.part_scale(), other.position);
                 let ctx = TransitionCtx {
                     land: &*self.land,
                     objects: &self.objects,
@@ -2740,6 +2834,43 @@ impl PhysicsWorld {
         self.pool.put(idx, t);
         self.pool.cleanup();
         hit
+    }
+
+    /// Does the body of `h`, standing exactly where it is, reach into the shape of `target`?
+    ///
+    /// The shape is the one a contact is found with: `target`'s part meshes when it has any, else
+    /// its cylinder spheres, else its spheres, at its own scale and in its current pose, against
+    /// the two spheres `h` moves with at its scale. Only the shapes are asked about. Whether the
+    /// two may pass through each other, which cells they are registered in and which landblock
+    /// each is on make no difference, so this answers yes where [`Self::check_collision`] says no
+    /// of a target that is ethereal.
+    #[must_use]
+    pub fn overlaps(&self, h: PhysHandle, target: PhysHandle) -> bool {
+        let (Some(o), Some(other)) = (self.objects.get(h), self.objects.get(target)) else {
+            return false;
+        };
+        let mut t = Transition::default();
+        let spheres = o.geometry.path_spheres();
+        if spheres.is_empty() {
+            t.sphere_path.init_sphere(&[Sphere::dummy()], 1.0);
+        } else {
+            t.sphere_path.init_sphere(spheres, o.scale);
+        }
+        // With no beginning this is a placement, which asks only whether the shapes meet.
+        t.sphere_path.init_path(o.cell, None, &o.position);
+        t.sphere_path.set_check_pos(&o.position, o.cell);
+        crate::transition::collide::object_geometry(
+            &self.transition_ctx(Some(h)),
+            &mut t,
+            other.state,
+            crate::transition::collide::ObjGeometry::Setup(
+                &other.geometry,
+                other.part_frames.as_deref().map(Vec::as_slice),
+            ),
+            other.part_scale(),
+            &other.position,
+            false,
+        ) != crate::TransitionState::Ok
     }
 
     /// The land source, for callers that need to resolve a cell themselves.

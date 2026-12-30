@@ -240,6 +240,19 @@ impl Kind {
         )
     }
 
+    /// The item it moves, for one that takes the client's item lock for an item.
+    const fn item(&self) -> Option<ObjectId> {
+        match self {
+            Self::Move { item, .. }
+            | Self::Split { item, .. }
+            | Self::Merge { item, .. }
+            | Self::Drop(item)
+            | Self::Give { item, .. }
+            | Self::Wield { item, .. } => Some(*item),
+            _ => None,
+        }
+    }
+
     /// Whether it waits for the client's use acknowledgement to be free (no use or cast
     /// outstanding).
     fn waits_for_use(&self) -> bool {
@@ -1377,9 +1390,48 @@ struct Sent {
     base: Baseline,
     /// The last refusal the server sent while it was in flight.
     error: Option<u32>,
+    /// For a cast: whether the server has begun it, and else what it said.
+    begun: Begun,
     /// For a pickup between the character and the world: how long the pickup the character's
     /// body was seen stooping for plays at peace, in seconds, where its motion table said.
     pickup_secs: Option<f64>,
+}
+
+/// How far a cast has come, by the lines that arrived while it was in flight.
+#[derive(Debug, Clone, Default)]
+struct Begun {
+    /// The character was heard saying a spell's words, which it does once the server has accepted
+    /// the cast.
+    spoken: bool,
+    /// The last transient line of the server's before that.
+    said: Option<String>,
+}
+
+/// A cast the server refuses once the character has said its words ends twice: with the refusal,
+/// and with no error when the character's motion is over.
+#[derive(Debug, Clone, Copy, Default)]
+struct Recoil {
+    /// The character has said a spell's words since the last cast ended.
+    spoken: bool,
+    /// The latest the second end is waited for.
+    until: Option<f64>,
+}
+
+/// The refusals a server gives after the windup too: a target out of the spell's reach, and a spell
+/// that can't be cast outside, or inside.
+const REFUSED_AFTER_WINDUP: [u32; 3] = [0x0550, 0x0407, 0x0408];
+
+/// How long, in seconds, the second end of a refused cast is waited for. It comes within
+/// about a second; a server that sends none holds the next action up no longer than this.
+const SECOND_END_SECS: f64 = 2.0;
+
+/// The refusal of an action as too busy, which ends no cast but the one it answers.
+const TOO_BUSY: u32 = 0x001D;
+
+/// Whether a chat line is the character's own, saying a spell's words.
+fn says_spell_words(m: &dereth_client_contract::chat::interface::ChatMessage) -> bool {
+    u32::from(m.ty) == dereth_client_model::chat::text_type::SPELLCASTING
+        && m.body.starts_with("You say, ")
 }
 
 /// A pickup between the character and the world, settled, whose motion the server still holds
@@ -1453,6 +1505,9 @@ pub struct ActionQueue {
     /// character busy until its motion ends: the busy-gated actions wait while the character's
     /// body still stoops or rises from it, until the server lets it go at the latest.
     pickup: Option<PickupHold>,
+    /// The end of a cast refused after its windup, which the server still owes: the busy-gated
+    /// actions wait for it, or the next cast would take it for its own.
+    recoil: Recoil,
     /// The last actions the client sent, newest last, each with its plugin: a change the client
     /// makes as it carries out one of an action's requests is that plugin's.
     sent_by: VecDeque<(i64, String)>,
@@ -1722,6 +1777,7 @@ impl ActionQueue {
     pub fn settle(&mut self, frame: &HookFrame<'_>) -> Vec<Settled> {
         let now = frame.local_time;
         let mut out = std::mem::take(&mut self.early);
+        self.watch_recoil(frame);
         let flying: Vec<Sent> = self
             .sent
             .take()
@@ -1796,7 +1852,8 @@ impl ActionQueue {
     /// no earlier one still awaits, and the next busy-gated action if none is in flight and the
     /// client is free for it.
     pub fn start(&mut self, frame: &mut HookFrame<'_>) {
-        let mut gated_open = self.sent.is_none() && !self.picking_up(frame);
+        let mut gated_open =
+            self.sent.is_none() && self.recoil.until.is_none() && !self.picking_up(frame);
         // An attack in flight goes at the selection until it is settled.
         let mut aimed = self
             .sent
@@ -1876,6 +1933,38 @@ impl ActionQueue {
         moving
     }
 
+    /// Follow the casts' ends, the player's own casts among them: whether the server still owes the
+    /// second end of one it refused.
+    fn watch_recoil(&mut self, frame: &HookFrame<'_>) {
+        let now = frame.local_time;
+        if frame.chat.iter().any(says_spell_words) {
+            self.recoil.spoken = true;
+        }
+        // A caster's own spell is cast without words, so its refusal doesn't say whether the windup
+        // was over.
+        let wordless = self.sent.as_ref().is_some_and(|s| match s.q.plan.kind {
+            Kind::UseOn { item, .. } => casts_its_spell(item, frame),
+            _ => false,
+        });
+        for o in frame.outcomes {
+            match *o {
+                Outcome::UseDone { failure: TOO_BUSY } => {}
+                Outcome::UseDone { failure } => {
+                    let owed =
+                        REFUSED_AFTER_WINDUP.contains(&failure) && (self.recoil.spoken || wordless);
+                    self.recoil = Recoil {
+                        spoken: false,
+                        until: owed.then_some(now + SECOND_END_SECS),
+                    };
+                }
+                _ => {}
+            }
+        }
+        if self.recoil.until.is_some_and(|t| now > t) {
+            self.recoil.until = None;
+        }
+    }
+
     /// Settle `q` failed without sending it, at the next frame.
     fn fail_early(&mut self, q: Queued, why: &str) {
         self.early.push(Settled {
@@ -1910,6 +1999,10 @@ impl ActionQueue {
         }
         if q.plan.kind.uses_item_lock() && !w.request_lock.is_idle() {
             return Ready::Wait;
+        }
+        // An item gone since the plugin asked is asked for nothing.
+        if q.plan.kind.item().is_some_and(|i| w.weenie(i).is_none()) {
+            return Ready::Fail(CLIENT_REFUSED);
         }
         if q.plan.kind.waits_for_use() && w.magic.busy_count > 0 {
             return Ready::Wait;
@@ -2058,6 +2151,7 @@ impl ActionQueue {
             locked: false,
             base,
             error: None,
+            begun: Begun::default(),
             pickup_secs: None,
         }
     }
@@ -2155,11 +2249,11 @@ fn moves_with_the_world(kind: &Kind, frame: &HookFrame<'_>) -> bool {
     }
 }
 
-/// Refusals of something the character said, not did: a tell to someone who is not there, a
-/// channel joined, left or not listened to, a chat emote out of place, a message blocked by a
-/// squelch, the hear list, a gag, and the notice that someone told is away. Each answers the
-/// line that was said, so none settles an action, whatever is waiting when it comes.
-const SAID: &[u32] = &[
+/// A successful teleport or link and replies to chat arrive on the same channel as refusals.
+/// They leave pending actions waiting for their own answers.
+const NOT_ACTION_REFUSALS: &[u32] = &[
+    0x003C, // the character teleported
+    0x049D, 0x04A1, // linked with the lifestone, or the portal: the spell that does it worked
     0x0042, 0x0044, // a chat emote in combat, or not standing
     0x0422, 0x0423, 0x0424,
     0x0425, // a channel that does not exist, or is not the character's
@@ -2177,7 +2271,7 @@ const SAID: &[u32] = &[
 /// The server's refusal of the request this action made, if one came this frame. A refusal
 /// carries no word of which request it answers but its object and its kind: one naming an object
 /// (an inventory request or a trade add refused) is this action's only when the object is one of
-/// `objects`; one of something the character said ([`SAID`]) is no action's. A late or stray
+/// `objects`. Chat replies and teleport notices settle no action. A late or stray
 /// refusal is left in the frame's log and settles nothing. A refusal naming an object with no
 /// reason takes the reason the server gave with its acknowledgement in the same frame.
 fn refused(frame: &HookFrame<'_>, objects: &[ObjectId]) -> Option<String> {
@@ -2196,7 +2290,7 @@ fn refused(frame: &HookFrame<'_>, objects: &[ObjectId]) -> Option<String> {
             };
             Some(format!("refused (0x{reason:04X})"))
         }
-        Outcome::WeenieError { code } if !SAID.contains(&code) => {
+        Outcome::WeenieError { code } if !NOT_ACTION_REFUSALS.contains(&code) => {
             Some(format!("refused (0x{code:04X})"))
         }
         _ => None,
@@ -2250,6 +2344,49 @@ fn use_done(frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
     })
 }
 
+/// Whether using `item` on something casts the item's own spell: a caster in the character's hand.
+fn casts_its_spell(item: ObjectId, frame: &HookFrame<'_>) -> bool {
+    frame.world.weenie(item).is_some_and(|x| {
+        x.pwd.wielder_id.is_some()
+            && x.pwd.wielder_id == frame.world.player
+            && x.pwd.obj_type & dereth_rules::weenie::item_type::CASTER != 0
+    })
+}
+
+/// How a cast ended this frame. The acknowledgement says only that the server is done with it: a
+/// refusal comes before it, as an error, or in words as a transient line and then a success code.
+/// A line that came once the character said the spell's words is about something else.
+/// A caster's own spell is cast without words, so there every line counts.
+fn cast_done(
+    s: &mut Sent,
+    frame: &HookFrame<'_>,
+    objects: &[ObjectId],
+) -> Option<Result<Value, String>> {
+    use dereth_client_contract::feedback::FeedbackKind;
+    for m in frame.chat {
+        if says_spell_words(m) {
+            s.begun.spoken = true;
+        } else if m.feedback.kind == FeedbackKind::ServerTransient && !s.begun.spoken {
+            s.begun.said = Some(m.body.clone());
+        }
+    }
+    match use_done(frame) {
+        Some(Ok(done)) => Some(match (refused(frame, objects), &s.begun) {
+            (Some(why), _) => Err(why),
+            (
+                None,
+                Begun {
+                    spoken: false,
+                    said: Some(words),
+                },
+            ) => Err(format!("refused ({words})")),
+            _ => Ok(done),
+        }),
+        Some(failed) => Some(failed),
+        None => refused(frame, objects).map(Err),
+    }
+}
+
 /// A use or a cast the client did not send: by the first frame after it was asked for, the
 /// client's count of uses awaiting acknowledgement has not risen and no item was taken.
 fn client_refused(s: &Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
@@ -2280,7 +2417,9 @@ fn attack(s: &mut Sent, frame: &HookFrame<'_>, target: ObjectId) -> Option<Resul
     let charging_or_sent = c.build_in_progress || c.attack_server_response_pending;
     for o in frame.outcomes {
         match *o {
-            Outcome::WeenieError { code } if !SAID.contains(&code) => s.error = Some(code),
+            Outcome::WeenieError { code } if !NOT_ACTION_REFUSALS.contains(&code) => {
+                s.error = Some(code);
+            }
             // How the attack ended, for a plugin that wants to know: a sequence the server ended
             // (`done`), the next swing begun (`commenced`), or the sequence cancelled with no
             // refusal (`cancelled`: often the target already fell, or was out of reach).
@@ -2404,15 +2543,17 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             })
         }
         Kind::Use(id) | Kind::UseShortcut(id) | Kind::UseOn { item: id, .. } => {
-            if let Some(r) = use_done(frame) {
-                return Some(r);
-            }
             let on = match s.q.plan.kind {
                 Kind::UseOn { target, .. } => vec![id, target],
                 _ => vec![id],
             };
-            if let Some(r) = refused(frame, &on) {
-                return Some(Err(r));
+            let ended = if on.len() == 2 && casts_its_spell(id, frame) {
+                cast_done(s, frame, &on)
+            } else {
+                use_done(frame).or_else(|| refused(frame, &on).map(Err))
+            };
+            if ended.is_some() {
+                return ended;
             }
             // A use the client answers itself by moving the item (into the pack, onto the body).
             if w.request_lock.object == Some(id) {
@@ -2427,15 +2568,7 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             (in_combat == fight).then(|| Ok(Value::from(view.combat_mode())))
         }
         Kind::Attack(target) => attack(s, frame, target),
-        Kind::Cast(_) => {
-            if let Some(r) = use_done(frame) {
-                return Some(r);
-            }
-            if let Some(r) = refused(frame, &[]) {
-                return Some(Err(r));
-            }
-            client_refused(s, frame)
-        }
+        Kind::Cast(_) => cast_done(s, frame, &[]).or_else(|| client_refused(s, frame)),
         // A salvage takes no use the client counts, and the server's answer is the items gone
         // into bags (with a result for each material), or a use acknowledgement or a refusal.
         Kind::Salvage(items) => {

@@ -33,8 +33,14 @@ fn world(era: EraId) -> World {
 }
 
 fn screen() -> (UiSystem, GamePlayScreen) {
+    screen_as(false)
+}
+
+/// The game screen with its windows floating, or as fixed panels.
+fn screen_as(fixed: bool) -> (UiSystem, GamePlayScreen) {
     let (mut ui, _flow, _store) =
         crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.lib.arrange = fixed.then_some(dereth_ui_screens::hud::fixed_panels::arrange);
     let mut s = GamePlayScreen::default();
     s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
         .expect("the gameplay screen builds from the shipped layout");
@@ -126,7 +132,13 @@ fn an_infiltration_character_sheet_has_no_luminance_section() {
 /// Behaviour: presentation.era.the-screens-leave-out-what-the-worlds-era-lacks
 #[test]
 fn an_infiltration_world_has_no_titles_tab_and_no_cloak_or_trinket_slot() {
-    let (mut ui, mut s) = screen();
+    for fixed in [false, true] {
+        titles_cloak_and_trinket_follow_the_world(fixed);
+    }
+}
+
+fn titles_cloak_and_trinket_follow_the_world(fixed: bool) {
+    let (mut ui, mut s) = screen_as(fixed);
     let root = s.roots()[0];
     let titles = ui
         .get_child_recursive(root, dereth_ui_screens::panels::titles::PANEL)
@@ -281,7 +293,13 @@ fn an_infiltration_world_has_no_journal_button_and_never_opens_the_quest_page() 
 /// Behaviour: presentation.era.the-panel-buttons-close-up-over-a-system-the-world-lacks
 #[test]
 fn on_an_infiltration_world_the_panel_buttons_close_up_over_the_missing_journal_button() {
-    let (mut ui, mut s) = screen();
+    for fixed in [false, true] {
+        the_buttons_close_up(fixed);
+    }
+}
+
+fn the_buttons_close_up(fixed: bool) {
+    let (mut ui, mut s) = screen_as(fixed);
     // The row of small panel buttons, as (handle, x) in the layout's own places, left to right.
     let row = |ui: &UiSystem, s: &GamePlayScreen| -> Vec<(ElemHandle, i32, bool)> {
         let first = s.toolbar.buttons[0].slot;
@@ -333,7 +351,7 @@ fn on_an_infiltration_world_the_panel_buttons_close_up_over_the_missing_journal_
     let b = ui.node(back).expect("alive").region.box_;
     assert_eq!(
         (b.x0, b.x1 + 1),
-        (places[0], end),
+        (places[0].min(own_back.x0), end),
         "the strip spans the row"
     );
 
@@ -509,8 +527,14 @@ fn available(ui: &UiSystem, root: ElemHandle, id: dereth_ui::ElementId) -> (bool
 /// Behaviour: presentation.era.aetheria-slots-follow-character-unlocks
 #[test]
 fn aetheria_quality_changes_refresh_visible_and_mouse_slots_without_an_era_change() {
+    for fixed in [false, true] {
+        aetheria_slots_follow_the_unlocks(fixed);
+    }
+}
+
+fn aetheria_slots_follow_the_unlocks(fixed: bool) {
     use dereth_ui_screens::panels::inventory::SIGIL_SLOTS;
-    let (mut ui, s) = screen();
+    let (mut ui, s) = screen_as(fixed);
     let root = s.roots()[0];
     let mut era = EraPanels::default();
     era.post_init(&ui, root);
@@ -850,6 +874,9 @@ impl GameView for MapWorld {
 /// Behaviour: map.regions.follow-world-profile
 #[test]
 fn map_notes_rebuild_for_profile_changes_with_identical_features_and_snapshot_views() {
+    use dereth_client_contract::panels::map::GameMap;
+    use dereth_ui::region::ImageSource;
+    use dereth_ui_screens::mapradar::map;
     let (mut ui, _flow, store) =
         crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
     ui.assets = Some(store);
@@ -881,6 +908,16 @@ fn map_notes_rebuild_for_profile_changes_with_identical_features_and_snapshot_vi
         s.apply_era(&mut ui, w.era_features());
         assert!(s.refresh_map_profile(&mut ui, &snap));
         assert_eq!(s.map_notes.len(), count);
+        // The end of retail's picture is the interface's own; an earlier world's is in its files.
+        let image = s.map.map_image.and_then(|h| ui.node(h));
+        assert_eq!(
+            image.and_then(|n| Some(n.region.image.as_ref()?.source)),
+            Some(if profile == EraId::Eor {
+                ImageSource::Interface
+            } else {
+                ImageSource::World
+            })
+        );
         if let Some(tooltip) = old_tooltip {
             assert!(
                 ui.node(tooltip).is_none(),
@@ -911,6 +948,17 @@ fn map_notes_rebuild_for_profile_changes_with_identical_features_and_snapshot_vi
         assert!(!s.refresh_map_profile(&mut ui, &w));
         assert_eq!(s.map_notes, old);
     }
+    // A world whose files hold an earlier map names the places on that one.
+    w.era.game_map = Some(GameMap::SEP_2001);
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert_eq!(s.map_notes.len(), 32);
+    // The page's layout puts its own picture back when it is shown; the world's is drawn again.
+    let image = s.map.map_image.expect("the map image");
+    ui.set_media_image(image, map::graphic::MAP_IMAGE, 1);
+    let source = |ui: &UiSystem| Some(ui.node(image)?.region.image.as_ref()?.source);
+    assert_eq!(source(&ui), Some(ImageSource::Interface));
+    assert!(!s.refresh_map_profile(&mut ui, &w));
+    assert_eq!(source(&ui), Some(ImageSource::World));
 }
 
 /// A note on the map page: its name, its box from the map's corner, how many fills mark it, and
@@ -1333,4 +1381,142 @@ fn the_character_sheet_has_a_chess_rank_only_with_chess() {
     sheet.write(&mut ui, Some(&info));
     assert!(!sheet.text.contains("Chess"), "{}", sheet.text);
     assert!(sheet.text.contains("Fishing"), "{}", sheet.text);
+}
+
+/// The drawn map is a picture over the part of the map image that shows the world, under every note
+/// and mark, and each note carries its mark; without it the page is the game's picture and its
+/// notes alone, as it was.
+///
+/// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+#[test]
+fn the_drawn_land_lies_under_the_marks_and_goes_when_the_game_s_map_is_chosen() {
+    use dereth_client_contract::panels::map::notes;
+    use dereth_ui::region::ImageSource;
+    use dereth_ui_screens::mapradar::map::GameMap;
+    let (mut ui, _flow, store) =
+        crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.assets = Some(store);
+    let mut s = GamePlayScreen::default();
+    s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+        .expect("gameplay layout");
+    pump(&mut ui, &mut s);
+    let mut w = MapWorld {
+        era: EraView::default(),
+        coords: (0.0, 0.0),
+    };
+    s.refresh_map_profile(&mut ui, &w);
+    let image = s.map.map_image.expect("the map image");
+    let picture = |ui: &UiSystem| {
+        let g = ui.node(image).and_then(|n| n.region.image.clone());
+        g.map(|g| (g.did, g.source, g.op))
+    };
+    let (was, before) = (picture(&ui), note_rows(&ui, &s));
+    assert!(s.map.land.is_none());
+
+    w.era.drawn_map = true;
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert!(!s.refresh_map_profile(&mut ui, &w), "unchanged, untouched");
+    let land = s.map.land.expect("the land");
+    let node = ui.node(land).expect("the land");
+    assert!(node.region.flags.visible);
+    let g = node.region.image.as_ref().expect("its picture");
+    assert_eq!(
+        (g.source, g.width, g.height),
+        (ImageSource::Drawn, 242, 251)
+    );
+    let (b, m) = (ui.screen_box(land), ui.screen_box(image));
+    assert_eq!(
+        (b.x0 - m.x0, b.y0 - m.y0, b.width(), b.height()),
+        (6, 8, 242, 251)
+    );
+    // Under every other child of the map image: the player's mark, the house's and the notes.
+    let children = &ui.node(image).expect("the map image").region.children;
+    assert_eq!(children.first(), Some(&land));
+    assert!(children.len() > 50);
+    assert_eq!(picture(&ui), was, "the game's picture stays under it");
+    let marks: Vec<usize> = notes(GameMap::LAST).map(|n| n.mark_runs().len()).collect();
+    let rows = note_rows(&ui, &s);
+    assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), marks);
+    assert!(rows
+        .iter()
+        .zip(&before)
+        .all(|(a, b)| (&a.0, a.1) == (&b.0, b.1)));
+
+    w.era.drawn_map = false;
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert!(!ui.node(land).expect("the land").region.flags.visible);
+    assert_eq!(note_rows(&ui, &s), before);
+}
+
+/// Zoomed in, the drawn map's page has the notes of the places it shows, where it shows them, and
+/// the player's mark with them; the whole again, it has every note where the game's picture does.
+///
+/// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+#[test]
+fn a_drawn_map_zoomed_in_has_the_notes_and_the_player_where_it_shows_them() {
+    use dereth_client_contract::panels::map::{
+        MapFrame, MapPlace, MapPlaceKind, MapZoom, WorldPlaces,
+    };
+    use dereth_ui_screens::mapradar::map::{framed_marker, SHIPPED_NOTE_BINDING};
+    let (mut ui, _flow, store) =
+        crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.assets = Some(store);
+    let mut s = GamePlayScreen::default();
+    s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+        .expect("gameplay layout");
+    pump(&mut ui, &mut s);
+    let mut w = MapWorld {
+        era: EraView {
+            drawn_map: true,
+            ..EraView::default()
+        },
+        coords: (42.2, 33.8),
+    };
+    s.update_map(&mut ui, &w);
+    let whole = note_rows(&ui, &s);
+    let shown = MapFrame {
+        west: 23.6,
+        south: 32.0,
+        side: 20.48,
+    };
+    w.era.map_zoom = Some(MapZoom {
+        shown,
+        places: WorldPlaces(
+            vec![MapPlace {
+                kind: MapPlaceKind::Town,
+                name: "Holtburg".into(),
+                ns: 42.2,
+                ew: 33.8,
+            }]
+            .into(),
+        ),
+    });
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert!(
+        s.map_update_due(ui.now.0),
+        "the player's mark moves at once"
+    );
+    s.update_map(&mut ui, &w);
+    let rows = note_rows(&ui, &s);
+    assert!(rows.len() < 12, "{rows:?}");
+    let image = s.map.map_image.expect("the map image");
+    let from = ui.screen_box(image);
+    let middle = |ui: &UiSystem, h, (w, h2): (i32, i32)| {
+        let b = ui.screen_box(h);
+        (b.x0 - from.x0 + w / 2, b.y0 - from.y0 + h2 / 2)
+    };
+    let at = framed_marker(SHIPPED_NOTE_BINDING.2, Some(shown), 33.8, 42.2, (0, 0))
+        .expect("on the page");
+    let holtburg = rows
+        .iter()
+        .position(|r| r.0 == "Holtburg")
+        .map(|i| s.map_notes[i])
+        .expect("Holtburg's note");
+    assert_eq!(middle(&ui, holtburg, (9, 8)), at);
+    let icon = s.map.player_icon.expect("the player's mark");
+    assert_eq!(middle(&ui, icon, (17, 16)), at);
+
+    w.era.map_zoom = None;
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert_eq!(note_rows(&ui, &s), whole);
 }

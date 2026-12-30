@@ -62,6 +62,16 @@ pub struct ItemProfile {
 
 use dereth_rules::vendor::*;
 
+/// What one of a thing is worth: a stack's value is that of the whole stack.
+#[must_use]
+pub fn unit_value(pwd: &PublicWeenieDesc) -> i32 {
+    let value = i32::try_from(pwd.value.unwrap_or(0)).unwrap_or(i32::MAX);
+    match i32::from(pwd.stack_size.unwrap_or(0)) {
+        0 => value,
+        n => value / n,
+    }
+}
+
 impl VendorProfile {
     /// The price charged to the player.
     ///
@@ -80,12 +90,9 @@ impl VendorProfile {
         pwd: &PublicWeenieDesc,
         count: i32,
     ) -> i32 {
-        let value = i32::try_from(pwd.value.unwrap_or(0)).unwrap_or(i32::MAX);
-        let n = i32::from(pwd.stack_size.unwrap_or(0));
-        let unit = if n != 0 { value / n } else { value };
         sell_price_on_world(
             notes_cash_anywhere,
-            unit,
+            unit_value(pwd),
             pwd.obj_type,
             self.sell_price,
             count,
@@ -129,9 +136,7 @@ impl VendorProfile {
         if pwd.obj_type & self.item_types == 0 && pwd.bitfield & bitfield::CANNOT_BE_SALVAGED == 0 {
             return 1; // wrong type for this shop
         }
-        let value = i32::try_from(pwd.value.unwrap_or(0)).unwrap_or(i32::MAX);
-        let n = i32::from(pwd.stack_size.unwrap_or(0));
-        let unit = if n != 0 { value / n } else { value };
+        let unit = unit_value(pwd);
         if unit == 0 {
             return 2; // no value
         }
@@ -318,6 +323,14 @@ impl Shop {
     #[must_use]
     pub fn trade_currency(&self) -> Option<DataId> {
         (self.profile.trade_id.0 != 0).then_some(self.profile.trade_id)
+    }
+
+    /// How much of the shop's own currency the player has left to spend: the vendor's count of it
+    /// less what was bought there since that count came.
+    #[must_use]
+    pub fn trade_left(&self) -> i32 {
+        #[allow(clippy::cast_possible_wrap)]
+        (self.profile.trade_num as i32).saturating_sub(self.last_sale)
     }
 
     /// Turn a basket into the item-profile list carried by a shop event.
@@ -947,8 +960,7 @@ impl crate::world::World {
     fn can_afford(&self, price: i32) -> bool {
         match self.shop.trade_currency() {
             None => self.shop.total_value >= price,
-            #[allow(clippy::cast_possible_wrap)]
-            Some(_) => (self.shop.profile.trade_num as i32) - self.shop.last_sale >= price,
+            Some(_) => self.shop.trade_left() >= price,
         }
     }
 

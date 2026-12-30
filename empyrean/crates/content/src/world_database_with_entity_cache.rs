@@ -28,6 +28,11 @@ type Tiered<T> = HashMap<i32, HashMap<i32, Arc<Vec<T>>>>;
 /// Source class id to target class id to cook book (`null` for a miss).
 type CookbookCache = HashMap<u32, HashMap<u32, Option<Arc<CookBook>>>>;
 type SourcePolicyCache = Option<(Option<Arc<[u8]>>, Arc<SourceLootPolicy>)>;
+/// The overlay's record that the marks were read with, and the marks.
+type ServerMarksCache = Option<(
+    Option<Option<Arc<[u8]>>>,
+    Arc<crate::server_marks::ServerMarks>,
+)>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -56,6 +61,9 @@ struct Caches {
     cached_landblock_instances: Mutex<HashMap<u16, Arc<Vec<LandblockInstance>>>>,
     cached_basement_house_guids: Mutex<HashMap<u16, u32>>,
     cached_points_of_interest: Mutex<HashMap<String, Option<Arc<PointsOfInterest>>>>,
+    /// Not ACE: read once, for every quest and event asked after, and again when an overlay changes
+    /// it.
+    server_marks: Mutex<ServerMarksCache>,
     cached_quest: Mutex<HashMap<String, Option<Arc<Quest>>>>,
     spell_cache: Mutex<HashMap<u32, Option<Arc<Spell>>>>,
     cached_death_treasure: Mutex<HashMap<u32, Option<Arc<TreasureDeath>>>>,
@@ -521,8 +529,8 @@ impl WorldDatabaseWithEntityCache {
     pub fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows> {
         self.base.get_world_table_rows()
     }
-    /// Not ACE: what becomes of characters' things the world's layers remove or rename, each
-    /// layer's that says any, in lineage order; none for a world without them.
+    /// Not ACE: what becomes of characters' things the world's layers remove or rename: the
+    /// layers in lineage order, each with its lines or none; none for a world without layers.
     pub fn get_world_migrations(&self) -> Vec<crate::world_migrations::LayerMigrations> {
         self.base.get_world_migrations()
     }
@@ -545,6 +553,30 @@ impl WorldDatabaseWithEntityCache {
     /// Not ACE: the world's own mutation scripts, by name; none for a world without them.
     pub fn get_loot_mutations(&self) -> Vec<crate::loot_pools::LootMutation> {
         self.base.get_loot_mutations()
+    }
+    /// Not ACE: how often the world's magic loot is for one heritage, by kind of item; none for a
+    /// world that doesn't say.
+    pub fn get_loot_heritages(&self) -> Vec<crate::loot_pools::LootHeritage> {
+        self.base.get_loot_heritages()
+    }
+    /// Not ACE (V-server-quests, V-remembered-events): the quests counted for the whole server and
+    /// the events remembered over a restart.
+    pub fn get_server_marks(&self) -> Arc<crate::server_marks::ServerMarks> {
+        // `Some(None)` is an overlay that takes the pack's away.
+        let over = (self.base.overlay()).and_then(|o| o.layer().get(TableId::SERVER_MARKS, 1));
+        let mut cache = lock(&self.c.server_marks);
+        if let Some((previous, marks)) = &*cache {
+            let same = match (previous, &over) {
+                (Some(Some(a)), Some(Some(b))) => Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() == b.is_none() && a.iter().chain(b).all(Option::is_none),
+            };
+            if same {
+                return Arc::clone(marks);
+            }
+        }
+        let marks = Arc::new(self.base.get_server_marks());
+        *cache = Some((over, Arc::clone(&marks)));
+        marks
     }
     /// Not ACE: the world's own rules, when its pack carries them.
     pub fn get_world_rules(&self) -> Option<Arc<empyrean_common::world_rules::WorldRules>> {
@@ -597,7 +629,7 @@ impl WorldDatabaseWithEntityCache {
             Some(DeathLootProfile::Ac1999(Arc::new(row), policy))
         } else {
             self.get_cached_death_treasure(data_id)
-                .map(DeathLootProfile::Ace)
+                .map(|p| DeathLootProfile::Ace(p.clone(), p))
         }
     }
     /// Optional current-vital preconditions; kept live across content edits.

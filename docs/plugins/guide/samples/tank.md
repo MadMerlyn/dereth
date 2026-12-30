@@ -7,11 +7,11 @@ public documentation says VTank does; each such statement names its page by a ke
 
 | | |
 |---|---|
-| id | `network.dereth.tank`, version 0.6.1, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `weapons.lua` (what a weapon strikes with), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots and teleport traps), `away.lua` (after a recall, a death or a teleport), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `weakness.lua` (what each species takes of each damage type), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `components.lua` (the Components page), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `looks.lua` (saved looks, and looting by colour), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| id | `network.dereth.tank`, version 0.5.1, API 0.17 |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro: a run, its loop and the order of what it does), its modules `run.lua` (the run, its tally and log), `domains.lua` (what the world allows), `vitals.lua`, `places.lua` and `people.lua` (health, distances and names), `targets.lua` (choosing what to fight), `arms.lua` (weapons and ammunition), `casting.lua` (attack spells and debuffs), `hunt.lua` (the fight), `track.lua`, `legs.lua` and `waypoints.lua` (walking the route), `follow.lua` (following a character), `walk.lua` and `doors.lua` (walking and doors), `journey.lua` (far travel and the hunting place), `looting.lua` (corpses), `healing.lua`, `rest.lua`, `buffing.lua` (buffs and dispels), `upkeep.lua` (what is kept up between fights), `refill.lua` (the supply trip), `death.lua` (after a death) and `parts.lua` (the modules by name), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
 | permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
-| capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
+| capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers), `status` (the status board) and `session.notice` (why it logged out, on the character screen) optional |
 
 ## Start here
 
@@ -361,12 +361,6 @@ answers attacks, finishes a fight and respects **Target lock**.
 This applies when **Rest when idle** is on and **Consumables** is empty.
 After a fight, a caster low on mana can move back to rest even with plenty of health.
 
-**Revitalize comes before resting.** With stamina below **Rest stamina to** and a
-caster in the pack, Tank casts Revitalize (or uses the caster's own spell) rather than rest,
-also while a monster is at a distance. With no spell to cast, it begins a rest for stamina
-only below **Start resting below** (30% by default) and rests up to **Rest stamina to**.
-The log says why each rest ended.
-
 Tank reassesses the fight after each heal. If a recovery method twice fails to raise the
 vital, Tank tries alternatives and gives that method up to 15 seconds to recover. With
 `RestWhenIdle`, a hurt or exhausted hunter without supplies rests before approaching another
@@ -391,7 +385,6 @@ below half health. It stays up near monsters within ten meters and watches
 for threats in sight out to 25 meters. After half a minute it can sit if
 they have stayed away. Your own pet is safe. The monitor shows why Tank is
 sitting or standing.
-Tank lets the last motion finish before it asks to sit.
 It stands when a monster comes close, you move or pause, or the rest ends. Hosts
 without `nav.sit` rest standing. Use `/tank set SitWhenSafe false` to stay standing.
 
@@ -641,13 +634,6 @@ location information, so keep it private. Use `/tank monitor off` to stop writin
 marks the character **Offline** and stops further updates. The last file
 stays on disk. Other local plugins can call the read-only `snapshot` service without file export.
 
-## Items and components in Tank setup
-
-On **Items**, the Weapon, Wand, Ammo and Offhand cards show what Tank fights with, each with its
-icon: select an item in the game and click a card to use it, or **Clear** it. **Components** lists
-the spell components the pack has held, with what is held against what to restock to. Changing
-**Restock to** changes the buy list; 0 takes the component off it.
-
 ## What it does
 
 An unattended macro in the manner of VTank, for the way most players used it: leave the character
@@ -661,9 +647,8 @@ the most pressing thing:
    (`StopAfterMinutes`); and carries out the vendor trip under way. Too many deaths, a corpse
    given up, or a buffbot visit that cannot finish stops the run for good: Tank says why and,
    with **Log out when it stops for good** (`LogOutOnGiveUp`, on by default, where the world
-   allows a plugin to log out), logs the character out. The next login says why the last run
-   stopped. After a recall, a death or a teleport it does what [Leaving the hunt](#leaving-the-hunt)
-   says;
+   allows a plugin to log out), logs the character out. The character screen says why, on a client
+   with plugin API 0.18, and so does the next login;
 3. heals when health is under `Recharge-Norm-HitP`, then dispels a heavy vulnerability
    (`UseDispelItems`, `CastDispelSelf`, under *Vitals*), then helps a fellow in need (`DoHelp`,
    under *Fellows*);
@@ -754,10 +739,6 @@ It honors the combat list and any explicit weapon choice. Tank goes back to
 the launcher when it finds compatible ammo and rechecks spells after a purchase,
 a minute or a manual resume.
 
-**Before looting**: a monster within `AttackDistance` is fought before any corpse. With
-`FightBeforeLoot` (this plugin's own, off unless turned on) every monster in sight within
-`ApproachDistance` is, and one coming into sight breaks off the looting.
-
 **Getting to a monster.** A monster further than `AttackDistance`, or behind a wall, is walked to
 along the client's own route to it (its `nav.path` capability, the planner its journeys walk): round
 walls, through doors, which it opens on the way, and across a dungeon's rooms, a corner a step, so a
@@ -767,7 +748,8 @@ reaches (walled in, on a ledge) is left alone, as one it cannot hit is, and the 
 corpse is walked to the same way. Without the capability every walk goes straight at its target.
 A melee attack from beyond melee distance is the server's charge straight at the monster, so with
 a person (a townsperson, a vendor, a player) standing across that line the Tank walks round them
-first, as a charge into them would stop short. After a kill it chooses the next monster itself: a
+first, as a charge into them would stop short. A player of another world, whom a charge goes
+through, is no one in the way. After a kill it chooses the next monster itself: a
 swing still charging when the fallen monster's body goes is dropped, never sent at whatever the
 client selects next. When a world repeats swings, Tank waits for the sequence to end
 before asking again. It can still switch targets, change power, heal or pause. If the world
@@ -826,15 +808,8 @@ also holds the slots set from the selection (`Weapon`, a bow, `CasterWeapon`, `A
 
 **Choosing the weapon** [main, log 0.3.1.168]: a row whose weapon is `auto` fights with the weapon,
 of those `Weapons` names (VTank's Items tab; empty: every weapon in the pack), that strikes with the
-row's damage type: one that rends or cleaves that type first, then one whose type it is, and one that
-rends another type only when there is nothing else. On a monster made vulnerable (a vulnerability of
-the Tank's on it) a critical-strike, crippling-blow or armor-rending one comes first.
-
-**A weapon's type**: a weapon with an elemental rend or Resistance Cleaving is of that type and no
-other, whatever else it could deal: a slash/pierce sword with a slash rend is a slashing sword. A
-slash/pierce weapon with neither deals either, as the power bar chooses, and counts as the side the
-monster takes more from, less what a lower bar costs in damage (a melee swing does the bar plus 0.5,
-as the server reckons it).
+row's damage type; of those, a rending weapon of that type first, but on a monster made vulnerable
+(a vulnerability of the Tank's on it) a critical-strike, crippling-blow or armor-rending one first.
 
 **Grenades** [main, std, log 1.0.0.0]: a thrown weapon `Consumables` names is a grenade. A fighter
 whose row is marked R throws one at its target, where the crowd a ring would be cast for is about,
@@ -862,13 +837,9 @@ for that fight. Low stamina and Recklessness still limit the bar. The monitor
 shows the accuracy bar as a percentage of full draw.
 
 A melee or missile swing normally goes at `AttackPower` (`TiredAttackPower` when stamina is under
-`Recharge-Norm-Stam`). The thrust mark is at 0.33 of the bar: under it a weapon that both thrusts and
-slashes thrusts. A weapon with a slash rend or slash cleaving is never swung under the mark, even
-when tired or with a `pierce` row, and one with a pierce rend is kept under it. Otherwise, with
-`AutoAttackPower` [adv, log 0.3.1.0], such a weapon is swung on the side that strikes with the row's
-damage type, pierce or slash, or (with `MatchWeakness`, for a slash/pierce weapon) the one the
-monster takes more from. Multi-strike weapons follow the server's rules for their attack type and
-what the other hand holds. With `UseRecklessness` [adv] and Recklessness trained, the
+`Recharge-Norm-Stam`). With `AutoAttackPower` [adv, log 0.3.1.0], a melee weapon that both thrusts
+and slashes is swung on the side of the thrust mark (a third of the bar) that strikes with the
+row's damage type, pierce or slash. With `UseRecklessness` [adv] and Recklessness trained, the
 power stays within Recklessness's band of the bar, 20% to 80%. VTank's `/vt setattackbar` [cmd]
 sets `AttackPower`; its `/vt equipitemsfor <monster>` [cmd] takes one step toward wielding the
 weapon that monster's row names (to peace mode, then the weapon).
@@ -898,12 +869,6 @@ the character instead: a weapon's for a character carrying a weapon, a caster's 
 caster. The buffs that raise the casting skills (the magic masteries, Focus, Willpower) come first.
 Each buff is cast at the highest level its buffed skill casts reliably, the spell's difficulty and
 `SpellDiffExcessThreshold-Buff` more, and is cast again at a higher level once the skill reaches it.
-
-**A stronger buff is left alone.** While a higher level than the character casts is on (from a
-buffbot or another player), a self buff or aura is cast only once it has 30 seconds or less left.
-Before an item buff is cast, the item is appraised: a higher level on it, or the same level that the
-Tank did not cast, is left, and looked at again after 5 minutes (an appraisal tells no time left).
-Force Buff casts everything all the same.
 
 With `FastCastBuffs` [log 1.0.0.0] (VTank's option, under a name of the plugin's own, as VTank's
 documentation gives none) the character moves backward while it casts a buff, which casts it
@@ -955,7 +920,8 @@ minute, said, and is then cast again.
 
 With `RandomHelperBuffs` [adv, faq], every `RandomHelperIntervalSeconds` with nothing to fight, it
 casts a protection it knows, at random, on a player nearby, at random, remembering nothing of it,
-as VTank's author describes the feature.
+as VTank's author describes the feature. A player of another world is never chosen: no spell
+reaches one.
 
 **Buffs from a buffbot.** A character that casts no buffs of its own asks another player's
 character for them: a **buffbot** (the [Buffbot](buffbot.md) sample, or a player buffing by hand).
@@ -1103,123 +1069,6 @@ character has (its difficulty, from its appraisal) is passed over, and one whose
 back is left two minutes. Not carried: VTank's `RechargeHandlerSet`, whose layout in a settings
 profile VTank does not publish.
 
-### Loot profiles written as text
-
-A loot profile in `profiles/` is a VTank `.utl` file or a `.txt` file written by hand. Both make the
-same rules.
-
-```text
-# Rules are tried from the top; the first whose conditions all hold decides.
-keep "Gems of great value"
-    class = Gem
-    value >= 30000
-
-salvage "Salvage Black Garnet"
-    material = Black Garnet
-
-sell "Valuables"
-    value >= 15000
-    burden <= 210
-```
-
-A line that is not indented opens a rule: `keep`, `salvage`, `sell`, `read`, `skip`,
-`keep-up-to 20` or `user1` to `user5`, then its name. The indented lines below it are its
-conditions, and an item must meet all of them. A rule with `always` takes everything. A line starting
-with `#` is a comment.
-
-| condition | the item |
-|---|---|
-| `class = Jewelry` | its object class (`Melee Weapon`, `Armor`, `Gem`, ...) |
-| `material = Imperial Topaz` | its material; `!=` for any other |
-| `value`, `burden`, `armor level`, `damage`, `max damage`, `level`, `spellcraft` | with `>=`, `<=`, `=` or `!=`; `damage` is `max damage`, and an item with no weapon figures matches neither |
-| `mana`, `current mana`, `arcane lore` | the same; `mana` is the most it holds |
-| `wield requirement`, `wield skill`, `wield difficulty`, `weapon skill` | the same |
-| `slots has 0x200000` | any of these equip slots |
-| `workmanship`, `melee defense`, `attack bonus`, `damage bonus` | with `>=` or `<=`; the bonuses are multipliers, so `damage bonus >= 1.5` is a damage modifier of +50% |
-| `spells >= 2` | how many spells it has |
-| `spell ~ "Legendary"` | has a spell whose name matches |
-| `spells ~ "Major" !~ "Ward" >= 2` | how many spells match the first and not the second |
-| `name ~ "Ring$"` | its name matches |
-| `looks like "GSA"` | its colours are close to the saved look `GSA`; `within 10` sets how close |
-| `least damage >= 30` | its weakest hit |
-| `number 218103822 >= 1`, `fraction 29 >= 1.1`, `text 7 ~ "x"` | any other property, by its number |
-| `palette 0 = 1684` | that dyed area has exactly that palette |
-| `buffed max damage`, `buffed armor level` | with `>=`: the figure as buffed (below) |
-| `buffed melee defense`, `buffed attack bonus`, `buffed elemental damage`, `buffed mana conversion` | the same |
-| `missile damage >= 80` | a missile weapon's buffed max damage, damage bonus and elemental bonus together; -1 without all three |
-| `middle damage >= 50` | the middle of a weapon's least and most damage, the most as buffed |
-| `total ratings >= 60` | its ratings together; -1 when it has none |
-
-Conditions on the character are `skill 44 >= 300`, `base skill 44 200-400`, `pack slots >= 5`,
-`character level >= 100` and `<=`. `combine 1-6,7,8,9,10` sets the workmanship ranges salvage bags
-combine within, and `combine Steel: 1-10` one material's. A profile that does not read is reported
-with its line number.
-
-```text
-keep "Strong weapon"
-    class = Melee Weapon
-    buffed max damage >= 84
-    buffed attack bonus >= 1.3
-```
-
-**As buffed** is the item's own figure, without what the enchantments on it now add, and with what
-its own cantrips will add (Blood Thirst, Impenetrability, Spirit Thirst, Heart Thirst, Defender,
-Mukkir Sense and Hermetic Link). Its other spells add nothing. Hermetic Link's factor is added to
-mana conversion, not multiplied, as loot profiles expect. These are VTank's `.utl` requirements too.
-The calculations were written from a description of how VTank's looter behaves, not from its code.
-
-**What a profile can do.** `/tank profile check <file>` counts a profile's rules and names each rule
-that is switched on and cannot work, with the reason, without loading it. Not read: VTank's two
-tinkered damage requirements and its three similar colour requirements.
-
-**Patterns** are read as VTClassic read them: case matters, and look-ahead, look-behind and
-back-references work (`name ~ "^((?!Olthoi).)*$"` is any name without Olthoi). A pattern that is
-not one is matched as plain text. One that takes too long to match is no longer tried. Either way
-Tank names the rule, once.
-
-**Big profiles** load over a few moments, so that the game does not stall. A rule switched off in a
-`.utl` file is kept in the list and never tried.
-
-### Looting by colour
-
-A look is the colours of a dyed piece, saved under a name, and `looks like` takes what matches it:
-
-```text
-keep "Amuli that looks like GSA"
-    name ~ "^Amuli (Coat|Leggings)$"
-    looks like "GSA"
-```
-
-| command | what it does |
-|---|---|
-| `/tank look` | the selected item's dyed areas: each one's colour, palette number and entries |
-| `/tank look save GSA` | saves its look as `GSA`; more items saved under one name can each match |
-| `/tank look test GSA` | how far it is from `GSA`, and whether a rule without `within` takes it |
-| `/tank look list` | the looks saved |
-| `/tank look remove GSA` | forgets one |
-
-Inventory searches every character's recorded items by these looks (`/inv look GSA`): Tank offers
-them to it as the service `looks`, and saves one Inventory asks for at your click (`save_look`,
-Inventory only).
-
-The Setup window's **Looks** page does the same, with a square of each of the selected item's
-colours. Looks are kept in `profiles/saved.looks` in the data folder, a readable file every
-character shares.
-
-**How close.** The number is how different two colours look: 0 is the same dye, about 2 is hard to
-tell apart, 5 (the default) takes the same dye and near twins, 10 lets in clearly different shades
-of one colour, and unrelated colours are 20 to 50 and more.
-
-**What is compared.** A piece dyed over the same areas as a saved one (a coat against a coat) is
-compared area by area, and every area has to be close enough. A different piece (leggings against a
-coat) is compared by main colours: the two dyes covering the most of each, where each has to find
-one close to it in the other. So a plain gold piece does not look like a gold and brown one.
-
-The colours come with the item, so nothing is appraised for this. A rule naming a look that is not
-saved never matches, and Tank says so when the profile loads. In `.utl` profiles, VTank's **Slot
-Exact Palette** requirement is read the same way. Its three similar colour requirements are not:
-they compare a sample colour that only VTank itself works out, so rules holding them never match.
-
 ### Looting
 
 It loots the corpses of its kills within `CorpseApproachRange-Max`, remembered
@@ -1248,11 +1097,6 @@ reads VTank's loot actions (how VTank treats Sell, Read and User rules is not in
 pages): a Keep or Keep # rule's item is kept; a Salvage rule's is salvaged; a Sell rule's is kept to
 sell at a vendor (below); a Read rule's is read (used) once the corpse is done; a User rule's is
 kept for the player.
-What a Sell rule takes is also marked (`items.mark`), so it shows gray in the Horizon pack, and
-what waits to be salvaged shows red. An item marked **Keep** is never sold, salvaged or drained
-by Tank, whatever the profile says. **Sell loot to side pack** and **Salvage loot to side pack**
-(on **Loot**) put those into a side pack as they are picked up, 1 being the first; a full pack
-leaves them in the main one.
 
 **Salvage** [adv, tips, log 0.1.0.4, 0.3.0.11, 0.3.0.10]: what Salvage rules took is salvaged with
 the pack's salvaging tool (an Ust) once the corpse is looted and before the next one; an item
@@ -1263,26 +1107,6 @@ as the loot profile's salvage ranges say (its `SalvageCombine` block, read by
 workmanship (its whole number) falls in one range of the material's own list, else of the
 default list, are salvaged together into one, the smallest first, while they fill no more than a
 bag of 100. A material with no ranges is not combined (the plugin's reading).
-What an earlier run left marked to salvage is salvaged too, and a salvage that leaves an item is
-tried three times. Salvaging and combining follow each corpse, so a long hunt does not wait for an
-idle moment. `SalvageTiers` (**Combine within tiers** on **Loot**), as `1-6,7,8,9,10`, gives the
-ranges bags are combined within over the profile's; with neither, those are the ranges.
-
-**Stamina**: under a tenth, stamina comes back before anything else, by a food, a potion or
-Revitalize (not a kit, which takes stamina), since an exhausted character evades less and a healing
-kit fails; badly hurt, a heal spell or a health food goes first. Looting stops for it too, before a
-corpse and between its items.
-
-**Weakness**: with `MatchWeakness` (on unless turned off) and a monster's damage left to `auto`, a
-carried weapon of the combat style that its species takes clearly more from is taken up, over the
-`Weapon` setting's, once the monster's appraisal tells its species; a row that names a weapon keeps
-it. What a weapon is worth is what the species takes of its type, times its rend or cleaving bonus
-(cleaving is usually x2; a rend grows with the weapon skill, up to x2.5). Weapons within 0.1 of each
-other are decided by damage, and when that is level or cannot be read the one in hand stays. It
-passes over a weapon doing under 60% of the other's damage and one marked to sell or salvage. A
-target's weapon, once decided, stays. The log says why once for each kind of monster and pair of
-weapons, and `/tank why weapon` lists every weapon carried against the current target.
-Of equal war spells, the element the species takes most of is cast.
 
 **The pack** [std, adv, log 0.3.1.157]: with `AutoStack` stacks are merged toward the bottom-most
 of their kind (the main pack first, then each side pack), so the one partial stack is the
@@ -1536,56 +1360,6 @@ three failed attempts to reach it, or a recovery older than 30 minutes. It
 returns to your hunting place or patrol once recovery is done. An ordinary
 exit from a mapped dungeon still stops the patrol.
 
-### Leaving the hunt
-
-**Setup → Leaving** says what happens when the character leaves the hunt. Each is also a
-`/tank set` setting, kept with the character.
-
-| setting | choices (default first) |
-|---|---|
-| **When recalled out** (`WhenRecalled`) | `fight` keep fighting here; `resupply` and go back; `stop`; `logout` |
-| **When killed** (`WhenKilled`) | `recover` and go back; `stop`; `logout` |
-| **When taken elsewhere** (`WhenTaken`) | `fight` keep fighting here; `back` go back; `stop`; `logout` |
-| **If it can't get back** (`IfNoReturn`) | `stop`; `recall` lifestone recall, then stop; `logout` lifestone recall, then log out |
-
-`stop` stops Tank, `logout` stops it and logs out. **Leave unattended** sets `resupply`, `logout`,
-`back` and `logout`; **At the keyboard** sets the defaults back. Either button lists what would
-change, and **Apply** changes it (`/tank preset unattended|keyboard [apply]`).
-
-**Recalled or taken.** A teleport counts as a recall when, within 30 seconds, the client sent a
-recall command, cast a recall spell or used a gem or recall item. Anything else is *taken
-elsewhere*: a portal, a trap, an unknown cause, a portal within 2.5 m of where it began, or a
-recall broken off by moving. Landing inside the dungeon it was in is not leaving it. Teleports of
-Tank's own (journeys, trips, corpse runs, a route's portals and recalls) count as neither, and with
-a meta loaded or on a follow route neither setting applies. Paused, Tank leaves the character to
-you.
-
-**Going back.** `resupply` takes the ordinary vendor trip, then the buffbot if its buffs are due,
-then returns to where it was. With no vendor set it says so and goes back. It waits a few seconds
-first. If you move, cast or use something then, it says what it will do and waits `ReturnWait`
-seconds (15) from the last of it; once on the way, only your movement makes it wait. `/tank stop`
-or **Stay here** (`/tank stay`) calls it off. It tries `ReturnTries` times (3) within
-`ReturnMinutes` (10), and needs `NavJourneys` to travel far.
-
-**No loops.** Tank goes back at most three times in 30 minutes, counting all three causes. After
-that, or when the vendor trip or the return fails, it does what **If it can't get back** says. A
-lifestone recall that is interrupted or refused is tried four times; if it never works, Tank stops,
-or logs out, where the character stands.
-
-**Logging out** waits for an attack to end, up to 60 seconds. Where the world does not let plugins
-log out, Tank stops and says so. Every stop of these says why in chat and in the log, and again at
-the next login with where, when and where a corpse was left.
-
-**The old settings.** `WhenKilled` `stop` and `logout` are `StopMacroOnDeath` on, so either shows
-the other. `RecoverCorpse` and `StopAfterDeaths` work as before under `recover`.
-`LogOutOnGiveUp` still says whether stopping for good (too many deaths, a corpse given up, a
-buffbot visit) logs out. `OnFullPack` `recall` recalls and stops as before, unless **When recalled
-out** is `resupply` (it resupplies and goes back) or `logout`.
-
-**Traps.** A teleport that lands inside the same dungeon is remembered where it began. The second
-from within four meters, the patrol plans around the spot. A third means there is no way round:
-the patrol stays where it is, says so and keeps fighting. `/tank traps clear` forgets it.
-
 ### Doors
 
 With `OpenDoors` [adv] on, Tank opens closed doors within `DoorOpenRange` of the
@@ -1661,7 +1435,8 @@ machine last said it was (*Fellows*, below). **Follow the selected** on the Rout
 (VTank's MiniRemote FC), makes a follow route of the selected character (`/tank follow <name>`, of
 the character named); **New route** with `follow` chosen does the same, and with a follow route
 **Add point** sets whom it follows to the selection, as VTank's Route tab's Add does. Saved, it is
-VTank's follow route file (its kind, then the name and object id).
+VTank's follow route file (its kind, then the name and object id). A player of another world is
+never followed: their body walks their own world's ground.
 
 A route runs **reversed** [std, cmd, log 0.3.1.153] (`/tank route reverse`, a meta's
 `/vt reverseroute`) the other way round without changing the order of its points, so it saves as
@@ -1788,6 +1563,7 @@ accept one invitation from that name for 60 seconds. The leader needs to
 invite you or run a manager that understands `xp`. Use `/tank join status` to
 check the timer and `/tank join cancel` to stop accepting. For a longer wait,
 accept the invitation yourself. Tell the leader `remove` to leave their queue.
+No fellowship reaches a player of another world, so Tank never asks one.
 
 Turn off **Ignore Fellowship Requests** first. Leave **Automatically Accept
 Fellowship Requests** off to restrict automatic acceptance to that leader.
@@ -1829,7 +1605,8 @@ the fellowship's leader, it answers tells as VTank's fellow manager does, each l
 `[VT Fellow Manager] ... -v-`: `xp` (recruits the player: "I will recruit you in a moment. Please
 stand close to me."; one further than 20 m is told "You are too far away. I will wait 20 seconds
 and give you one more chance." and recruited then if near; with the fellowship full, put in line,
-and recruited when a place comes), `line` (the fellowship's count and who waits), `remove` (out of
+and recruited when a place comes; a player of another world is told "I can only recruit players of
+my own world."), `line` (the fellowship's count and who waits), `remove` (out of
 line), `leader`, `startvote giveleader <name>` (a vote called in the fellowship's chat, "To vote
 either tell me 'vote 1 yes' or 'vote 1 no'. You have 2 minutes.", its total said when it ends, and
 the lead handed on when most voted yes), `vote <n> yes|no` and `help` ("Available commands: xp,
@@ -1902,12 +1679,9 @@ Any other `/vt` command is said not to be answered.
 | `/tank toggle` | runs (or resumes) the macro, or pauses it while it runs |
 | `/tank forcebuff`, `/tank cancelforcebuff` | Force Buff, and its cancel |
 | `/tank status` | the state, the target and the run's tally |
-| `/tank why weapon` | what each weapon carried is worth against the target, and why it is not taken |
 | `/tank log [n]` | the last lines of the current character's Activity log this login |
 | `/tank trips [1-30]` | show recent shop visits, buffbot visits and early buff losses across logins |
-| `/tank traps [clear]` | check or clear buff loss spots and teleport traps in this dungeon |
-| `/tank stay` | calls off a way back |
-| `/tank preset unattended\|keyboard [apply]` | what a preset would change, or changes it |
+| `/tank traps [clear]` | check or clear buff loss spots in this dungeon |
 | `/tank settings` | every setting and its value, forty lines a frame |
 | `/tank set <setting> <value>` | changes a setting (names without case; distances in map units, 1 = 240 m, as VTank's) |
 | `/tank route <file>`, `/tank profile <file>` | the route and the loot profile, from its folders |

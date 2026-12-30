@@ -51,6 +51,8 @@ pub struct World {
     pub player_manager: PlayerManagerState,
     pub guid_manager: GuidManagerState,
     pub event_manager: EventManagerState,
+    /// Not ACE: quests counted for the whole server, and remembered events.
+    pub server_state: crate::managers::server_state::ServerState,
     pub house_manager: HouseManagerState,
     pub allegiance_manager: AllegianceManagerState,
     pub recipe_manager: RecipeManagerState,
@@ -128,6 +130,13 @@ pub struct World {
     /// creation table, the AC1 dungeons it places things in), which a reload of the overlay lays
     /// again; `None` for a world that lays none. The server sets it as it lays the layer at start.
     pub served_layer: Option<crate::managers::world_starts::ServedLayer>,
+    /// Not ACE (V-second-heritage-skills): the heritages' second sets, read when first asked for
+    /// and again after a reload of the overlay.
+    pub second_heritage_skills:
+        std::sync::OnceLock<Option<Box<crate::world_objects::heritage_skills::SecondSets>>>,
+    /// Not ACE (V-world-lists): the lists the world publishes, sent to a client that asks; `None`
+    /// for a world that publishes none. The server sets it at start.
+    pub world_lists: Option<crate::managers::world_lists::Lists>,
 }
 
 /// `DatabaseManager.Authentication` and `DatabaseManager.AutoPromoteNextAccountToAdmin`.
@@ -199,6 +208,7 @@ impl World {
             player_manager: PlayerManagerState::default(),
             guid_manager: GuidManagerState::default(),
             event_manager: EventManagerState::default(),
+            server_state: crate::managers::server_state::ServerState::default(),
             house_manager: HouseManagerState::default(),
             allegiance_manager: AllegianceManagerState::default(),
             recipe_manager: RecipeManagerState::default(),
@@ -231,6 +241,8 @@ impl World {
             federation: crate::federation::FederationState::default(),
             dungeons_by_cells: false,
             served_layer: None,
+            second_heritage_skills: std::sync::OnceLock::new(),
+            world_lists: None,
         }
     }
 }

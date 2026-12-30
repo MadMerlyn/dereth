@@ -46,6 +46,7 @@ mod startup;
 mod teleport;
 mod ui;
 mod world;
+mod world_lists;
 
 use motion::command_interpreter_control_transfer_with_finish;
 pub use motion::{
@@ -162,7 +163,8 @@ pub fn shell_error_text(result: i32, url: &str) -> String {
 /// file would be. `None` for a name no option has, or a value it cannot take.
 fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_contract::PrefValue)> {
     use dereth_client_contract::options::{
-        classic, frame_rate, interface, landscape, performance, preferences, status_bars, store,
+        classic, drawn_map, frame_rate, interface, landscape, other_worlds, performance,
+        preferences, status_bars, store,
     };
     let (key, value) = setting.split_once('=')?;
     let key = key.trim();
@@ -210,6 +212,8 @@ fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_con
             frame_rate::MAX_BACKGROUND_FRAME_RATE,
             status_bars::STATUS_BAR_COLORS,
             status_bars::LARGE_STATUS_BAR_NUMBERS,
+            other_worlds::PLAYERS_OF_OTHER_WORLDS,
+            drawn_map::USE_ORIGINAL_MAP,
         ])
         .chain(classic::NAMES)
         .find(|n| n.eq_ignore_ascii_case(key))?;
@@ -809,6 +813,11 @@ pub struct App<S: Shell> {
     /// ([`crate::ui_context::UiContext::set_press_attacks`]); the combat system takes it each
     /// frame (`crate::interaction::Interaction::note_press_attacks`).
     pub press_attacks: bool,
+    /// The interface shown works the world view's angle out itself, from the player's stored field
+    /// of view and its own view's shape
+    /// ([`crate::ui_context::InterfaceOverrides::ClassicViewport`]), so a field of view the player
+    /// chooses is not handed to the scene as it is.
+    pub(crate) interface_sets_view: bool,
     /// When the cursor last moved under mouse look, for the input poll's 0.2 s idle tick.
     last_mouse_move: f64,
     pub last_cursor: Option<(f64, f64)>,
@@ -890,6 +899,8 @@ pub struct App<S: Shell> {
     /// the world's status names, `--world-status`): its portal table and its places, each taken
     /// into the travel at the next frame.
     pub published: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// The same two documents, read over the game connection from a server that sends them there.
+    world_lists: world_lists::WorldLists,
     /// The documents of the era's place package, as a host fetched them (the web client's, from
     /// the relay it plays through): taken into the travel at the next frame as hints.
     pub hinted: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -979,6 +990,9 @@ pub struct App<S: Shell> {
     pub unowned_suppressed: u64,
     /// Preferences `--set-at` set this frame, handed to their owners with the options page's.
     scripted_preferences: Vec<(&'static str, dereth_client_contract::PrefValue)>,
+    /// How the player last chose to have players of other worlds drawn, kept to tell a change of
+    /// the choice from the same choice sent again.
+    other_worlds_look: dereth_client_contract::options::other_worlds::Look,
     /// Actions `--action-at` presses this frame, for the front end to press as its keys would.
     pub(crate) scripted_actions: Vec<dereth_client_contract::actions::ActionId>,
     /// How many frames [`Self::frame`] has begun, which is what `--set-at` and `--capture-at`
@@ -1178,7 +1192,8 @@ pub struct App<S: Shell> {
 
     /// The object identity verdicts, worked out a few milliseconds a frame from start-up when
     /// another era's files are beside the world and the scene waits for them
-    /// ([`crate::scene::SceneConfig::object_identity_budget`]). `None` otherwise.
+    /// ([`crate::scene::SceneConfig::object_identity_budget`]). `None` otherwise, and where the
+    /// presentation draws no objects ([`crate::present::Presentation::draws_objects`]).
     pub object_identity: Option<ObjectIdentityPrep>,
 
     /// Which of the game's own per-frame duties have run this frame. See [`FrameDuties`].

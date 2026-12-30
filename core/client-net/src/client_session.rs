@@ -1146,11 +1146,15 @@ impl<T: Transport> Session<T> {
     /// divergence CD-bulk-patch). A long list goes as several messages of
     /// [`dereth_protocol::admin::DddBulkDecline::MOST`] each. It has no row in the master opcode
     /// table, so it is framed here rather than by [`outbound::build`].
-    pub fn send_ddd_bulk_decline(&mut self, pending: &[(u32, u32, u32)]) {
+    /// `manifest` is whether the client still lacks the manifest the stream was to bring, which the
+    /// first message says.
+    pub fn send_ddd_bulk_decline(&mut self, pending: &[(u32, u32, u32)], manifest: bool) {
         use dereth_protocol::admin::DddBulkDecline;
+        let mut manifest = manifest;
         let mut send = |pending: &[(u32, u32, u32)]| {
             let decline = DddBulkDecline {
                 pending: pending.to_vec(),
+                manifest: std::mem::take(&mut manifest),
             };
             if let Ok(blob) = dereth_protocol::write_blob(&decline) {
                 self.transmit(NetQueue::ClientCache, false, &blob);
@@ -1168,6 +1172,14 @@ impl<T: Transport> Session<T> {
     /// server that offered recipe answers (`0xF7EF`). Like `0xF7EE` it has no row in the master
     /// opcode table, so it is framed here.
     pub fn send_recipe_query(&mut self, query: &dereth_protocol::admin::RecipeQuery) {
+        if let Ok(blob) = dereth_protocol::write_blob(query) {
+            self.transmit(NetQueue::ClientCache, false, &blob);
+        }
+    }
+
+    /// `0xF7F4` on queue 5: a part of one of the lists the world publishes, asked of a server that
+    /// said it publishes them (`0xF7EF`). Framed here as `0xF7F0` is.
+    pub fn send_world_list_query(&mut self, query: &dereth_protocol::admin::WorldListQuery) {
         if let Ok(blob) = dereth_protocol::write_blob(query) {
             self.transmit(NetQueue::ClientCache, false, &blob);
         }

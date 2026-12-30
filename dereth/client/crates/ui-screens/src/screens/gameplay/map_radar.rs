@@ -27,9 +27,11 @@ impl GamePlayScreen {
         self.map.house_icon = find(ui, child::HOUSE_LOCATION_ICON);
         self.map.map_image = find(ui, child::MAP_IMAGE);
         self.map.frame = None;
+        self.map.land = None;
+        self.map.drawn = false;
         self.map_notes.clear();
         self.map_profile = Some(dereth_client_contract::panels::map::PageNames::Notes(
-            dereth_primitives::EraId::Eor,
+            crate::mapradar::map::GameMap::LAST,
         ));
         if let Some(m) = self.map.map_image {
             let a = |name| attr_int(ui, m, name).unwrap_or(0);
@@ -42,8 +44,12 @@ impl GamePlayScreen {
             // The set-up's own next statement: read enum attribute `0x47` and data-id attribute
             // `0x48`, load that layout, then add the map notes. It reads both
             // attributes off the map image, which is why it is inside this block and not beside it.
-            self.map_notes =
-                crate::mapradar::map::create_map_notes(ui, m, dereth_primitives::EraId::Eor);
+            self.map_notes = crate::mapradar::map::create_map_notes(
+                ui,
+                m,
+                dereth_client_contract::panels::map::notes(crate::mapradar::map::GameMap::LAST),
+                false,
+            );
         }
         // Hiding the house icon is not in retail's set-up; the icon comes up however the layout
         // left it and the first update decides. A zeroed house position is not valid, so the first
@@ -52,30 +58,34 @@ impl GamePlayScreen {
         self.last_map_coords = None;
     }
 
-    /// Rebuild location rollovers when world content changes, independently of feature flags; a
-    /// world that names its own places has those in their place. A world framed to its land has
-    /// its picture and its notes drawn for the frame.
+    /// Rebuild location rollovers when world content changes, independently of feature flags, and
+    /// draw the map of the world's month, or the drawn one over it; a world that names its own
+    /// places has those in their place. A world framed to its land has its picture and its notes
+    /// drawn for the frame, and a drawn map zoomed in has the notes of the part it shows.
     pub fn refresh_map_profile(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> bool {
-        use dereth_client_contract::panels::map::{map_frame, page_names, PageNames};
+        use dereth_client_contract::panels::map::{
+            drawn_map, land_frame, map_frame, page_names, GameMap, PageNames,
+        };
+        use dereth_ui::region::ImageSource;
         let names = page_names(view);
         let frame = map_frame(view);
-        if self.map_profile.as_ref() == Some(&names) && self.map.frame == frame {
-            return false;
-        }
-        if self.map.frame != frame {
-            self.map.frame = frame;
-            // The player's mark moves with the frame at the next poll, not five seconds on.
-            self.next_map_update = 0.0;
-        }
         // A world's own picture is drawn at the image's size, whatever size it was made at: framed
         // to the land, or whole.
         let area = self.map.marker_area;
         let own = matches!(names, PageNames::Own(_));
+        // The interface's files hold the end of retail's picture; an earlier world's is in its own.
+        let source = match &names {
+            PageNames::Notes(GameMap::LAST) | PageNames::Own(_) => ImageSource::Interface,
+            PageNames::Notes(_) => ImageSource::World,
+        };
+        // Each time, not only when the world changes: the page's layout puts its own picture back
+        // when it is first shown.
         if let Some(n) = self.map.map_image.and_then(|m| ui.node_mut(m)) {
             let b = n.region.box_;
             let size = [b.x1 - b.x0 + 1, b.y1 - b.y0 + 1];
             if let Some(g) = n.region.image.as_mut() {
-                g.op = match frame {
+                g.source = source;
+                g.op = match land_frame(view) {
                     Some(frame) => Some(crate::mapradar::map::framed_picture(area, frame, size)),
                     None if own => Some(dereth_ui::region::Zoom::whole(size)),
                     None => None,
@@ -83,14 +93,37 @@ impl GamePlayScreen {
                 .map(dereth_ui::region::SurfaceOp::Zoom);
             }
         }
+        let drawn = drawn_map(view);
+        if self.map_profile.as_ref() == Some(&names)
+            && self.map.frame == frame
+            && self.map.drawn == drawn
+        {
+            return false;
+        }
+        self.map.drawn = drawn;
+        if drawn && self.map.land.is_none() {
+            self.map.land = self
+                .map
+                .map_image
+                .map(|m| crate::mapradar::map::create_land(ui, m, area));
+        }
+        if let Some(land) = self.map.land {
+            ui.set_visible(land, drawn);
+        }
+        if self.map.frame != frame {
+            self.map.frame = frame;
+            // The player's mark moves with the frame at the next poll, not five seconds on.
+            self.next_map_update = 0.0;
+        }
         for note in self.map_notes.drain(..) {
             ui.clear_tooltip(note);
             ui.remove_and_delete_root(note);
         }
         if let Some(map) = self.map.map_image {
             self.map_notes = match &names {
-                PageNames::Notes(profile) => {
-                    crate::mapradar::map::create_map_notes(ui, map, *profile)
+                PageNames::Notes(shown) => {
+                    let notes = crate::mapradar::map::shown_notes(view, *shown, area);
+                    crate::mapradar::map::create_map_notes(ui, map, notes, drawn)
                 }
                 PageNames::Own(own) => crate::mapradar::map::create_own_notes(
                     ui,
@@ -242,10 +275,32 @@ impl GamePlayScreen {
     }
 
     pub(super) fn radar_post_init(&mut self, ui: &mut UiSystem, root: ElemHandle) {
+        // The fixed panels have a second radar, at the head of the side panel.
+        if let Some(side) = self
+            .fixed
+            .and_then(|f| ui.get_child_recursive(f.side, crate::hud::fixed_panels::SIDE_RADAR))
+        {
+            self.bind_radar(ui, side);
+            self.other_radar = std::mem::take(&mut self.radar);
+        }
+        if let Some(radar) = ui.get_child_recursive(root, window::RADAR) {
+            self.bind_radar(ui, radar);
+        }
+    }
+
+    /// The radar on the screen: the one the fixed panels are showing, or the only one.
+    fn live_radar(&self, ui: &UiSystem) -> Option<ElemHandle> {
+        if self.fixed.is_some() {
+            return self.radar.element;
+        }
+        self.roots
+            .first()
+            .and_then(|r| ui.get_child_recursive(*r, window::RADAR))
+    }
+
+    fn bind_radar(&mut self, ui: &mut UiSystem, radar: ElemHandle) {
         use crate::mapradar::radar::{token_magnitude, Compass};
-        let Some(radar) = ui.get_child_recursive(root, window::RADAR) else {
-            return;
-        };
+        self.radar.element = Some(radar);
 
         // The radar radius, and the centre point.
         //
@@ -363,11 +418,7 @@ impl GamePlayScreen {
         // gate the cross would appear in a scene the retail client would have left blank, which is
         // a state retail cannot reach but ours can (an offline `App` sits in `GamePlayScreen` with
         // an empty object stream).
-        let live_radar = self
-            .roots
-            .first()
-            .filter(|_| view.player().is_some())
-            .and_then(|r| ui.get_child_recursive(*r, window::RADAR));
+        let live_radar = view.player().and_then(|_| self.live_radar(ui));
         if let Some(radar) = live_radar {
             let objects = view.radar_objects();
             // The object draw fetches the player's own weenie for the two PK-threat comparisons, so
@@ -411,10 +462,8 @@ impl GamePlayScreen {
 
         // The client's tail, which is the *other* half of the drag handle.
         // See [`RadarChildren::last_origin`] for why it is observed here rather than overridden.
-        let any_radar = self
-            .roots
-            .first()
-            .and_then(|r| ui.get_child_recursive(*r, window::RADAR));
+        // The fixed panels' radars stand where the frames put them, which is nothing to keep.
+        let any_radar = self.live_radar(ui).filter(|_| self.fixed.is_none());
         if let Some(b) = any_radar.and_then(|h| ui.node(h)).map(|n| n.region.box_) {
             let at = (b.x0, b.y0);
             let was = self.radar.last_origin.replace(at);

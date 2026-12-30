@@ -5,7 +5,7 @@
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
-    plugin_id, ui_event, PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS,
+    ui_event, PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS,
 };
 
 use super::tank::{logged, monster, tank, TANK};
@@ -73,12 +73,7 @@ fn a_missing_bot_cannot_send_a_hunter_back_without_its_known_buffs() {
 #[test]
 fn a_buffbot_visit_that_cannot_finish_stops_the_run_for_good_after_a_while() {
     let mut run = with_buffbot(24.0);
-    run.host().set_world_policy(
-        dereth_plugin_host::policy_doc::parse(
-            "policy_version = 1\n[automation]\ndefault = \"allow\"\nsession = \"allow\"\n",
-        )
-        .expect("a policy"),
-    );
+    let_it_log_out(&mut run);
     buff_lands(&mut run, 1133, 1800.0);
     run.type_line("/tank buffbot learn");
     buff_lands(&mut run, 1133, 70.0);
@@ -92,11 +87,7 @@ fn a_buffbot_visit_that_cannot_finish_stops_the_run_for_good_after_a_while() {
         600.0,
     );
     run.advance(1.0);
-    assert!(
-        run.moves().iter().any(|m| m == "log_off"),
-        "{:?}",
-        run.moves()
-    );
+    logged_out_saying(&run, "unavailable buffbot");
 }
 
 /// Behaviour: plugins.samples.the-tank-asks-its-buffbot-for-buffs-when-they-run-low-and-waits-for-them
@@ -437,6 +428,24 @@ fn buff_lands(run: &mut PluginRun, spell: u32, secs: f64) {
 }
 
 /// Run until the Tank's console has `line`, at most `secs` seconds of the run's clock.
+/// The world played lets a plugin log the character out.
+fn let_it_log_out(run: &mut PluginRun) {
+    run.host().set_world_policy(
+        dereth_plugin_host::policy_doc::parse(
+            "policy_version = 1\n[automation]\ndefault = \"allow\"\nsession = \"allow\"\n",
+        )
+        .expect("a policy"),
+    );
+}
+
+/// The character logged out, the character screen saying `why`.
+fn logged_out_saying(run: &PluginRun, why: &str) {
+    let moves = run.moves();
+    assert!(moves.iter().any(|m| m == "log_off"), "{moves:?}");
+    let notice = format!("notice Tank: Logged out after stopping: {why}");
+    assert!(moves.contains(&notice), "{moves:?}");
+}
+
 fn until(run: &mut PluginRun, line: &str, secs: f64) {
     let mut t = 0.0;
     while t < secs && !logged(run, line) {
@@ -1166,6 +1175,7 @@ fn the_tank_goes_back_to_its_corpse_after_a_death_and_takes_everything_again() {
     const JUNK: u32 = 0x8000_00E2;
     const KILLER: u32 = 0x8000_00E3;
     let (mut run, _) = tank(Vec::new());
+    let_it_log_out(&mut run);
     for line in [
         "/tank set EnableBuffing false",
         "/tank set EnableLooting false",
@@ -1254,6 +1264,8 @@ fn the_tank_goes_back_to_its_corpse_after_a_death_and_takes_everything_again() {
     );
     // Without what it fell with, the run stops for good.
     until(&mut run, "stopped for good: gave up the corpse", 30.0);
+    run.advance(1.0);
+    logged_out_saying(&run, "failed corpse recovery");
     no_errors(&run);
     note_asserted(
         "plugins.samples.the-tank-goes-back-to-its-corpse-after-a-death-and-takes-everything-again",
@@ -1501,6 +1513,7 @@ fn the_tank_waits_for_monsters_over_its_corpse_to_thin_and_stops_if_they_stay() 
     const GUARDS: [u32; 2] = [0x8000_0102, 0x8000_0103];
     for leave in [true, false] {
         let (mut run, _) = tank(Vec::new());
+        let_it_log_out(&mut run);
         for line in [
             "/tank set EnableBuffing false",
             "/tank set EnableLooting false",
@@ -1546,9 +1559,35 @@ fn the_tank_waits_for_monsters_over_its_corpse_to_thin_and_stops_if_they_stay() 
             assert_eq!(run.container_of(COINS), Some(SCRIPTED_PLAYER));
         } else {
             until(&mut run, "the corpse lies among 2 monsters", 200.0);
-            assert_eq!(run.container_of(COINS), Some(CORPSE));
+            assert!(!run.sent().contains(&format!("use {CORPSE:#x}")));
+            run.advance(1.0);
+            logged_out_saying(&run, "failed corpse recovery");
         }
     }
+}
+
+/// A player of another world selected and set as the buffbot is refused, with why: no spell of its
+/// reaches the character, so the Tank would walk to it and wait for nothing.
+/// Behaviour: plugins.samples.the-tank-asks-its-buffbot-for-buffs-when-they-run-low-and-waits-for-them
+#[test]
+fn a_player_of_another_world_is_not_taken_for_the_buffbot() {
+    const VISITOR: u32 = 0x6000_0001;
+    let (mut run, _) = tank(vec![ScriptedObject {
+        id: VISITOR,
+        name: "Bud@coldeve".into(),
+        ..buffbot_at(3.0)
+    }]);
+    run.select(VISITOR);
+    run.type_line("/tank buffbot set");
+    run.advance(0.5);
+    assert!(
+        run.printed()
+            .iter()
+            .any(|l| l == "[Tank] a player of another world can't buff you"),
+        "{:?}",
+        run.printed()
+    );
+    no_errors(&run);
 }
 
 /// A buffbot the client still knows by its id but whose place it does not know (the object's
@@ -1774,7 +1813,7 @@ fn trip_history_reports_a_local_update_gap_and_an_interrupted_request_without_ex
 fn coverage_row(run: &mut PluginRun, row: i64) {
     run.host()
         .ui_input(
-            plugin_id(TANK),
+            TANK,
             "coverage",
             dereth_plugin_host::UiInput::Select {
                 node: "coverage_spells".into(),

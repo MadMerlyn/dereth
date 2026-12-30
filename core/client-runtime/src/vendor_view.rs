@@ -14,7 +14,7 @@
 //!   that function returns **0** for an item the shop refuses, because its first act is to
 //!   return 0 whenever `inq_acceptability(pwd)` is non-zero.
 
-use dereth_client_contract::view::{ShopRow, ShopView};
+use dereth_client_contract::view::{ShopCurrency, ShopRow, ShopView};
 
 /// The vendor panel's three lists and two totals, for one world.
 ///
@@ -42,6 +42,7 @@ pub fn shop(w: &dereth_client_model::World) -> ShopView {
             // player moves the stack slider, and that is the single-item buy's reading, not the
             // list's. The client divides the stack value out before pricing the displayed row.
             price: w.shop_sell_price(&p.pwd, 1),
+            unit_value: dereth_client_model::vendor::unit_value(&p.pwd),
             refusal: None,
         })
         .collect();
@@ -63,6 +64,7 @@ pub fn shop(w: &dereth_client_model::World) -> ShopView {
                 contained_items: num_contained_items(w, *id),
                 contained_containers: num_contained_containers(w, *id),
                 price: w.shop_sell_price(pwd, *n),
+                unit_value: dereth_client_model::vendor::unit_value(pwd),
                 refusal: None,
             })
         })
@@ -83,6 +85,7 @@ pub fn shop(w: &dereth_client_model::World) -> ShopView {
                 contained_items: num_contained_items(w, *id),
                 contained_containers: num_contained_containers(w, *id),
                 price: w.shop_buy_price(pwd),
+                unit_value: dereth_client_model::vendor::unit_value(pwd),
                 // The row a player can see a refusal on. `refusal_message` is the four-string
                 // table; the containment test runs first and may supply its own refusal.
                 refusal: w.drag_item_acceptable(*id),
@@ -119,6 +122,12 @@ pub fn shop(w: &dereth_client_model::World) -> ShopView {
             ))
         })),
         total_value: s.total_value,
+        currency: s.trade_currency().map(|_| ShopCurrency {
+            name: s.profile.trade_name.clone(),
+            held: s.trade_left(),
+        }),
+        sell_rate: s.profile.sell_price,
+        notes_cash_anywhere: w.era_features.trade_notes_cash_anywhere,
         type_filters: type_filters(w),
     }
 }
@@ -267,6 +276,48 @@ mod tests {
         assert_eq!(shop(&world).buy_items, 15);
         world.shop.buy_list.push((ObjectId(3), 50));
         assert_eq!(shop(&world).buy_items, 15);
+    }
+    /// Behaviour: vendor.money.each-of-the-four-lines-is-written-by-its-own-source
+    #[test]
+    fn a_vendors_own_currency_is_named_with_what_is_left_of_it() {
+        let mut world = World::new();
+        world.shop.vendor_id = Some(ObjectId(1));
+        world.shop.profile.trade_num = 40;
+        world.shop.profile.trade_name = "Colosseum Coins".into();
+        assert_eq!(shop(&world).currency, None, "it sells for pyreals");
+        world.shop.profile.trade_id = dereth_primitives::DataId(36_518);
+        world.shop.last_sale = 15;
+        assert_eq!(
+            shop(&world).currency,
+            Some(ShopCurrency {
+                name: "Colosseum Coins".into(),
+                held: 25,
+            })
+        );
+    }
+    /// Behaviour: vendor.money.each-of-the-four-lines-is-written-by-its-own-source
+    #[test]
+    fn a_stock_row_says_what_several_of_it_cost() {
+        let mut world = World::new();
+        world.shop.vendor_id = Some(ObjectId(1));
+        world.shop.profile.sell_price = 1.15;
+        world
+            .shop
+            .stock
+            .push(dereth_client_model::vendor::ItemProfile {
+                amount: -1,
+                iid: ObjectId(2),
+                pwd: PublicWeenieDesc {
+                    value: Some(100),
+                    stack_size: Some(100),
+                    max_stack_size: Some(100),
+                    ..Default::default()
+                },
+            });
+        let shop = shop(&world);
+        let cost = |n| dereth_presentation::vendor::item_cost_line(&shop.stock[0], &shop, n);
+        assert_eq!(cost(1), "costs 2p (you have 0p)");
+        assert_eq!(cost(100), "cost 115p (you have 0p)");
     }
     /// Behaviour: vendor.controls.selection-follows-basket-membership
     #[test]

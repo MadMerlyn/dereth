@@ -204,6 +204,7 @@ impl Default for BakeCache {
             // `FULL_RES`; `Render.EnvironmentTextureDetail`'s registered default is 1,
             // which `max(v,1)-1` also makes `FULL_RES`, so the two agree on a fresh install.
             image_scale: dereth_render::texture::ImageScale::FullRes,
+            dressed: Arc::default(),
             pending_surfaces: 0,
             surface_detail: None,
             room_light: None,
@@ -375,12 +376,16 @@ impl BakeCache {
         // `image_scale` is at the moment
         // the device texture is created, and `built` is what actually went to the device.
         let mut built = None;
-        // A picture a bake off the frame decoded at this detail and scale, for a surface with no
-        // appearance of its own.
+        // The picture a bake off the frame decoded at this detail and scale.
         let prefetched = key
             .surface
-            .filter(|_| key.appearance == SurfaceAppearance::default())
-            .and_then(|s| self.prefetched.get(&s))
+            .filter(|_| !self.prefetched.is_empty())
+            .and_then(|surface| {
+                self.prefetched.get(&PictureKey {
+                    surface,
+                    appearance: key.appearance.clone(),
+                })
+            })
             .filter(|p| p.made_at == (self.environment_texture_detail, self.image_scale))
             .cloned();
         self.prefetched_used += u64::from(prefetched.is_some());
@@ -614,6 +619,21 @@ impl BakeCache {
             _ => None,
         };
         SurfaceAppearance { texture, palette }
+    }
+
+    /// The pictures resolved already, which a bake off the frame needs not decode: every
+    /// surface's own, and those of the models a tool dresses, where there are any.
+    pub(super) fn pictures_known(&self) -> HashSet<PictureKey> {
+        self.surfaces
+            .keys()
+            .filter(|k| !self.dressed.is_empty() || k.appearance == SurfaceAppearance::default())
+            .filter_map(|k| {
+                Some(PictureKey {
+                    surface: k.surface?,
+                    appearance: k.appearance.clone(),
+                })
+            })
+            .collect()
     }
 
     /// The mip chain resolving `group`'s surface (with `overrides`) would make in its upload, as a
@@ -1041,9 +1061,13 @@ impl SceneDraw {
             self.rooms_statics_made(&land);
             return Ok(());
         }
-        let held: HashSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
+        // In the order of their numbers, so that every load makes and draws them in the same order.
+        let held: BTreeSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
         // The rooms no longer held, out of their blocks and kept.
         let now = ws.last_object_time;
+        // The rooms put in and taken out, by block.
+        // ORDER-OK: the sets are only ever asked whether they hold a room.
+        let mut changed: BTreeMap<(i32, i32), HashSet<u32>> = BTreeMap::new();
         let keys: Vec<(i32, i32)> = self.blocks.keys().copied().collect();
         for k in &keys {
             let Some(id) = block_landblock(*k) else {
@@ -1065,6 +1089,7 @@ impl SceneDraw {
                 if let Some(r) = take_room_out(b, room) {
                     self.stats.rooms_undrawn += 1;
                     self.kept_rooms.keep(room.0, *k, r, now);
+                    changed.entry(*k).or_default().insert(room.0);
                 }
             }
         }
@@ -1119,10 +1144,15 @@ impl SceneDraw {
                     back.push(r);
                 }
             }
+            let rooms = changed.entry(k).or_default();
             for r in back {
+                rooms.extend(r.draws.iter().map(|d| d.id.0));
                 self.put_rooms_in(ws, store, k, r);
                 put_in = true;
             }
+        }
+        for (k, rooms) in &changed {
+            self.draw_what_reaches_into(store, &*land, *k, rooms);
         }
         // A block whose statics were not made yet makes them now, the rooms put in among them.
         if put_in {
@@ -1131,6 +1161,10 @@ impl SceneDraw {
         }
         self.stats.rooms_kept = self.kept_rooms.len();
         self.rooms_checked = Some(self.rooms_check_key(&land));
+        // What stood in the world already and reaches into the rooms taken in.
+        if let Some(c) = ws.character.as_mut() {
+            c.world.register_in_cells_come_in();
+        }
         self.rooms_statics_made(&land);
         self.ask_rooms_ahead(ws, store, &land);
         Ok(())
@@ -1205,8 +1239,8 @@ impl SceneDraw {
         (asked, from, pictures, rooms, light, knobs): bake_worker::RoomsAheadMade,
     ) {
         self.rooms_ahead_answered = self.rooms_ahead_answered.max(asked);
-        for (surface, t) in pictures {
-            self.ahead_pictures.insert(surface, Arc::new(t));
+        for (picture, t) in pictures {
+            self.ahead_pictures.insert(picture, Arc::new(t));
         }
         land.offer_rooms_ahead(
             rooms
@@ -1295,15 +1329,8 @@ impl SceneDraw {
             lod_object_guard: self.cfg.lod_object_guard,
         };
         let from = self.bake_from(store, knobs);
-        let known: HashSet<DataId> = self
-            .land
-            .bake
-            .surfaces
-            .keys()
-            .filter(|k| k.appearance == SurfaceAppearance::default())
-            .filter_map(|k| k.surface)
-            .chain(self.ahead_pictures.keys().copied())
-            .collect();
+        let mut known = self.land.bake.pictures_known();
+        known.extend(self.ahead_pictures.keys().cloned());
         if let Some(worker) = self.land.rooms_ahead.as_ref() {
             let block = cell.landblock().0;
             self.stats.rooms_asked_ahead += 1;
@@ -1382,11 +1409,22 @@ impl SceneDraw {
         &self,
         land: &dereth_world_data::land_source::DatLandSource,
     ) -> (u64, u64, usize) {
-        let builds = self
-            .blocks
+        (land.held_serial(), self.rooms_drawn(), self.blocks.len())
+    }
+
+    /// The rooms the blocks draw, as one number: another once a block is built, or a room is put
+    /// in or taken out.
+    pub(super) fn rooms_drawn(&self) -> u64 {
+        self.blocks
             .values()
-            .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b.cells_serial));
-        (land.held_serial(), builds, self.blocks.len())
+            .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b.cells_serial))
+    }
+
+    /// Whether [`Self::hold_the_rooms_held`] has rooms to put in or take out on this frame yet.
+    pub(super) fn rooms_to_change(&self, ws: &WorldState) -> bool {
+        ws.character
+            .as_ref()
+            .is_some_and(|c| self.rooms_checked != Some(self.rooms_check_key(c.land())))
     }
 
     /// Rooms `rooms` of block `k` made on the frame, as a bake of the block would make them, its
@@ -1481,11 +1519,14 @@ impl SceneDraw {
         self.land.chains_kept = ready.is_some();
         self.land.bake.prefetched.clear();
         if ready.is_some() {
-            for (surface, t) in &self.ahead_pictures {
+            for (picture, t) in &self.ahead_pictures {
                 if let Some((key, chain)) = &t.chain {
                     self.land.mip_worker.offer(*key, Arc::clone(chain));
                 }
-                self.land.bake.prefetched.insert(*surface, Arc::clone(t));
+                self.land
+                    .bake
+                    .prefetched
+                    .insert(picture.clone(), Arc::clone(t));
             }
         }
         let (mut emitters, mut restrictions) = (Vec::new(), Vec::new());
@@ -1612,6 +1653,70 @@ impl SceneDraw {
                         b.hosts.push(host);
                     }
                 }
+            }
+        }
+    }
+
+    /// Have the rooms of block `k` draw every static that reaches into them, now that the rooms
+    /// `changed` have been put in or taken out: the game finds the cells an object is in again
+    /// when it sets up the object's room, and when a cell the object was in, or could not be put
+    /// in, comes or goes. The search is made again for each static of those rooms, one made ahead
+    /// having been searched for without the rooms around it, and for each whose last search came
+    /// to one of them, which may have come to others through it.
+    fn draw_what_reaches_into(
+        &mut self,
+        store: &RetailDatStore,
+        land: &dyn dereth_physics::LandSource,
+        k: (i32, i32),
+        // ORDER-OK: only ever asked whether it holds a room.
+        changed: &HashSet<u32>,
+    ) {
+        let Some(b) = self.blocks.get_mut(&k) else {
+            return;
+        };
+        if changed.is_empty() {
+            return;
+        }
+        // ORDER-OK: a lookup by cell id.
+        let index: HashMap<u32, usize> = b
+            .env_cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.0, i))
+            .collect();
+        // Each of the block's room statics as its room and its place among that room's.
+        // ORDER-OK: a count by cell id, only ever looked up.
+        let mut counted: HashMap<u32, usize> = HashMap::new();
+        let places: Vec<(Option<usize>, usize)> = b
+            .sim
+            .cell_statics
+            .iter()
+            .map(|s| {
+                let n = counted.entry(s.cell.0).or_default();
+                *n += 1;
+                (index.get(&s.cell.0).copied(), *n - 1)
+            })
+            .collect();
+        for (s, &(room, nth)) in b.sim.cell_statics.iter().zip(&places) {
+            let Some(reaches) = room.and_then(|r| b.env_cells[r].objects.reaches.get_mut(nth))
+            else {
+                continue;
+            };
+            if changed.contains(&s.cell.0) || reaches.iter().any(|c| changed.contains(&c.0)) {
+                *reaches =
+                    super::land::static_reaches(&mut self.land.static_geometry, store, land, s);
+            }
+        }
+        super::land::hand_out_parts(&mut b.env_cells);
+        for e in b.emitters.iter_mut().filter(|e| e.animated) {
+            let crate::particles::StaticSlot::Cell(i) = e.slot else {
+                continue;
+            };
+            let Some(&(Some(room), nth)) = places.get(i) else {
+                continue;
+            };
+            if let Some(reaches) = b.env_cells[room].objects.reaches.get(nth) {
+                e.shadows = super::land::drawn_by(reaches, |c| index.contains_key(&c.0));
             }
         }
     }

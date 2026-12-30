@@ -11,10 +11,6 @@ people's, shared under the licences below, and ship here unchanged except for th
 
 `routes/holtburg-loop.nav` and `profiles/basic.utl` are the Tank's own.
 
-`weakness.lua` holds figures worked out from the creatures of
-https://github.com/ACEmulator/ACE-World-16PY-Patches (GNU AGPL 3.0): for each species, the median of
-what its creatures take of each damage type. It holds none of that project's files.
-
 ## BSD 2-Clause (lino-ranta)
 
 ```text

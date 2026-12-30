@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "auberean-client"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "auberean-assets",
  "auberean-client-sdk",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "auberean-headless"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "auberean-client-sdk",
  "auberean-dat",
@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "auberean-web"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "auberean-client-sdk",
  "auberean-draw",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-client"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "cpu-time",
  "dereth-animation",
@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-headless"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "ctrlc",
  "dereth-client-sdk",
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-network-hub"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "base64 0.23.1",
  "ctrlc",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-plugin"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "dereth-plugin-api",
  "dereth-plugin-lua",
@@ -2577,6 +2577,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-primitives",
+ "dereth-render-cpu",
  "serde_json",
  "thiserror 2.0.20",
 ]
@@ -2781,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-web"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "dereth-classic-dat",
  "dereth-classic-fonts",
@@ -2821,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-web-front"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "dereth-client-net",
  "dereth-client-runtime",
@@ -3106,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-command"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "crossterm",
  "dereth-dat",
@@ -3130,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-common"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-primitives",
  "dereth-protocol",
@@ -3145,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-content"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "empyrean-common",
@@ -3162,7 +3163,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-dat"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-assets",
  "dereth-dat",
@@ -3178,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-entity"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-animation",
  "dereth-physics",
@@ -3191,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-import"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-assets",
  "dereth-dat",
@@ -3209,16 +3210,18 @@ dependencies = [
  "empyrean-tables",
  "empyrean-world",
  "empyrean-world-db",
+ "serde",
  "serde_json",
  "sha2",
  "toml",
+ "toml_edit",
  "ureq",
  "zip",
 ]
 
 [[package]]
 name = "empyrean-net"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-client-net",
  "dereth-network-protocol",
@@ -3234,7 +3237,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-relay"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-client-net",
  "dereth-client-runtime",
@@ -3254,7 +3257,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-server"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "ctrlc",
  "dereth-assets",
@@ -3296,7 +3299,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-store"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "empyrean-common",
  "empyrean-entity",
@@ -3310,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-tables"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "empyrean-common",
  "empyrean-entity",
@@ -3319,7 +3322,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-testkit"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-assets",
  "dereth-client-net",
@@ -3345,7 +3348,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-world"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
@@ -3381,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "empyrean-world-db"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "dereth-assets",
@@ -4362,16 +4365,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "lyceum-annals"
+version = "0.3.10"
+dependencies = [
+ "dereth-pack",
+ "rayon",
+ "serde_json",
+ "toml",
+ "toml_edit",
+ "zip",
+]
+
+[[package]]
 name = "lyceum-cli"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-dat",
+ "lyceum-annals",
  "lyceum-foundry",
 ]
 
 [[package]]
 name = "lyceum-editor"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
@@ -4413,9 +4429,10 @@ dependencies = [
 
 [[package]]
 name = "lyceum-foundry"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-ac2-convert",
+ "dereth-animation",
  "dereth-assets",
  "dereth-builder",
  "dereth-dat",
@@ -4424,11 +4441,13 @@ dependencies = [
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
+ "dereth-rules",
  "dereth-scene",
  "dereth-scenery",
  "dereth-terrain",
  "dereth-world-data",
  "glam",
+ "lyceum-annals",
  "png",
  "serde",
  "serde_json",
@@ -7780,7 +7799,7 @@ dependencies = [
 
 [[package]]
 name = "yalain"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-assets",
  "auberean-client-sdk",
@@ -7824,14 +7843,14 @@ dependencies = [
 
 [[package]]
 name = "yalain-content"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-assets",
 ]
 
 [[package]]
 name = "yalain-federation"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "dereth-network-protocol",
  "serde_json",
@@ -7841,7 +7860,7 @@ dependencies = [
 
 [[package]]
 name = "yalain-friends"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-friends",
  "dereth-network-protocol",
@@ -7852,7 +7871,7 @@ dependencies = [
 
 [[package]]
 name = "yalain-net"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-primitives",
  "dereth-network-protocol",
@@ -7868,7 +7887,7 @@ dependencies = [
 
 [[package]]
 name = "yalain-store"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-testkit",
  "rusqlite",
@@ -7877,7 +7896,7 @@ dependencies = [
 
 [[package]]
 name = "yalain-testkit"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-assets",
  "auberean-client-sdk",
@@ -7907,7 +7926,7 @@ dependencies = [
 
 [[package]]
 name = "yalain-world"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-animation",
  "auberean-assets",
@@ -7934,7 +7953,7 @@ dependencies = [
 
 [[package]]
 name = "yalain-world-db"
-version = "0.10.7"
+version = "0.10.8"
 dependencies = [
  "auberean-assets",
  "auberean-dat",

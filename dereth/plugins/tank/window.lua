@@ -7,13 +7,12 @@ local spells = require("spells")
 local routes = require("routes")
 local patrol = require("patrol")
 local metas = require("metas")
+local monitor = require("monitor")
 local vendors = require("vendor")
 local metaedit = require("metaedit")
 local hotkeys = require("hotkeys")
 local buffs = require("buffs")
 local craft = require("craft")
-local components = require("components")
-local looks = require("looks")
 
 local W = { coverage = require("coverage"), preview = require("preview") }
 
@@ -27,16 +26,11 @@ local chosen = { points = nil, monsters = nil, all = nil, buylist = nil, items =
 
 -- The files of the data folder under `dir` with extension `ext`, and the plugin's own under it:
 -- a choice's options, the empty one first.
-local function files_in(dir, ...)
-	local exts = { ... }
+local function files_in(dir, ext)
 	return function()
 		local out, seen = { "" }, {}
 		local function add(name)
-			local wanted = false
-			for _, ext in ipairs(exts) do
-				wanted = wanted or string.lower(string.sub(name, -#ext)) == ext
-			end
-			if wanted and not seen[name] then
+			if string.lower(string.sub(name, -#ext)) == ext and not seen[name] then
 				seen[name] = true
 				table.insert(out, name)
 			end
@@ -96,7 +90,6 @@ W.PAGES = {
 		{ "PetMonsterDensity", "Pet at (monsters)", "number", { 1, 20, 1 } },
 	} },
 	{ "Items", {
-		{ "MatchWeakness", "Match the monster's weakness", "toggle" },
 		{ "Weapon", "Weapon", "text" },
 		{ "CasterWeapon", "Wand", "text" },
 		{ "Ammo", "Ammo", "text" },
@@ -127,9 +120,8 @@ W.PAGES = {
 	} },
 	{ "Loot", {
 		{ "EnableLooting", "Looting", "toggle" },
-		{ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl", ".txt") },
+		{ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl") },
 		{ "LootPriorityBoost", "Loot before fighting", "toggle" },
-		{ "FightBeforeLoot", "Fight every monster in sight before looting", "toggle" },
 		{ "CorpseApproachRange-Max", "Corpses within (m)", "metres", { 2, 60, 2 } },
 		{ "CorpseApproachRange-Min", "Walk to within (m)", "metres", { 0.5, 10, 0.5 } },
 		{ "ReadUnknownScrolls", "Read unknown scrolls", "toggle" },
@@ -137,11 +129,8 @@ W.PAGES = {
 		{ "LootAllCorpses", "Loot others' kills", "toggle" },
 		{ "LootOnlyRareCorpses", "Only corpses with a rare", "toggle" },
 		{ "CombineSalvage", "Combine salvage bags", "toggle" },
-		{ "SalvageTiers", "Combine within tiers (1-6,7,8,9,10)", "input" },
 		{ "AutoStack", "Stack", "toggle" },
 		{ "AutoCram", "Cram into side packs", "toggle" },
-		{ "SellPack", "Sell loot to side pack (0: main)", "number", { 0, 8, 1 } },
-		{ "SalvagePack", "Salvage loot to side pack (0: main)", "number", { 0, 8, 1 } },
 		{ "MinFreeSlots", "Pack full below (slots)", "number", { 0, 50, 1 } },
 		{ "OnFullPack", "When the pack is full", "choice", { "stop", "recall", "vendor", "keep" } },
 		{ "CorpseOpenTimeoutSeconds", "Open again after (s)", "number", { 1, 120, 1 } },
@@ -157,7 +146,6 @@ W.PAGES = {
 		{ "Recharge-NoTarg-HitP", "Top up to (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-Norm-Stam", "Tired below (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-NoTarg-Stam", "Rest stamina to (%)", "number", { 0, 100, 5 } },
-		{ "RestStamBelow", "Start resting below (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-Norm-Mana", "Low mana below (%)", "number", { 0, 100, 5 } },
 		{ "Recharge-NoTarg-Mana", "Rest mana to (%)", "number", { 0, 100, 5 } },
 		{ "UseHealingKits", "Healing kits", "toggle" },
@@ -232,15 +220,6 @@ W.PAGES = {
 		{ "Vendor", "Supply shop", "text" },
 		{ "SellVendor", "Loot buyer", "text" },
 		{ "NoteVendor", "Note shop", "text" },
-	} },
-	{ "Leaving", {
-		{ "WhenRecalled", "When recalled out", "pick", S.CHOICES.WhenRecalled },
-		{ "WhenKilled", "When killed", "pick", S.CHOICES.WhenKilled },
-		{ "WhenTaken", "When taken elsewhere", "pick", S.CHOICES.WhenTaken },
-		{ "IfNoReturn", "If it can't get back", "pick", S.CHOICES.IfNoReturn },
-		{ "ReturnTries", "Tries at getting back", "number", { 1, 20, 1 } },
-		{ "ReturnMinutes", "Minutes at getting back", "number", { 1, 120, 1 } },
-		{ "ReturnWait", "Wait when you're here (s)", "number", { 0, 300, 5 } },
 	} },
 	{ "Stop", {
 		{ "StopMacroOnDeath", "Stop when dead", "toggle" },
@@ -407,7 +386,7 @@ local function route_offset(r)
 end
 
 local function route_rows(E)
-	local route = E.route
+	local route = E.route()
 	if not route then return {} end
 	if route.rows then return route.rows end
 	route.offset = route_offset(route)
@@ -427,16 +406,16 @@ local function page_label(r)
 end
 
 local function route_title(E)
-	local r = E.route
+	local r = E.route()
 	if r == nil then
 		return "No route: New makes one, Load reads one."
 	end
 	if r.kind == "follow" then
-		return string.format("Route %s: following %s%s", E.route_name or S.get("Route") ~= "" and S.get("Route") or "(new)",
+		return string.format("Route %s: following %s%s", E.route_name() or S.get("Route") ~= "" and S.get("Route") or "(new)",
 			tostring(r.target), S.get("FollowAroundCorners") and ", around corners" or "")
 	end
-	return string.format("Route %s: %s%s, %d waypoints%s%s", E.route_name or S.get("Route") ~= "" and S.get("Route") or "(new)",
-		r.kind, r.reversed and " (run reversed)" or "", #r.points, E.route_edited and ", changed since it was saved" or "",
+	return string.format("Route %s: %s%s, %d waypoints%s%s", E.route_name() or S.get("Route") ~= "" and S.get("Route") or "(new)",
+		r.kind, r.reversed and " (run reversed)" or "", #r.points, E.route_edited() and ", changed since it was saved" or "",
 		W.recording and string.format("; recording every %d m", S.get("RouteRecordMetres")) or "")
 end
 
@@ -501,7 +480,6 @@ local pace = buffs.pace
 -- One look through the pack, answering what `pack` holds.
 local function look_through_pack()
 	pace()
-	local counted = components.counter()
 	local seen = empty_pack()
 	local listed = { weapons = {}, offhands = {} }
 	local function add(list, name, key)
@@ -513,7 +491,6 @@ local function look_through_pack()
 	for i, it in ipairs(game.inventory.items()) do
 		if i % 16 == 0 then task.checkpoint() end
 		local class = it.class
-		counted.add(it, class)
 		seen.weapon = seen.weapon or class == "MeleeWeapon" or class == "MissileWeapon"
 		seen.caster = seen.caster or class == "WandStaffOrb"
 		local name = it.name
@@ -521,8 +498,7 @@ local function look_through_pack()
 			local key = string.lower(name)
 			local e = seen.named[key]
 			if e == nil then
-				local icon = it.icon
-				e = { kind = item_kind(it), n = 0, icon = icon ~= 0 and icon or nil }
+				e = { kind = item_kind(it), n = 0 }
 				seen.named[key] = e
 			end
 			e.n = e.n + (it.stack or 1)
@@ -537,7 +513,6 @@ local function look_through_pack()
 			end
 		end
 	end
-	counted.done()
 	return seen
 end
 
@@ -550,16 +525,10 @@ local function in_pack(name)
 	return e.kind, e.n
 end
 
--- A list cell naming an item, with its icon when the last look through the pack saw one.
-local function item_cell(name)
-	local e = pack.named[string.lower(name or "")]
-	return e and e.icon and { text = name, icon = e.icon } or name
-end
-
 local function buy_rows()
 	local rows = {}
 	for _, r in ipairs(vendors.buy_list()) do
-		table.insert(rows, { item_cell(r.name), r.count, select(2, in_pack(r.name)), r.shop and r.shop.name or "Default" })
+		table.insert(rows, { r.name, r.count, select(2, in_pack(r.name)), r.shop and r.shop.name or "Default" })
 	end
 	return rows
 end
@@ -579,7 +548,7 @@ end
 local function item_rows()
 	local rows = {}
 	for _, e in ipairs(combat_items()) do
-		table.insert(rows, { item_cell(e.name), (in_pack(e.name)), S.listed("NoBuffItems", e.name) and "no" or "yes" })
+		table.insert(rows, { e.name, (in_pack(e.name)), S.listed("NoBuffItems", e.name) and "no" or "yes" })
 	end
 	return rows
 end
@@ -588,7 +557,7 @@ local function consumable_rows()
 	local rows = {}
 	for _, name in ipairs(S.list("Consumables")) do
 		local kind, n = in_pack(name)
-		table.insert(rows, { item_cell(name), kind, n })
+		table.insert(rows, { name, kind, n })
 	end
 	return rows
 end
@@ -615,41 +584,6 @@ local function buff_rows()
 		table.insert(rows, { b.family, b.spell and b.spell.name or (spells.ready() and "none known" or "?"), b.how })
 	end
 	return rows
-end
-
--- The cards of the Items page: what the settings name to fight with, each with its icon.
-local CARDS = { { "Weapon", "Weapon" }, { "Wand", "CasterWeapon" }, { "Ammo", "Ammo" }, { "Offhand", "Offhand" } }
-
-local function card_text(slot, setting)
-	local name = S.get(setting)
-	return slot .. ": " .. (name ~= "" and name or "none")
-end
-
-local function card_icon(setting)
-	local e = pack.named[string.lower(S.get(setting))]
-	return e and e.icon
-end
-
-local function cards()
-	local nodes = {}
-	for _, c in ipairs(CARDS) do
-		table.insert(nodes, ui.row({
-			ui.button({ id = "use:" .. c[1], text = card_text(c[1], c[2]), icon = card_icon(c[2]), grow = 1,
-				tooltip = "Click to use the item selected in the game" }),
-			ui.button({ id = "unset:" .. c[2], text = "Clear" }),
-		}))
-	end
-	return nodes
-end
-
-local function show_cards(win)
-	for _, c in ipairs(CARDS) do
-		if win:has("use:" .. c[1]) then
-			local card = win:get("use:" .. c[1])
-			card.text = card_text(c[1], c[2])
-			card.icon = card_icon(c[2]) or 0
-		end
-	end
 end
 
 -- Row `row` of `rows` when it is one of them, else nil (a list's chosen row, after the list
@@ -806,15 +740,7 @@ local function show_pack()
 			list.selected = nil
 		end
 	end
-	-- A component not seen before has no row yet: built again, unless an editor is open, whose
-	-- typing a rebuild would lose.
-	if viewing.setup and not viewing.editor and components.stale() and W.E then
-		W.build(W.E)
-		return
-	end
 	if viewing.setup then
-		show_cards(win)
-		components.refresh(win)
 		show("items", item_rows())
 		task.checkpoint()
 		show("consumables", consumable_rows())
@@ -904,7 +830,6 @@ local function dashboard(E)
 			ui.button({ id = "start", text = "Start", tooltip = "Start or resume" }),
 			ui.button({ id = "pause", text = "Pause" }),
 			ui.button({ id = "stop", text = "Stop" }),
-			ui.button({ id = "stay", text = "Stay here", enabled = false, tooltip = "Call off the way back" }),
 			ui.label({ id = "state", text = "Stopped", grow = 1 }),
 		}),
 		ui.label({ id = "plan", text = "", width = 43 }),
@@ -916,7 +841,7 @@ local function dashboard(E)
 		}),
 		ui.row({ quick("EnableCombat"), quick("EnableNav"), quick("EnableBuffing"), quick("EnableLooting") }),
 		ui.row({
-			ui.input({ id = "hunt_at", text = "Hunt at", value = W.hunt_draft or E.hunt_name or S.get("HuntOnLogin"), placeholder = "Name or coords", grow = 1 }),
+			ui.input({ id = "hunt_at", text = "Hunt at", value = W.hunt_draft or E.hunt_name() or S.get("HuntOnLogin"), placeholder = "Name or coords", grow = 1 }),
 			ui.button({ id = "places", text = "Find", tooltip = "Search nearby and known destinations" }),
 			ui.button({ id = "hunt", text = "Hunt", width = 11, tooltip = "Hunt there, or leave blank to hunt this dungeon" }),
 			ui.button({ id = "go", text = "Go", tooltip = "Travel there once" }),
@@ -969,7 +894,7 @@ end
 local function activity(E)
 	return { id = "activity", title = "Tank activity", width = 62, auto_open = false,
 		ui.row({
-			ui.toggle({ id = "watch", text = "Export status", value = E.watching == true,
+			ui.toggle({ id = "watch", text = "Export status", value = monitor.watching() == true,
 				tooltip = "Write a local JSON file every second while logged in" }),
 			ui.toggle({ id = "trips", text = "Trips", value = W.trips == true,
 				tooltip = "Recent buffbot and shop visits, including previous logins" }),
@@ -986,7 +911,7 @@ local function pages(E)
 	local out = {
 		ui.group({ title = "Hunt",
 			control({ "TargetSelectMethod", "Targets", "pick", picks.TargetSelectMethod }, "quick:TargetSelectMethod"),
-			control({ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl", ".txt") }, "quick:LootProfile"),
+			control({ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl") }, "quick:LootProfile"),
 			control({ "Route", "Route", "choice", files_in("routes", ".nav") }, "quick:Route"),
 			quick("AutoPatrol"),
 			ui.row({
@@ -1019,10 +944,13 @@ local function pages(E)
 			end
 			if page[1] == "Items" then
 				-- The item selected in the game, taken for a slot at a click.
-				table.insert(nodes, ui.label({ text = "Select an item in the game, then click a slot:" }))
-				for _, card in ipairs(cards()) do table.insert(nodes, card) end
+				table.insert(nodes, ui.label({ text = "Select an item in the game, then:" }))
 				table.insert(nodes, ui.row({
+					ui.button({ id = "use:Weapon", text = "Weapon" }),
 					ui.button({ id = "use:Bow", text = "Bow" }),
+					ui.button({ id = "use:Wand", text = "Wand" }),
+					ui.button({ id = "use:Ammo", text = "Ammo" }),
+					ui.button({ id = "use:Offhand", text = "Offhand", tooltip = "A shield or offhand weapon, taken up beside a melee weapon" }),
 					ui.button({ id = "use:NoBuff", text = "Never buff", tooltip = "Added to the items never buffed" }),
 				}))
 				-- VTank's Items tab: the weapons, casters and shields `auto` rows choose from
@@ -1123,14 +1051,6 @@ local function pages(E)
 					ui.button({ id = "buy_vendor", text = "Set shop", tooltip = "Buy this item at the selected vendor" }),
 					ui.button({ id = "buy_default", text = "Default", tooltip = "Buy this item at your supply shop" }),
 				}))
-			elseif page[1] == "Leaving" then
-				-- The two presets: what one would change is shown before it is applied.
-				table.insert(nodes, ui.row({
-					ui.button({ id = "preset_unattended", text = "Leave unattended" }),
-					ui.button({ id = "preset_keyboard", text = "At the keyboard" }),
-					ui.button({ id = "preset_apply", text = "Apply", enabled = false }),
-				}))
-				table.insert(nodes, ui.list({ id = "preset_changes", columns = { "Would change" }, rows = {}, height = 5 }))
 			elseif page[1] == "Buffs" then
 				-- VTank's Buffs tab: the buffs kept up, a buff added (a skill not trained, say)
 				-- and one left out.
@@ -1208,10 +1128,10 @@ local function pages(E)
 					ui.list({ id = "r_points", columns = { { title = "#", width = 4 }, { title = "Kind", width = 10 }, "Where, what" },
 						rows = route_rows(E), height = 8 }),
 					ui.row({
-						ui.button({ id = "r_previous", text = "Previous", enabled = route_offset(E.route) > 0 }),
-						ui.label({ id = "r_page", text = page_label(E.route) }),
-						ui.button({ id = "r_next", text = "Next", enabled = E.route ~= nil and route_offset(E.route) + PAGE < #E.route.points }),
-						ui.button({ id = "r_current", text = "Current point", enabled = E.route ~= nil and E.route.at ~= nil }),
+						ui.button({ id = "r_previous", text = "Previous", enabled = route_offset(E.route()) > 0 }),
+						ui.label({ id = "r_page", text = page_label(E.route()) }),
+						ui.button({ id = "r_next", text = "Next", enabled = E.route() ~= nil and route_offset(E.route()) + PAGE < #E.route().points }),
+						ui.button({ id = "r_current", text = "Current point", enabled = E.route() ~= nil and E.route().at ~= nil }),
 					}),
 					ui.row({
 						ui.button({ id = "r_up", text = "Up" }),
@@ -1349,9 +1269,6 @@ local function pages(E)
 		table.insert(settings, node)
 	end
 	table.insert(out, ui.group(settings))
-	-- Last, so the pages before it keep their places.
-	table.insert(out, components.page())
-	table.insert(out, looks.page())
 	return out
 end
 
@@ -1393,7 +1310,6 @@ local displayed_rows
 function W.build(E)
 	displayed_rows = nil
 	E = E or {}
-	W.E = E
 	log_types = E.LOG_TYPES or {}
 	local setup, editor = {}, {}
 	local edit = { Monsters = true, Route = true, Meta = true, Settings = true }
@@ -1457,12 +1373,7 @@ function W.sync_setting(name)
 		local list = win:get("buylist")
 		chosen.buylist, list.selected = nil, nil
 		list.rows = buy_rows()
-		components.refresh(win)
 	end
-	show_cards(win)
-	-- A death's two settings show each other.
-	local other = name == "WhenKilled" and "StopMacroOnDeath" or name == "StopMacroOnDeath" and "WhenKilled"
-	if other and win:has("s:" .. other) then win:get("s:" .. other).value = control(entries[other]).value end
 	local id = "s:" .. name
 	if win:has(id) then
 		local entry = entries[name]
@@ -1537,7 +1448,7 @@ function W.refresh_route(E)
 	end
 	win:get("r_title").text = route_title(E)
 	local rows = route_rows(E)
-	local r = E.route
+	local r = E.route()
 	local offset = route_offset(r)
 	if displayed_rows ~= rows then
 		win:get("r_points").rows = rows
@@ -1557,7 +1468,7 @@ end
 -- Only the open, idle window needs a location hint. A player
 -- can walk away from the drop without starting the macro.
 function W.locate(E)
-	local location = W.main_open and not E.running and not E.go and patrol.location() or nil
+	local location = W.main_open and not E.running() and not E.going() and patrol.location() or nil
 	if location == W.location then return false end
 	W.location = location
 	return true
@@ -1582,55 +1493,54 @@ function W.refresh(E)
 		win:get("meta_rules").selected = metaedit.chosen_row()
 	end
 	local bot = S.get("Buffbot")
-	local check = E.buff_check
+	local check = E.buff_check()
 	local coverage = check and check.expected > 0 and string.format(" • %d/%d ready", check.ready, check.expected) or ""
 	win:get("bot_status").text = bot ~= "" and ("Buffbot • " .. bot .. (S.get("BuffbotMinutes") <= 0 and " • Manual visits" or coverage)) or "No buffbot selected"
 	win:get("clear_bot").enabled = bot ~= ""
-	local route = E.route
+	local route = E.route()
 	W.locate(E)
 	local local_hunt = W.location and (win:get("hunt_at").value or ""):match("^%s*$")
 	win:get("hunt").text = local_hunt and "Hunt here" or "Hunt"
 	local plan = W.location or "Start here or choose a destination"
 	if route and route.covered and not route.modified then
-		plan = string.format("%s • %d / %d rooms", E.route_name or "Patrol", route.visited, route.total)
+		plan = string.format("%s • %d / %d rooms", E.route_name() or "Patrol", route.visited, route.total)
 	elseif route then
 		plan = route.kind == "follow" and E.route_words(route)
-			or string.format("%s • %d / %d", E.route_name or S.get("Route") ~= "" and S.get("Route") or "Route",
+			or string.format("%s • %d / %d", E.route_name() or S.get("Route") ~= "" and S.get("Route") or "Route",
 				route.at or 1, #route.points)
 	end
-	if E.running and route and route.dungeon and E.route_done then
+	if E.running() and route and route.dungeon and E.route_done() then
 		plan = "Patrol blocked • Staying here"
 	elseif route and route.detours then
 		plan = plan .. " • Detours " .. route.detours
 	end
-	if E.trip then
-		local trip = E.trip
+	if E.trip() then
+		local trip = E.trip()
 		plan = string.format("%s %d/%d • %s • %s", trip.stock and "Refill" or "Vendor", trip.at,
 			#trip.stops, trip.action or trip.stage, trip.vendor.name)
-	elseif E.btrip then
-		plan = "Buffbot • " .. E.btrip.stage .. coverage .. (coverage == "" and " • " .. E.btrip.bot.name or "")
-	elseif E.corpse then
-		plan = string.format("Corpse recovery • %d left", 1 + #E.corpse.earlier)
-	elseif E.hunt_due and E.hunt_name then
-		plan = "Travel to " .. E.hunt_name
+	elseif E.btrip() then
+		plan = "Buffbot • " .. E.btrip().stage .. coverage .. (coverage == "" and " • " .. E.btrip().bot.name or "")
+	elseif E.corpse() then
+		plan = string.format("Corpse recovery • %d left", 1 + #E.corpse().earlier)
+	elseif E.hunt_due() and E.hunt_name() then
+		plan = "Travel to " .. E.hunt_name()
 	end
-	if E.why_paused then
-		plan = "Paused • " .. E.why_paused
-	elseif E.running and next(E.paused_domains) then
-		plan = "World restrictions • " .. tostring(next(E.paused_domains)) .. " paused"
-	elseif E.running and E.target and E.target.reason then
-		plan = plan .. " • " .. E.target.reason
+	if E.why_paused() then
+		plan = "Paused • " .. E.why_paused()
+	elseif E.running() and next(E.paused_domains()) then
+		plan = "World restrictions • " .. tostring(next(E.paused_domains())) .. " paused"
+	elseif E.running() and E.target() and E.target().reason then
+		plan = plan .. " • " .. E.target().reason
 	end
-	win:get("plan").text = E.destination_error or E.go and ("Go to " .. E.go.name)
-		or E.state == "Waiting for enemies" and E.route and E.route.wait_reason
-		or (not E.running or E.state == "Mapping") and E.scan_status or plan
-	win:get("state").text = E.go and "Traveling" or E.state .. (E.target and (" " .. E.target.name) or "")
+	win:get("plan").text = E.destination_error() or E.going() and ("Go to " .. E.going().name)
+		or E.state() == "Waiting for enemies" and E.route() and E.route().wait_reason
+		or (not E.running() or E.state() == "Mapping") and E.scan_status() or plan
+	win:get("state").text = E.going() and "Traveling" or E.state() .. (E.target() and E.target().name and " " .. E.target().name or "")
 	win:get("vitals").text = E.vitals_text()
-	win:get("stay").enabled = E.away.returning()
 	if not W.activity_open then return end
-	win:get("watch").value = E.watching == true
+	win:get("watch").value = monitor.watching() == true
 	win:get("run_meta").text = m and string.format("Meta %s • %s", tostring(metas.name), tostring(m.state)) or "No meta"
-	local t = E.tally
+	local t = E.tally()
 	win:get("tally").text = string.format("Kills %d  Deaths %d  Looted %d  Kept %d  Stuck %d  Buffs %d", t.kills,
 		t.deaths, t.looted, t.kept, t.stuck, t.buffs or 0)
 	if W.trips then
@@ -1638,9 +1548,10 @@ function W.refresh(E)
 		return
 	end
 	local rows = {}
-	for i = math.max(1, #E.log - 99), #E.log do
-		local time, line = string.match(E.log[i], "^%s*(%S+)%s(.*)$")
-		table.insert(rows, { time or "", line or E.log[i] })
+	for i = math.max(1, #E.log() - 99), #E.log() do
+		local time, line = string.match(E.log()[i], "^%s*(%S+)%s(.*)$")
+		-- An error's trace has lines of its own; a row shows the first, and `/tank log` all of them.
+		table.insert(rows, { time or "", string.match(line or E.log()[i], "^[^\r\n]*") })
 	end
 	win:get("log").rows = rows
 end
@@ -1696,12 +1607,6 @@ function W.changed(e)
 		W.win:get("all").selected = nil
 		return nil
 	end
-	local line = components.changed(W.win, e)
-	if line then
-		W.note = line
-		W.sync_setting("BuyList")
-		return "BuyList"
-	end
 	local shortcut = string.match(e.id or "", "^quick:(.+)$")
 	if shortcut and not switches[shortcut] then
 		local value = e.value == empty_choice[shortcut] and "" or e.value
@@ -1728,7 +1633,6 @@ function W.changed(e)
 		end
 	end
 	S.set(name, value)
-	if name == "WhenKilled" or name == "StopMacroOnDeath" then W.sync_setting(name) end
 	if switches[name] then W.win:get("quick:" .. name).value = S.get(name) end
 	if name == "TargetSelectMethod" or name == "CombatStyle" or name == "BuffbotRequest" or name == "BuffbotMinutes" or empty_choice[name] then
 		W.win:get("quick:" .. name).value = e.value == "" and empty_choice[name] or e.value
@@ -1747,7 +1651,7 @@ function W.selected(E, e)
 	elseif e.id == "place_matches" then
 		W.select_place(row)
 	elseif e.id == "r_points" then
-		chosen.points = row and row + route_offset(E.route)
+		chosen.points = row and row + route_offset(E.route())
 	elseif e.id == "monsters" then
 		chosen.monsters = row
 		fill_monster(row)
@@ -1796,14 +1700,6 @@ end
 function W.clicked(E, e)
 	local win = W.win
 	local id = e.id or ""
-	local told = looks.clicked(E, id, win)
-	if told ~= nil then
-		for _, line in ipairs(told) do
-			chat.print("[Tank] " .. line)
-		end
-		W.rebuild = id ~= "look_test"
-		return told[1]
-	end
 	local route_words = function(...)
 		return { "route", ... }
 	end
@@ -1815,14 +1711,6 @@ function W.clicked(E, e)
 		end
 		win:get("monster_name").value = it.name or ""
 		return nil
-	elseif id == "comp_refresh" then
-		look_at_pack()
-		return nil
-	elseif string.match(id, "^unset:") then
-		local setting = string.sub(id, 7)
-		S.set(setting, "")
-		W.sync_setting(setting)
-		return setting .. " cleared"
 	elseif id == "item_add" or id == "item_add_nobuff" then
 		-- VTank's Items tab: the selected item added, a pet to the pets, anything else it fights or
 		-- casts with (or a shield) to the weapons.
@@ -2016,7 +1904,7 @@ function W.clicked(E, e)
 		W.rebuild = true
 		return "monster row " .. name .. " removed"
 	elseif id == "r_previous" or id == "r_next" or id == "r_current" then
-		local r = E.route
+		local r = E.route()
 		if not r then return end
 		chosen.points = id == "r_current" and r.at or nil
 		r.offset = chosen.points and (chosen.points - 1) // PAGE * PAGE
@@ -2027,7 +1915,7 @@ function W.clicked(E, e)
 		local j = routes.move(E, chosen.points, id == "r_up" and -1 or 1)
 		if j ~= nil then
 			chosen.points = j
-			E.route.offset = (j - 1) // PAGE * PAGE
+			E.route().offset = (j - 1) // PAGE * PAGE
 		end
 		return nil
 	elseif id == "r_remove" then

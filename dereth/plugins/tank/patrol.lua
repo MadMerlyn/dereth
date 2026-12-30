@@ -190,22 +190,6 @@ function P.via(r, here, destination, reach)
 	end
 end
 
--- The waypoint in the room nearest to here by doorways, after a teleport within the dungeon: one
--- through a wall or on the floor above is nearer only on the map.
-function P.rejoin(r, here)
-	if not r.rooms or r.modified or not here.cell or not r.rooms[here.cell] then return end
-	local at = {}
-	for i, p in ipairs(r.points) do
-		local cell = p.position and p.position.cell
-		if cell and not p.extra and not at[cell] then at[cell] = i end
-	end
-	if at[here.cell] then return at[here.cell] end
-	local others = {}
-	for id in pairs(r.rooms) do others[id] = not at[id] end
-	local leg = path(r.rooms, here.cell, others)
-	return leg and at[leg[1]]
-end
-
 -- Keep an alternate branch when the map already has one. If a
 -- hazard severs the only hall, look for verified space along its side.
 local function bypasses(cells, bridges, exits, active)

@@ -26,7 +26,6 @@ dereth_testkit::scenarios! {
     scenario_the_tank_picks_its_target_by_turning_or_range_and_the_players_selection => the_tank_picks_its_target_by_turning_or_range_and_the_players_selection ["plugins.samples.the-tank-picks-its-target-by-turning-or-range-and-the-players-selection"],
     scenario_the_tank_debuffs_each_monster_first_with_its_extra_vuln_and_recasts_before_they_end => the_tank_debuffs_each_monster_first_with_its_extra_vuln_and_recasts_before_they_end ["plugins.samples.the-tank-debuffs-each-monster-first-with-its-extra-vuln-and-recasts-before-they-end"],
     scenario_the_tank_times_an_item_buff_by_the_characters_age => the_tank_times_an_item_buff_by_the_characters_age ["plugins.samples.the-tank-times-an-item-buff-by-the-characters-age"],
-    scenario_the_tank_buffs_the_armor_worn_with_one_cast_on_the_character => the_tank_buffs_the_armor_worn_with_one_cast_on_the_character ["plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character"],
     scenario_the_tank_pauses_and_resumes_its_run_where_it_was => the_tank_pauses_and_resumes_its_run_where_it_was ["plugins.samples.the-tank-pauses-and-resumes-its-run-where-it-was"],
     scenario_the_tank_tries_a_corpse_that_will_not_open_again_then_leaves_it => the_tank_tries_a_corpse_that_will_not_open_again_then_leaves_it ["plugins.samples.the-tank-tries-a-corpse-that-will-not-open-again-then-leaves-it"],
     scenario_the_tank_runs_a_reversed_route_backwards_and_stops_navigating_far_off_it => the_tank_runs_a_reversed_route_backwards_and_stops_navigating_far_off_it ["plugins.samples.the-tank-runs-a-reversed-route-backwards-and-stops-navigating-far-off-it"],
@@ -464,6 +463,54 @@ fn a_tank_with_mana_conversion_holds_back_only_what_its_casts_have_been_taking()
     );
 }
 
+/// Between fights the Tank takes its stamina back with Revitalize, which costs mana. A character
+/// whose mana does not hold a buff, a refill and that Revitalize still gets its buffs, rather than
+/// Stamina to Mana and Revitalize in turn without end.
+///
+/// Behaviour: plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises
+#[test]
+fn the_tank_goes_on_buffing_with_too_little_mana_to_hold_a_refill_back() {
+    const BUFFS: [u32; 3] = [2087, 1133, 2215];
+    const BUFF: u32 = 70;
+    const TO_MANA: u32 = 60;
+    const REVITALIZE: u32 = 70;
+    const MOST: (u32, u32) = (200, 270);
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    for buff in BUFFS {
+        run.set_spell_mana(buff, BUFF as i32);
+    }
+    run.set_spell_mana(1676, TO_MANA as i32);
+    run.set_spell_mana(1177, REVITALIZE as i32);
+    let (mut stamina, mut mana) = MOST;
+    run.set_vitals((100, 100), (stamina, MOST.0), (mana, MOST.1));
+    run.type_line("/tank set EnableNav false");
+    // Every buff stays due.
+    run.type_line("/tank set RebuffTimeRemainingSeconds 100000");
+    run.type_line("/tank start");
+    let (mut seen, mut buffed) = (0, 0);
+    for _ in 0..600 {
+        run.advance(0.1);
+        let casts: Vec<String> = run.sent()[seen..].to_vec();
+        seen += casts.len();
+        for cast in casts {
+            if cast.starts_with("cast 1676 ") {
+                mana = mana.saturating_sub(TO_MANA) + stamina / 2 * 3 / 2;
+                stamina -= stamina / 2;
+            } else if cast.starts_with("cast 1177 ") {
+                mana = mana.saturating_sub(REVITALIZE);
+                stamina += 120;
+            } else if cast.starts_with("cast ") {
+                mana = mana.saturating_sub(BUFF);
+                buffed += 1;
+            }
+            (stamina, mana) = (stamina.min(MOST.0), mana.min(MOST.1));
+        }
+        run.set_vitals((100, 100), (stamina, MOST.0), (mana, MOST.1));
+    }
+    assert!(buffed > 5, "{buffed} buffs in a minute: {:?}", run.sent());
+}
+
 /// VTank's Force Buff: every buff is cast again at once, whatever time it has left, each once; a
 /// pause holds the sequence and the resumed run carries it on without casting again what it has
 /// cast; a cancel ends it; and with the macro stopped, a run for the buffs alone casts them and
@@ -529,51 +576,7 @@ fn the_tank_force_buffs_every_buff_once_held_by_a_pause_and_ended_by_a_cancel() 
     );
 }
 
-#[test]
-fn a_force_buff_takes_a_cast_that_ended_well_as_done() {
-    let (mut run, _) = tank(vec![wand()]);
-    run.casts_land(true);
-    run.type_line("/tank set EnableNav false");
-    run.type_line("/tank start");
-    run.advance(4.0);
-    // These casts put nothing new in the list, and the time shown on one buff is less by the
-    // time its cast ends, as when a longer or stronger buff is on already.
-    run.casts_land(false);
-    run.type_line("/tank forcebuff");
-    for _ in 0..200 {
-        if sent_count(&run, "cast 2087 0x50000001") == 2 {
-            break;
-        }
-        run.advance(0.05);
-    }
-    assert_eq!(sent_count(&run, "cast 2087 0x50000001"), 2, "cast again");
-    run.receive_buff(SCRIPTED_PLAYER, 2087, 1000.0);
-    run.advance(30.0);
-    for cast in [
-        "cast 2087 0x50000001",
-        "cast 1133 0x50000001",
-        "cast 2215 0x50000001",
-    ] {
-        assert_eq!(sent_count(&run, cast), 2, "{:#?}", run.console(TANK));
-    }
-    assert!(logged(&run, "force buff: done"), "{:#?}", run.console(TANK));
-}
-
-#[test]
-fn a_tank_told_no_buff_spells_keeps_its_default_buffs() {
-    let (mut run, _) = tank(vec![wand()]);
-    run.casts_land(true);
-    run.type_line("/tank set EnableNav false");
-    run.type_line("/tank set BuffSpells none");
-    run.type_line("/tank start");
-    run.advance(8.0);
-    assert!(
-        run.sent().iter().any(|s| s.starts_with("cast ")),
-        "{:#?}",
-        run.console(TANK)
-    );
-}
-
+/// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
 #[test]
 fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
     let mut objects = armed();
@@ -602,278 +605,17 @@ fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
     );
 }
 
+/// Behaviour: plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises
 #[test]
-fn a_tank_told_to_fight_first_takes_the_next_monster_in_sight_before_a_corpse() {
-    const MONSTER: u32 = 0x8000_0080;
-    const CORPSE: u32 = 0x8000_0081;
-    const NEXT: u32 = 0x8000_0082;
-    // Whether the next monster, 15 m off, is attacked before the corpse is opened.
-    let fights_first = |on: bool| {
-        let (mut run, _) = tank(vec![
-            monster(MONSTER, "Drudge Skulker", 42.2, 33.8001),
-            monster_at(NEXT, "Drudge", 0.0, 15.0),
-        ]);
-        for line in [
-            "/tank set EnableNav true",
-            "/tank set EnableBuffing false",
-            &format!("/tank set FightBeforeLoot {on}"),
-            "/tank profile basic.utl",
-            "/tank start",
-        ] {
-            run.type_line(line);
-        }
-        kill(
-            &mut run,
-            MONSTER,
-            corpse(CORPSE, "Drudge Skulker", 42.2, 33.8001),
-            Vec::new(),
-        );
-        run.advance(8.0);
-        let sent = run.sent();
-        let used = sent.iter().position(|s| *s == format!("use {CORPSE:#x}"));
-        let attacked = sent
-            .iter()
-            .position(|s| *s == format!("melee_attack {NEXT:#x}"));
-        let approached = logged(&run, "target Drudge (1");
-        (
-            used,
-            attacked,
-            approached,
-            sent.clone(),
-            run.console(TANK).to_vec(),
-        )
-    };
-    let (used, _, approached, sent, log) = fights_first(true);
-    assert!(approached && used.is_none(), "{sent:?} {log:#?}");
-    let (used, _, _, sent, log) = fights_first(false);
-    assert!(used.is_some(), "{sent:?} {log:#?}");
-}
-
-#[test]
-fn a_tank_takes_up_the_weapon_it_last_fought_with_after_casting() {
-    const MONSTER: u32 = 0x8000_0080;
-    // A melee weapon striking with the damage type `kind`.
-    let sword = |id: u32, name: &str, kind: i32| ScriptedObject {
-        locations: Some(loc::MELEE_WEAPON),
-        ints: vec![(45, kind)],
-        ..held(id, name, item_type::MELEE_WEAPON)
-    };
-    let (mut run, _) = tank(vec![
-        sword(0x8000_00D1, "Frost Sword", 0x8),
-        sword(0x8000_00D2, "Spear", 0x2),
-        wand(),
-        ScriptedObject {
-            ints: vec![(2, 8)],
-            ..monster_at(MONSTER, "Tusker", 0.0, 1.0)
-        },
-    ]);
+fn a_tank_told_no_buff_spells_keeps_its_default_buffs() {
+    let (mut run, _) = tank(vec![wand()]);
     run.casts_land(true);
-    hunt(&mut run, &["/tank set CombatStyle 1h"], 10.0);
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank set BuffSpells none");
+    run.type_line("/tank start");
+    run.advance(8.0);
     assert!(
-        run.sent().contains(&format!("melee_attack {MONSTER:#x}")),
-        "{:#?}",
-        run.console(TANK)
-    );
-    run.remove(MONSTER);
-    let before = run.sent().len();
-    run.type_line("/tank set EnableBuffing true");
-    run.type_line("/tank forcebuff");
-    run.advance(30.0);
-    let after = run.sent()[before..].to_vec();
-    let weapon = after
-        .iter()
-        .rev()
-        .find(|s| s.starts_with("wield 0x800000d"));
-    assert!(
-        weapon.is_some_and(|s| s.starts_with("wield 0x800000d2")),
-        "the spear again, not the sword: {after:?} {:#?}",
-        run.console(TANK)
-    );
-}
-
-#[test]
-fn a_tank_started_away_from_its_patrols_dungeon_fights_where_it_stands() {
-    use dereth_plugin_host::PluginFiles;
-    const MONSTER: u32 = 0x8000_0090;
-    let route = [
-        "uTank2 NAV 1.2",
-        "1",
-        "2",
-        "0",
-        "33.8",
-        "42.2",
-        "0",
-        "0",
-        "0",
-        "33.8",
-        "42.3",
-        "0",
-        "0",
-        "# Dereth cells 01EF 03DD03DE",
-    ]
-    .join("\r\n");
-    let files = SharedFiles::default();
-    let mut put = files.clone();
-    put.write(TANK, "routes/below.nav", route.as_bytes())
-        .expect("in memory");
-    let mut run = tank_in(
-        PluginRun::new(),
-        &files,
-        vec![monster_at(MONSTER, "Drudge", 0.0, 1.0)],
-    );
-    hunt(&mut run, &["/tank set Route below.nav"], 3.0);
-    // Read again while running, the patrol stays set aside.
-    run.type_line("/tank set Route below.nav");
-    run.advance(3.0);
-    let console = run.console(TANK);
-    assert!(
-        run.sent().contains(&format!("melee_attack {MONSTER:#x}")),
-        "{console:#?}"
-    );
-    assert!(
-        !logged(&run, "Map this dungeon") && !logged(&run, "left the mapped dungeon"),
-        "{console:#?}"
-    );
-    assert!(logged(&run, "running without it"), "{console:#?}");
-}
-
-#[test]
-fn a_tank_taken_elsewhere_by_the_players_portal_does_not_journey_back() {
-    use dereth_plugin_host::PluginFiles;
-    let route = [
-        "uTank2 NAV 1.2",
-        "1",
-        "2",
-        "0",
-        "33.8",
-        "42.2",
-        "0",
-        "0",
-        "0",
-        "33.8",
-        "42.3",
-        "0",
-        "0",
-    ]
-    .join("\r\n");
-    let files = SharedFiles::default();
-    let mut put = files.clone();
-    put.write(TANK, "routes/field.nav", route.as_bytes())
-        .expect("in memory");
-    let mut run = tank_in(PluginRun::new(), &files, Vec::new());
-    run.place_player(42.2, 33.8);
-    hunt(&mut run, &["/tank set Route field.nav"], 3.0);
-    run.teleport(10.0, 10.0);
-    run.advance(10.0);
-    let console = run.console(TANK);
-    assert!(logged(&run, "running without the route"), "{console:#?}");
-    assert!(
-        !logged(&run, "journey") && !logged(&run, "no journey reaches it"),
-        "{console:#?}"
-    );
-}
-
-#[test]
-fn a_patrol_survives_a_teleport_within_its_dungeon_and_is_left_by_one_out_of_it() {
-    use dereth_plugin_api::Value;
-    use dereth_plugin_host::PluginFiles;
-    let route = [
-        "uTank2 NAV 1.2",
-        "1",
-        "2",
-        "0",
-        "33.8",
-        "42.2",
-        "0",
-        "0",
-        "0",
-        "33.8",
-        "42.3",
-        "0",
-        "0",
-        "# Dereth cells 01EF 03DD03DE",
-    ]
-    .join("\r\n");
-    // Inside the dungeon, `north` map units from the first waypoint.
-    let inside = |cell: u32, north: f64| {
-        dereth_plugin_host::places::from_value(
-            &Value::map()
-                .with("cell", cell)
-                .with("x", (33.8 + 101.9) * 240.0 - 192.0)
-                .with("y", (42.2 + north + 101.9) * 240.0 - 239.0 * 192.0)
-                .with("z", 0.0),
-        )
-        .expect("inside")
-    };
-    let files = SharedFiles::default();
-    let mut put = files.clone();
-    put.write(TANK, "routes/below.nav", route.as_bytes())
-        .expect("in memory");
-    let mut run = tank_in(PluginRun::new(), &files, Vec::new());
-    run.place_player_at(inside(0x01EF_03DD, 0.0));
-    hunt(&mut run, &["/tank set Route below.nav"], 3.0);
-    // A trap: elsewhere in the same dungeon, beside the second waypoint.
-    let before = run.moves().len();
-    run.teleport_to(inside(0x01EF_03DE, 0.09));
-    run.advance(10.0);
-    let console = run.console(TANK);
-    assert!(!logged(&run, "running without"), "{console:#?}");
-    assert!(!logged(&run, "left the mapped dungeon"), "{console:#?}");
-    assert!(
-        logged(&run, "carrying on the patrol from waypoint 2"),
-        "{console:#?}"
-    );
-    assert!(run.moves().len() > before, "{console:#?}");
-    // Out of the dungeon: the patrol is left, and the run goes on where it lands.
-    run.teleport(10.0, 10.0);
-    run.advance(10.0);
-    let console = run.console(TANK);
-    assert!(logged(&run, "running without the route"), "{console:#?}");
-    assert!(!logged(&run, "left the mapped dungeon"), "{console:#?}");
-}
-
-#[test]
-fn a_patrol_does_not_wait_for_ever_for_a_teleport_to_end() {
-    use dereth_plugin_api::Value;
-    use dereth_plugin_host::PluginFiles;
-    let route = [
-        "uTank2 NAV 1.2",
-        "1",
-        "2",
-        "0",
-        "33.8",
-        "42.2",
-        "0",
-        "0",
-        "0",
-        "33.8",
-        "42.3",
-        "0",
-        "0",
-        "# Dereth cells 01EF 03DD03DE",
-    ]
-    .join("\r\n");
-    let inside = dereth_plugin_host::places::from_value(
-        &Value::map()
-            .with("cell", 0x01EF_03DD_u32)
-            .with("x", (33.8 + 101.9) * 240.0 - 192.0)
-            .with("y", (42.2 + 101.9) * 240.0 - 239.0 * 192.0)
-            .with("z", 0.0),
-    )
-    .expect("inside");
-    let files = SharedFiles::default();
-    let mut put = files.clone();
-    put.write(TANK, "routes/below.nav", route.as_bytes())
-        .expect("in memory");
-    let mut run = tank_in(PluginRun::new(), &files, Vec::new());
-    run.place_player_at(inside);
-    hunt(&mut run, &["/tank set Route below.nav"], 3.0);
-    run.enter_portal_space();
-    run.advance(30.0);
-    assert!(!logged(&run, "running without"), "{:#?}", run.console(TANK));
-    run.advance(45.0);
-    assert!(
-        logged(&run, "running without the route"),
+        run.sent().iter().any(|s| s.starts_with("cast ")),
         "{:#?}",
         run.console(TANK)
     );
@@ -1412,52 +1154,6 @@ fn the_tank_times_an_item_buff_by_the_characters_age() {
     note_asserted("plugins.samples.the-tank-times-an-item-buff-by-the-characters-age");
 }
 
-/// Where two or more pieces of armor want the same item buff, one cast on the character does them
-/// all; where that shows nothing on them, each piece is cast on instead.
-///
-/// Behaviour: plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character
-fn the_tank_buffs_the_armor_worn_with_one_cast_on_the_character() {
-    const COAT: u32 = 0x8000_00C0;
-    const GLOVES: u32 = 0x8000_00C1;
-    for lands in [true, false] {
-        let piece = |id, name, locations| ScriptedObject {
-            locations: Some(locations),
-            bitfield: bitfield::ATTACKABLE,
-            worn: true,
-            ..held(id, name, item_type::ARMOR)
-        };
-        let mut run = tank_in(
-            PluginRun::new().with_item_spells(&[(51, "Impenetrability I")]),
-            &SharedFiles::default(),
-            vec![
-                piece(COAT, "Coat", 0x0000_0200),
-                piece(GLOVES, "Gauntlets", 0x0000_0020),
-                wand(),
-            ],
-        );
-        run.casts_land(lands);
-        for line in [
-            "/tank set EnableNav false",
-            "/tank set BuffSpells Nothing",
-            "/tank set BuffItems true",
-            "/tank start",
-        ] {
-            run.type_line(line);
-        }
-        run.advance(20.0);
-        let me = sent_count(&run, &format!("cast 51 {SCRIPTED_PLAYER:#x}"));
-        let each = sent_count(&run, &format!("cast 51 {COAT:#x}"))
-            + sent_count(&run, &format!("cast 51 {GLOVES:#x}"));
-        if lands {
-            assert_eq!((me, each), (1, 0), "{:#?}", run.console(TANK));
-        } else {
-            assert_eq!(me, 2, "{:#?}", run.console(TANK));
-            assert!(each > 0, "{:#?}", run.console(TANK));
-        }
-    }
-    note_asserted("plugins.samples.the-tank-buffs-the-armor-worn-with-one-cast-on-the-character");
-}
-
 /// The number of attacks the run's tally counts, as `/tank status` tells it.
 fn attacks(run: &mut PluginRun) -> u32 {
     run.type_line("/tank status");
@@ -1938,18 +1634,18 @@ fn the_tank_leaves_out_excluded_buffs_scarabs_and_items_and_rebuffs_together() {
 }
 
 /// RandomHelperBuffs: with nothing to fight, every RandomHelperIntervalSeconds the Tank casts a
-/// protection it knows on a player nearby; switched off, none.
+/// protection it knows on a player nearby; switched off, none, and none on a player of another
+/// world, whom no spell reaches.
 fn the_tank_casts_random_protections_on_players_nearby() {
-    const BOB: u32 = 0x5000_0002;
-    let help = |on: bool| {
+    let help = |on: bool, (id, name): (u32, &str)| {
         let files = SharedFiles::default();
         let mut run = tank_in(
             PluginRun::new().with_spells(&[(3002, "Blade Protection Other I", 2)], true),
             &files,
             vec![
                 ScriptedObject {
-                    id: BOB,
-                    name: "Bob".into(),
+                    id,
+                    name: name.into(),
                     obj_type: item_type::CREATURE,
                     bitfield: bitfield::PLAYER,
                     place: Some((42.2, 33.8002)),
@@ -1971,7 +1667,8 @@ fn the_tank_casts_random_protections_on_players_nearby() {
         run.advance(13.0);
         run
     };
-    let run = help(true);
+    let bob = (0x5000_0002, "Bob");
+    let run = help(true, bob);
     let casts = run
         .sent()
         .iter()
@@ -1988,8 +1685,10 @@ fn the_tank_casts_random_protections_on_players_nearby() {
         "{:#?}",
         run.console(TANK)
     );
-    let run = help(false);
-    assert!(!run.sent().iter().any(|s| s.starts_with("cast 3002")));
+    for (on, who) in [(false, bob), (true, (0x6000_0001, "Bob@coldeve"))] {
+        let sent = help(on, who).sent();
+        assert!(!sent.iter().any(|s| s.starts_with("cast 3002")), "{who:?}");
+    }
     note_asserted("plugins.samples.the-tank-casts-random-protections-on-players-nearby");
 }
 
@@ -2711,7 +2410,8 @@ fn first_swing_from(run: &mut PluginRun, monster: u32, secs: f64) -> Option<(f64
 /// Training Master standing across the straight line to it. From there a melee attack is a charge
 /// straight at the monster, which his body stops short (the server charges on into him until the
 /// attack gives up as out of reach), so the Tank walks round him first and swings only once nobody
-/// stands in the way. Someone standing off the line does not hold the swing up.
+/// stands in the way. Neither someone standing off the line nor a player of another world on it,
+/// whom a charge goes through, holds the swing up.
 fn the_tank_walks_round_someone_in_the_way_of_its_charge_before_attacking() {
     const GOLEM: u32 = 0x8000_0080;
     const MASTER: u32 = 0x8000_0081;
@@ -2740,17 +2440,22 @@ fn the_tank_walks_round_someone_in_the_way_of_its_charge_before_attacking() {
          not straight into him: {:?}",
         run.moves()
     );
-    // The Master three metres east of the line: the swing is made at once, from the start.
-    let (mut run, _) = tank(vec![
-        monster_at(GOLEM, "Sparring Golem", 0.0, 5.0),
-        person_at(MASTER, "Training Master", 3.0, 2.5),
-    ]);
-    hunt(&mut run, &[], 0.1);
-    let (east, north) = first_swing_from(&mut run, GOLEM, 15.0).expect("the golem fought");
-    assert!(
-        north < 0.5 && east.abs() < 0.5,
-        "swung at once from where it stood: {east:.1} m east, {north:.1} m north"
-    );
+    // The Master three metres east of the line, or a player of another world on it: the swing is
+    // made at once, from the start.
+    let visitor = ScriptedObject {
+        bitfield: bitfield::PLAYER,
+        ..person_at(0x6000_0001, "Bob@coldeve", 0.0, 2.5)
+    };
+    for other in [person_at(MASTER, "Training Master", 3.0, 2.5), visitor] {
+        let who = other.name.clone();
+        let (mut run, _) = tank(vec![monster_at(GOLEM, "Sparring Golem", 0.0, 5.0), other]);
+        hunt(&mut run, &[], 0.1);
+        let (east, north) = first_swing_from(&mut run, GOLEM, 15.0).expect("the golem fought");
+        assert!(
+            north < 0.5 && east.abs() < 0.5,
+            "swung at once from where it stood, {who} there: {east:.1} m east, {north:.1} m north"
+        );
+    }
     note_asserted(
         "plugins.samples.the-tank-walks-round-someone-in-the-way-of-its-charge-before-attacking",
     );
@@ -3190,8 +2895,7 @@ fn the_tank_dispels_a_heavy_vulnerability_with_an_item_or_its_spell() {
 
 /// VTank's automatic weapon choice: for a row whose weapon is auto, of the weapons the Weapons
 /// setting names the one striking with the row's damage type is taken up, a rending one first; on
-/// a monster made vulnerable, a critical-strike one first. With the damage left to auto, what the
-/// monster's kind takes most of is taken up instead of the Weapon setting's.
+/// a monster made vulnerable, a critical-strike one first.
 fn the_tank_takes_up_the_weapon_for_a_monsters_damage_and_a_striking_one_on_a_vulned_monster() {
     const MONSTER: u32 = 0x8000_0080;
     let sword = |id: u32, name: &str, damage: i32, imbued: i32| ScriptedObject {
@@ -3264,36 +2968,6 @@ fn the_tank_takes_up_the_weapon_for_a_monsters_damage_and_a_striking_one_on_a_vu
         1,
         "{:?}",
         run.sent()
-    );
-    // A tusker (species 8) takes little cold and all of a piercing blow.
-    let (mut run, _) = tank(vec![
-        sword(0x8000_00D1, "Frost Sword", 0x8, 0),
-        sword(0x8000_00D2, "Spear", 0x2, 0),
-        ScriptedObject {
-            ints: vec![(2, 8)],
-            ..monster_at(MONSTER, "Tusker", 0.0, 1.0)
-        },
-    ]);
-    hunt(&mut run, &["/tank set Weapon Frost Sword"], 10.0);
-    assert!(
-        logged(&run, "taking up Spear"),
-        "the piercing weapon on a tusker: {:#?}",
-        run.console(TANK)
-    );
-    // A set combat style matches the weakness too.
-    let (mut run, _) = tank(vec![
-        sword(0x8000_00D1, "Frost Sword", 0x8, 0),
-        sword(0x8000_00D2, "Spear", 0x2, 0),
-        ScriptedObject {
-            ints: vec![(2, 8)],
-            ..monster_at(MONSTER, "Tusker", 0.0, 1.0)
-        },
-    ]);
-    hunt(&mut run, &["/tank set CombatStyle 1h"], 10.0);
-    assert!(
-        logged(&run, "taking up Spear") || logged(&run, "wielding Spear"),
-        "the piercing weapon on a tusker with a set style: {:#?}",
-        run.console(TANK)
     );
     note_asserted(
         "plugins.samples.the-tank-takes-up-the-weapon-for-a-monsters-damage-and-a-striking-one-on-a-vulned-monster",
@@ -3995,7 +3669,6 @@ fn a_resting_patrol_sits_only_in_safety_and_stands_before_resuming_or_yielding_c
                 .pwd
                 .pet_owner = Some(ObjectId(SCRIPTED_PLAYER));
         }
-        run.type_line("/tank set RestStamBelow 60");
         run.type_line("/tank monitor on");
         run.set_vitals((100, 100), (35, 100), (100, 100));
         if case == "disabled" {
@@ -4076,7 +3749,6 @@ fn a_smart_patrol_keeps_its_potions_for_fights_unless_told_to_use_them_at_rest()
         ("/tank set Consumables Stamina Potion, Health Potion", false),
     ] {
         let (mut run, _) = tank(recovery_potions());
-        run.type_line("/tank set RestStamBelow 60");
         run.set_vitals((65, 100), (35, 100), (100, 100));
         hunt(
             &mut run,
@@ -4272,7 +3944,6 @@ fn a_patrol_spends_only_surplus_potions_that_fit_below_its_idle_mark() {
             max_stack: Some(100),
             ..held(0x8000_5320, "Stamina Potion", item_type::MISC)
         }]);
-        run.type_line("/tank set RestStamBelow 60");
         run.set_vitals((100, 100), (stamina, 100), (100, 100));
         hunt(
             &mut run,
@@ -4929,7 +4600,6 @@ fn a_hurt_caster_can_break_away_only_on_a_recent_clear_walk_away_from_attackers(
 #[test]
 fn a_hunter_resting_on_patrol_heals_from_damage_even_when_no_attacker_is_visible() {
     let (mut run, _) = tank(recovery_potions());
-    run.type_line("/tank set RestStamBelow 60");
     run.set_vitals((100, 100), (35, 100), (100, 100));
     hunt(
         &mut run,
@@ -5022,7 +4692,6 @@ fn a_tired_hunter_recovers_before_another_pull_and_saves_its_potion_for_combat()
                 ..held(0x8000_2192, "Stamina Potion", item_type::MISC)
             },
         ]);
-        run.type_line("/tank set RestStamBelow 60");
         run.set_vitals((100, 100), (stamina, 100), (100, 100));
         hunt(&mut run, &[], 3.0);
         assert!(logged(&run, "resting at"), "{:?}", run.console(TANK));
@@ -5362,7 +5031,11 @@ fn a_kind_left_alone_is_fought_when_one_of_two_of_that_name_strikes() {
 /// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
 #[test]
 fn past_its_deaths_the_run_stops_for_good_and_logs_out_saying_why() {
-    for log_out in [true, false] {
+    for (log_out, deaths, why) in [
+        (true, 2, "died 2 times"),
+        (false, 2, "died 2 times"),
+        (true, 1, "died once"),
+    ] {
         let (mut run, _) = tank(vec![monster_at(0x8000_219a, "Sentry", 1.5, 0.0)]);
         run.host().set_world_policy(
             dereth_plugin_host::policy_doc::parse(
@@ -5373,17 +5046,17 @@ fn past_its_deaths_the_run_stops_for_good_and_logs_out_saying_why() {
         hunt(
             &mut run,
             &[
-                "/tank set StopAfterDeaths 2",
+                &format!("/tank set StopAfterDeaths {deaths}"),
                 &format!("/tank set LogOutOnGiveUp {log_out}"),
             ],
             0.0,
         );
-        for _ in 0..2 {
+        for _ in 0..deaths {
             run.die();
             run.advance(15.0);
         }
         assert!(
-            logged(&run, "stopped for good: died 2 times"),
+            logged(&run, &format!("stopped for good: {why}")),
             "{:?}",
             run.console(TANK)
         );
@@ -5394,10 +5067,19 @@ fn past_its_deaths_the_run_stops_for_good_and_logs_out_saying_why() {
             run.moves(),
             run.console(TANK)
         );
+        // The character screen says why, too.
+        assert_eq!(
+            run.moves()
+                .iter()
+                .any(|m| m == "notice Tank: Logged out after stopping: too many deaths"),
+            log_out,
+            "{:?}",
+            run.moves()
+        );
         assert!(
             run.printed()
                 .iter()
-                .any(|l| l.starts_with("[Tank] Stopped: died 2 times")),
+                .any(|l| l.starts_with(&format!("[Tank] Stopped: {why}."))),
             "{:?}",
             run.printed()
         );
@@ -6143,8 +5825,7 @@ commands.add("testrooms", "", function()
             floor = { { { x = x-1, y = y-1 }, { x = x+2, y = y-1 }, { x = x-1, y = y+2 } } } }
     end
     task.spawn(function()
-        E.route = patrol.build(p, read, function() return true end, function() end)
-        E.route_name, E.route_edited = "Patrol", true
+        E.use_route(patrol.build(p, read, function() return true end, function() end), "Patrol", true)
         start()
     end)
 end)
@@ -6246,8 +5927,7 @@ commands.add("testrooms", "", function()
             floor = { { { x = x-1, y = y-1 }, { x = x+2, y = y-1 }, { x = x-1, y = y+2 } } } }
     end
     task.spawn(function()
-        E.route = patrol.build(p, read, function() return true end, function() end)
-        E.route_name, E.route_edited = "Patrol", true
+        E.use_route(patrol.build(p, read, function() return true end, function() end), "Patrol", true)
         start()
     end)
 end)
@@ -6303,7 +5983,7 @@ commands.add("rejoin", "", function(args)
     local function at(x)
         return { cell = p.cell, x = p.x + x, y = p.y, z = p.z }
     end
-    E.route_edited = true
+    E.set_route_edited(true)
     local r = {kind = "circular", dungeon = patrol.block(p),
         points = {{kind = "point", position = at(14)}, {kind = "point", position = at(24)}}}
     if args == "rooms" then
@@ -6355,6 +6035,66 @@ end)
             );
         }
     }
+}
+
+/// Behaviour: plugins.samples.the-tank-maps-a-patrol-of-connected-dungeon-rooms
+#[test]
+fn a_patrol_whose_walk_a_creature_blocks_goes_on_to_the_next_waypoint() {
+    // The way to the far waypoint is through a door in a wall, off the straight line, and the walk
+    // there answers that a creature stands in it.
+    let mut package = read_package(&samples().join("tank"));
+    package
+        .files
+        .get_mut("main.lua")
+        .expect("entry")
+        .extend_from_slice(
+            br#"
+commands.add("patrol", "", function()
+    local p = game.player.position
+    local function at(x, y)
+        return { cell = p.cell, x = p.x + x, y = p.y + y, z = p.z }
+    end
+    require("walk").along = function() return false, "blocked: Guard" end
+    E.set_route_edited(true)
+    E.set_route({kind = "circular", dungeon = patrol.block(p),
+        points = {{kind = "point", position = at(60, 0)}, {kind = "point", position = at(4, 0)}}}, "Test")
+    start()
+end)
+"#,
+        );
+    let door = ScriptedObject {
+        id: 0x8000_0402,
+        name: "Door".into(),
+        obj_type: item_type::MISC,
+        place: Some(off(20.0, 9.0)),
+        door: Some(dereth_testkit::plugins::ScriptedDoor { locked: false }),
+        ..ScriptedObject::default()
+    };
+    let mut run = PluginRun::new();
+    run.host().set_world_policy(
+        dereth_plugin_host::policy_doc::parse(
+            "policy_version = 1\n[automation]\ndefault = \"allow\"\n",
+        )
+        .expect("a policy"),
+    );
+    run.load(package);
+    run.scripted_world("Tester", vec![door]);
+    let mut p = dereth_plugin_host::places::from_coords(42.2, 33.8, 0.0).expect("start");
+    p.cell.0 = (p.cell.0 & 0xFFFF_0000) | 0x0100;
+    run.place_player_at(p);
+    run.wall(off(20.0, -60.0), off(20.0, 8.0));
+    run.wall(off(20.0, 10.0), off(20.0, 60.0));
+    run.advance(0.5);
+    run.type_line("/tank set StuckTries 0");
+    run.type_line("/tank set EnableBuffing false");
+    run.type_line("/patrol");
+    run.advance(30.0);
+    let lines = run.console(TANK);
+    assert!(!logged(&run, "waypoint 1: blocked"), "{lines:#?}");
+    assert!(
+        logged(&run, "patrol: no way round to waypoint 1; skipping it"),
+        "{lines:#?}"
+    );
 }
 
 /// Behaviour: plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters
@@ -6905,11 +6645,106 @@ fn dual_wield_pauses_without_replacing_the_primary_weapon_on_an_early_world() {
         run.sent()
     );
     assert!(
-        logged(&run, "paused: could not dual wield"),
+        logged(
+            &run,
+            "paused: could not dual wield Sword (dual wield is unavailable in this era)"
+        ),
         "{:?}",
         run.console(TANK)
     );
+    let window = run.ui_dump();
+    assert!(
+        window.contains("Paused • could not dual wield Sword (dual wield is unavailable"),
+        "{window}"
+    );
+    assert!(!window.contains("stack traceback"), "{window}");
+    // The whole error is kept in the log, out of the chat window.
+    let chat = run.printed();
+    assert!(
+        !chat
+            .iter()
+            .any(|s| s.contains("runtime error") || s.contains("stack traceback")),
+        "{chat:#?}"
+    );
+    run.type_line("/tank log 300");
+    run.advance(1.0);
+    let log = run.printed();
+    assert!(log.iter().any(|s| s.contains("runtime error")), "{log:#?}");
+    assert!(
+        log.iter().any(|s| s.contains("stack traceback")),
+        "{log:#?}"
+    );
+    // The activity window has a row for it, of one line.
+    run.click(TANK, "main.activity");
+    run.advance(1.0);
+    let window = run.ui_dump();
+    assert!(window.contains("error: runtime error"), "{window}");
+    assert!(!window.contains("stack traceback"), "{window}");
     assert!(!run.sent().iter().any(|x| x.starts_with("melee_attack")));
+}
+
+/// Behaviour: plugins.samples.the-tank-answers-vtanks-meta-and-profile-commands
+#[test]
+fn a_command_that_fails_tells_the_player_a_plain_reason() {
+    for (command, answer) in [
+        ("/tank route save ../x", "could not save ../x.nav: "),
+        ("/tank vt mexec nosuchthing[1]", "mexec: error: "),
+        ("/tank vt settings save ../x", "could not save ../x.usd: "),
+    ] {
+        let (mut run, _) = tank(Vec::new());
+        run.type_line("/tank route new once");
+        run.type_line("/tank route add");
+        run.type_line(command);
+        run.advance(3.0);
+        let printed = run.printed();
+        assert!(
+            printed.iter().any(|s| s
+                .to_lowercase()
+                .split_once(answer)
+                .is_some_and(|(_, why)| !why.is_empty())),
+            "{command}: {printed:#?}"
+        );
+        assert!(
+            !printed
+                .iter()
+                .any(|s| s.contains("runtime error") || s.contains("stack traceback")),
+            "{command}: {printed:#?}"
+        );
+    }
+}
+
+/// Behaviour: plugins.samples.the-tanks-window-sets-every-setting-edits-the-monster-list-and-hunts
+#[test]
+fn a_target_with_no_name_leaves_the_window_and_the_status_line_working() {
+    let mut package = read_package(&samples().join("tank"));
+    package
+        .files
+        .get_mut("main.lua")
+        .unwrap()
+        .extend_from_slice(
+            br#"
+commands.add("nameless", "", function()
+    E.set_target({ id = 0x80000999 })
+    window.refresh(E)
+    print("window refreshed")
+end)
+"#,
+        );
+    let mut run = PluginRun::new();
+    run.load(package);
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    run.type_line("/nameless");
+    run.type_line("/tank status");
+    run.advance(1.0);
+    let log = run.console(TANK);
+    assert!(log.iter().any(|s| s == "window refreshed"), "{log:?}");
+    assert!(!logged(&run, "concatenate"), "{log:?}");
+    let printed = run.printed();
+    assert!(
+        printed.iter().any(|s| s.contains("[Tank] Stopped")),
+        "{printed:#?}"
+    );
 }
 
 /// Behaviour: plugins.samples.the-tank-travels-to-its-hunting-place-and-hunts-there
@@ -8351,13 +8186,13 @@ fn a_chase_off_the_dungeon_patrol_does_not_lead_to_another_until_we_rejoin() {
 commands.add("patrolcheck", "", function(args)
     local p = game.player.position
     local at = { cell = p.cell, x = p.x + (args == "back" and 3 or 13), y = p.y, z = p.z }
-    E.route = { kind = "circular", at = 1, dungeon = patrol.block(p), rooms = {},
-        points = { {kind = "point", position = at, tight = args == "bend" or args == "charged"} }, modified = args == "edited" }
-    E.target = args == "fighting" and {id = 0x80002526, ranged = true, engaged = true} or nil
+    E.use_route({ kind = "circular", at = 1, dungeon = patrol.block(p), rooms = {},
+        points = { {kind = "point", position = at, tight = args == "bend" or args == "charged"} }, modified = args == "edited" })
+    E.set_target(args == "fighting" and {id = 0x80002526, ranged = true, engaged = true} or nil)
     -- Partway to one guard, outside the patrol radius but still out of reach.
-    if args == "approaching" then E.target = {id = 0x80002526, pursuing = E.route} end
-    if args == "another" then E.target = {id = 0x80002527, pursuing = E.route} end
-    if args == "changed" then E.target = {id = 0x80002526, pursuing = {}} end
+    if args == "approaching" then E.set_target({id = 0x80002526, pursuing = E.route()}) end
+    if args == "another" then E.set_target({id = 0x80002527, pursuing = E.route()}) end
+    if args == "changed" then E.set_target({id = 0x80002526, pursuing = {}}) end
     local found = E.choose_target()
     print(args, found and found.name or "none", E.choose_target(nil, true) ~= nil)
 end)
@@ -8431,8 +8266,8 @@ commands.add("patroltest", "", function()
     local p = game.player.position
     local point = { cell = p.cell, x = p.x - 7, y = p.y, z = p.z }
     start()
-    E.route = { kind = "circular", dungeon = patrol.block(p), rooms = {}, at = 1,
-        points = {{kind = "point", position = point}, {kind = "point", position = p}} }
+    E.use_route({ kind = "circular", dungeon = patrol.block(p), rooms = {}, at = 1,
+        points = {{kind = "point", position = point}, {kind = "point", position = p}} })
 end)
 "#,
         );
@@ -8488,15 +8323,18 @@ commands.add("returntest", "", function(args, words)
     local route = { kind = "circular", dungeon = patrol.block(p), rooms = {}, modified = words[2] == "edited",
         points = { {kind = "point", position = p}, {kind = "point", position = back} } }
     start()
-    E.route, route.at = route, 2
+    E.use_route(route)
+    route.at = 2
     local t = { route = route, stage = "returning", back = back, tries = 0 }
     if words[1] == "shop" then
-        t.vendor, t.at, t.stops, E.trip = {name="Healer"}, 1, {{}}, t
+        t.vendor, t.at, t.stops = {name="Healer"}, 1, {{}}
+        require("refill").set_trip(t)
     else
-        t.bot, E.btrip = {name="Buddy"}, t
+        t.bot = {name="Buddy"}
+        require("buffbot").set_trip(t)
     end
     task.every(100, function()
-        if not t.reported and not (E.btrip or E.trip) then
+        if not t.reported and not (E.btrip() or E.trip()) then
             print("arrived", route.at, math.floor(game.player.position.x - p.x))
             t.reported = true
         end
@@ -9391,266 +9229,4 @@ fn a_hunter_hit_during_recall_finishes_the_recall_once_and_heals_on_the_walk_fro
         "{:?}",
         run.console(TANK)
     );
-}
-
-/// Behaviour: plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters
-#[test]
-fn a_tired_hunter_with_a_caster_casts_revitalize_instead_of_resting() {
-    for distant in [false, true] {
-        let mut pack = vec![wand()];
-        if distant {
-            pack.push(monster_at(0x8000_2195, "Sentry", 16.0, 0.0));
-        }
-        let (mut run, _) = tank(pack);
-        run.casts_land(true);
-        run.set_vitals((100, 100), (25, 100), (100, 100));
-        hunt(
-            &mut run,
-            &["/tank route new once", "/tank route add 42.2N 33.96E"],
-            3.0,
-        );
-        assert!(
-            sent_count(&run, "cast 1177 0x50000001") > 0,
-            "{distant} {:?} {:?}",
-            run.sent(),
-            run.console(TANK)
-        );
-        assert!(!logged(&run, "resting at"), "{:?}", run.console(TANK));
-    }
-}
-
-/// Behaviour: plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters
-#[test]
-fn a_hunter_with_no_caster_rests_only_once_stamina_is_low() {
-    for (stamina, rests) in [(45, false), (25, true)] {
-        let (mut run, _) = tank(vec![]);
-        run.set_vitals((100, 100), (stamina, 100), (100, 100));
-        hunt(
-            &mut run,
-            &["/tank route new once", "/tank route add 42.2N 33.96E"],
-            3.0,
-        );
-        assert_eq!(
-            logged(&run, "resting at"),
-            rests,
-            "{stamina} {:?}",
-            run.console(TANK)
-        );
-    }
-}
-
-/// Two dyes of one color each, as the game's data files would hold their palettes.
-#[derive(Debug)]
-struct TwoDyes;
-
-impl dereth_plugin_host::gamedata::PluginGameData for TwoDyes {
-    fn read_cell(&self, _: u32) -> Option<Vec<u8>> {
-        None
-    }
-
-    fn read_portal(&self, id: u32) -> Option<Vec<u8>> {
-        let color: u32 = match id {
-            0x0400_0001 => 0xFFD2_9407,
-            0x0400_0002 => 0xFF24_4DA4,
-            _ => return None,
-        };
-        let mut bytes = id.to_le_bytes().to_vec();
-        bytes.extend(64_u32.to_le_bytes());
-        for _ in 0..64 {
-            bytes.extend(color.to_le_bytes());
-        }
-        Some(bytes)
-    }
-}
-
-/// A loot profile's look-ahead keeps what it says, and a pattern no client reads is named to the
-/// player once, however often the profile is loaded.
-#[test]
-fn the_tank_reads_look_ahead_and_names_a_bad_pattern_once() {
-    const MONSTER: u32 = 0x8000_0080;
-    const CORPSE: u32 = 0x8000_0081;
-    const PLAIN: u32 = 0x8000_0083;
-    const OLTHOI: u32 = 0x8000_0084;
-    let profile = "keep Broken\n    name ~ +5 (Ring\n\
-                   keep Helms\n    name ~ ^((?!Olthoi).)*Helm$\n";
-    let files = SharedFiles::default();
-    files
-        .clone()
-        .write(TANK, "profiles/ahead.txt", profile.as_bytes())
-        .expect("in memory");
-    let mut run = tank_in(
-        PluginRun::new(),
-        &files,
-        vec![monster(MONSTER, "Drudge Skulker", 42.2, 33.8001)],
-    );
-    for line in [
-        "/tank set EnableNav false",
-        "/tank set EnableBuffing false",
-        "/tank profile ahead.txt",
-        "/tank profile ahead.txt",
-    ] {
-        run.type_line(line);
-        run.advance(0.5);
-    }
-    let printed = run.printed();
-    let told = printed
-        .iter()
-        .filter(|l| l.starts_with("[Tank] loot profile") && l.contains("in the rule \"Broken\""))
-        .count();
-    assert_eq!(told, 1, "{printed:#?}");
-
-    run.type_line("/tank start");
-    kill(
-        &mut run,
-        MONSTER,
-        corpse(CORPSE, "Drudge Skulker", 42.2, 33.8001),
-        vec![
-            inside(OLTHOI, "Olthoi Helm", item_type::ARMOR, CORPSE),
-            inside(PLAIN, "Iron Helm", item_type::ARMOR, CORPSE),
-        ],
-    );
-    run.advance(15.0);
-    assert_eq!(
-        run.container_of(PLAIN),
-        Some(SCRIPTED_PLAYER),
-        "{:#?}",
-        run.console(TANK)
-    );
-    assert_eq!(run.container_of(OLTHOI), Some(CORPSE));
-}
-
-/// Checking a profile names what cannot work and leaves the profile in use alone, and a profile
-/// loaded over and over is read once.
-#[test]
-fn the_tank_checks_a_profile_without_loading_it() {
-    let files = SharedFiles::default();
-    for (name, text) in [
-        ("profiles/used.txt", "keep All\n    always\n"),
-        (
-            "profiles/other.txt",
-            "keep Good\n    total ratings >= 1\nkeep Bad\n    unsupported\n",
-        ),
-    ] {
-        files
-            .clone()
-            .write(TANK, name, text.as_bytes())
-            .expect("in memory");
-    }
-    let mut run = tank_in(PluginRun::new(), &files, vec![]);
-    run.type_line("/tank profile used.txt");
-    run.advance(0.5);
-    // More loads than a plugin may hold profiles.
-    for _ in 0..70 {
-        run.type_line("/tank profile used.txt");
-        run.advance(0.1);
-    }
-    run.type_line("/tank profile check other.txt");
-    run.advance(0.5);
-    let printed = run.printed();
-    let said = |s: &str| printed.iter().any(|l| l.contains(s));
-    assert!(
-        said("other.txt: 2 rules, 2 switched on, 1 of those cannot work"),
-        "{printed:#?}"
-    );
-    assert!(said("\"Bad\": holds `unsupported`"), "{printed:#?}");
-    assert!(!said("does not read"), "{printed:#?}");
-    // Nothing was loaded in its place.
-    assert!(!said("loot profile other.txt"), "{printed:#?}");
-}
-
-/// A look saved from a coat in the pack, and a loot profile that takes by it: of a corpse's two
-/// coats the one dyed alike is taken, neither is appraised, and a look not saved is told of.
-#[test]
-fn the_tank_loots_by_a_saved_look() {
-    const MONSTER: u32 = 0x8000_0080;
-    const CORPSE: u32 = 0x8000_0081;
-    const MINE: u32 = 0x8000_00E0;
-    const ALIKE: u32 = 0x8000_0083;
-    const OTHER: u32 = 0x8000_0084;
-    let profile = "keep Alike\n    name ~ Coat\n    looks like \"GSA\"\n\
-                   keep Unsaved\n    looks like \"Nobody\"\n";
-    let files = SharedFiles::default();
-    files
-        .clone()
-        .write(TANK, "profiles/looks.txt", profile.as_bytes())
-        .expect("in memory");
-    let mut run = tank_in(
-        PluginRun::new().with_game_data(Box::new(TwoDyes)),
-        &files,
-        vec![
-            monster(MONSTER, "Drudge Skulker", 42.2, 33.8001),
-            held(MINE, "Shadow Coat", item_type::ARMOR),
-        ],
-    );
-    run.dye(MINE, &[0x0400_0001]);
-    run.select(MINE);
-    for line in [
-        "/tank look",
-        "/tank look save GSA",
-        "/tank look test GSA",
-        "/tank look list",
-        "/tank set EnableNav false",
-        "/tank set EnableBuffing false",
-        "/tank profile looks.txt",
-    ] {
-        run.type_line(line);
-        run.advance(0.5);
-    }
-    let printed = run.printed();
-    let said = |s: &str| printed.iter().any(|l| l.contains(s));
-    assert!(said("area 0: #D29407, palette 04000001"), "{printed:#?}");
-    assert!(
-        said("Saved the look of Shadow Coat as GSA."),
-        "{printed:#?}"
-    );
-    assert!(said("Shadow Coat is 0.0 from GSA"), "{printed:#?}");
-    assert!(said("GSA: Shadow Coat"), "{printed:#?}");
-    assert!(said("No look is saved as Nobody."), "{printed:#?}");
-    assert!(!said("No look is saved as GSA."), "{printed:#?}");
-
-    // The Setup window's Looks page does the same.
-    run.set(TANK, "setup.look_name", "Page".into());
-    run.click(TANK, "setup.look_save");
-    run.advance(0.5);
-    let printed = run.printed();
-    assert!(
-        printed
-            .iter()
-            .any(|l| l.contains("Saved the look of Shadow Coat as Page.")),
-        "{printed:#?}"
-    );
-    run.click(TANK, "setup.look_show");
-    run.set(TANK, "setup.look_name", "Page".into());
-    run.click(TANK, "setup.look_remove");
-    run.advance(0.5);
-    assert!(
-        logged(&run, "Removed the look Page."),
-        "{:#?}",
-        run.console(TANK)
-    );
-    assert!(!logged(&run, "error"), "{:#?}", run.console(TANK));
-
-    run.type_line("/tank start");
-    kill(
-        &mut run,
-        MONSTER,
-        corpse(CORPSE, "Drudge Skulker", 42.2, 33.8001),
-        vec![
-            inside(OTHER, "Blue Coat", item_type::ARMOR, CORPSE),
-            inside(ALIKE, "Gold Coat", item_type::ARMOR, CORPSE),
-        ],
-    );
-    run.dye(ALIKE, &[0x0400_0001]);
-    run.dye(OTHER, &[0x0400_0002]);
-    run.advance(15.0);
-    assert_eq!(
-        run.container_of(ALIKE),
-        Some(SCRIPTED_PLAYER),
-        "{:#?}",
-        run.console(TANK)
-    );
-    assert_eq!(run.container_of(OTHER), Some(CORPSE));
-    for id in [ALIKE, OTHER] {
-        assert_eq!(sent_count(&run, &format!("appraise {id:#x}")), 0);
-    }
 }

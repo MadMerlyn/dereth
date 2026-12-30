@@ -12,6 +12,7 @@ use dereth_primitives::DataId;
 use crate::platform::host::Host;
 use crate::present::ClientPresentation;
 
+mod drawn_map;
 mod explore;
 mod frame;
 mod horizon;
@@ -201,6 +202,8 @@ pub struct ClientShell<H: Host> {
     pub(crate) explore: explore::ExploreFace,
     /// The part of the world the map pages show, for a world whose land is its own.
     map_frame: dereth_scene::world_map::FrameKeeper,
+    /// The drawn map, while the map pages show it.
+    drawn_map: drawn_map::DrawnMap,
 }
 
 /// Widget state, dialogs and preview caches owned by the modern interface.
@@ -393,6 +396,7 @@ impl<H: Host> ClientShell<H> {
             plugins: plugins::PluginSurface::default(),
             explore: explore::ExploreFace::default(),
             map_frame: dereth_scene::world_map::FrameKeeper::default(),
+            drawn_map: drawn_map::DrawnMap::default(),
         }
     }
 }
@@ -401,6 +405,10 @@ impl<H: Host> ClientShell<H> {
 /// services are borrowed for a call and never contain the owning shell.
 trait FrontEnd<H: Host> {
     fn game_viewport(&self) -> Option<dereth_primitives::Viewport>;
+    /// How far back the camera stands, as a scale of its own distance.
+    fn camera_distance(&self) -> f32 {
+        dereth_client_runtime::camera::GAMEPLAY_CAMERA_SCALE
+    }
     fn pointer_over_game_view(&self, cursor: (i32, i32)) -> bool;
     fn examine_panel_open(&mut self) -> bool;
     fn close_examine_panel(&mut self);
@@ -501,12 +509,7 @@ impl<H: Host> FrontEnd<H> for ModernFrontEnd {
     }
     fn radar_rect(&self) -> Option<[i32; 4]> {
         let ui = &self.ui.as_ref()?.ui;
-        let radar = ui
-            .get_child_recursive(
-                ui.root(),
-                dereth_ui_screens::screens::gameplay::window::RADAR,
-            )
-            .filter(|h| ui.is_visible(*h))?;
+        let radar = dereth_ui_screens::hud::fixed_panels::shown_radar(ui, ui.root())?;
         let b = ui.screen_box(radar);
         Some([b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1])
     }
@@ -555,6 +558,15 @@ impl<H: Host> FrontEnd<H> for ModernFrontEnd {
             width: (b.x1 - b.x0.max(0) + 1).max(0) as u32,
             height: (b.y1 - b.y0.max(0) + 1).max(0) as u32,
         })
+    }
+    fn camera_distance(&self) -> f32 {
+        let fixed = self.ui.as_ref().and_then(|shell| {
+            let root = *shell.flow.current()?.roots().first()?;
+            shell.fixed_panels().then_some(())?;
+            dereth_ui_screens::hud::fixed_panels::FixedPanels::find(&shell.ui, root)
+                .map(|f| f.camera_distance(&shell.ui))
+        });
+        fixed.unwrap_or(dereth_client_runtime::camera::GAMEPLAY_CAMERA_SCALE)
     }
     fn pointer_over_game_view(&self, cursor: (i32, i32)) -> bool {
         let Some(shell) = self.ui.as_ref() else {
@@ -1266,6 +1278,15 @@ impl<H: Host> Ui<'_, '_, H> {
     fn compose_ui_draw_list(&mut self) {
         if let Some(shell) = self.front.ui.as_mut() {
             self.shared.ui_draw_list = shell.draw_list();
+            if shell.fixed_panels() {
+                for c in &mut self.shared.ui_draw_list {
+                    if c.image_op.is_none() && c.image_source == dereth_ui::ImageSource::Interface {
+                        c.image_op = c
+                            .image
+                            .and_then(dereth_ui_screens::hud::fixed_panels::recolor);
+                    }
+                }
+            }
             let interface = std::sync::Arc::clone(&shell.interface);
             let world = std::sync::Arc::clone(self.cx.store());
             self.cx
@@ -1608,6 +1629,14 @@ impl<H: Host> ClientShell<H> {
         consumed
     }
 
+    /// Say in the chat that a key the player or a plugin changed could not be saved, once.
+    fn tell_of_unsaved_keys(&mut self, cx: &mut Cx<'_, H>) {
+        let input = self.shared.input.as_mut();
+        if let Some(text) = input.and_then(crate::input::InputShell::take_unsaved_keys_notice) {
+            cx.add_scroll_line(&text, dereth_client_model::chat::text_type::SYSTEM);
+        }
+    }
+
     /// The Horizon interface's share of the input manager's actions this frame: its own keys and the
     /// mouse actions over the world; the rest go on to the game. Then where the objects whose names
     /// it shows are on screen, for its frame.
@@ -1696,6 +1725,13 @@ impl<H: Host> ClientShell<H> {
             Interface::Phosphor
         } else if self.horizon.active {
             Interface::Horizon
+        } else if self
+            .modern
+            .ui
+            .as_ref()
+            .is_some_and(crate::ui::UiShell::fixed_panels)
+        {
+            Interface::Fixed
         } else {
             Interface::Modern
         }
@@ -1712,7 +1748,7 @@ impl<H: Host> ClientShell<H> {
         // waiting to be delivered is recorded when it is, however many frames it waits.
         let delivered = std::mem::take(&mut cx.hud_mut().delivered_chat);
         self.classic
-            .remember(&delivered, shown == Interface::Modern);
+            .remember(&delivered, shown.windows_of() == Interface::Modern);
         let Some(want) = self.classic.changed_choice() else {
             return;
         };
@@ -1726,7 +1762,7 @@ impl<H: Host> ClientShell<H> {
                     tracing::info!("{}", refusal.notice());
                     cx.add_scroll_line(
                         &refusal.notice(),
-                        dereth_client_model::scroll::LOCAL_ERROR_TYPE,
+                        dereth_client_model::chat::text_type::SYSTEM,
                     );
                     self.horizon.told_loading = true;
                 }
@@ -1737,7 +1773,7 @@ impl<H: Host> ClientShell<H> {
             tracing::warn!("{}", refusal.notice());
             cx.add_scroll_line(
                 &refusal.notice(),
-                dereth_client_model::scroll::LOCAL_ERROR_TYPE,
+                dereth_client_model::chat::text_type::SYSTEM,
             );
             self.classic.refused(shown);
             return;
@@ -1746,13 +1782,13 @@ impl<H: Host> ClientShell<H> {
         // The client's own question is asked again by the interface shown next.
         self.front_and_services().0.host_question(None);
         match shown {
-            Interface::Modern => self.leave_modern(cx),
+            Interface::Modern | Interface::Fixed => self.leave_modern(cx),
             Interface::Classic => self.leave_classic(cx),
             Interface::Horizon | Interface::Phosphor => self.leave_horizon(cx),
         }
         self.horizon.take_next(cx);
         match want {
-            Interface::Modern => self.enter_modern(cx),
+            Interface::Modern | Interface::Fixed => self.enter_modern(cx, want),
             Interface::Classic => self.enter_classic(cx),
             Interface::Horizon | Interface::Phosphor => self.enter_horizon(cx),
         }
@@ -1774,7 +1810,7 @@ impl<H: Host> ClientShell<H> {
     ) -> Result<(), crate::classic_face::Refusal> {
         use dereth_client_contract::options::interface::Interface;
         match want {
-            Interface::Modern => {}
+            Interface::Modern | Interface::Fixed => {}
             Interface::Classic => {
                 if let Some(ui) = self.classic.ui.as_mut() {
                     ui.shown_again();
@@ -1858,9 +1894,17 @@ impl<H: Host> ClientShell<H> {
         }
     }
 
-    /// Show the modern interface again: it comes up on the screen the game is at, with the
-    /// options and the chat drafts as they are now and the lines it missed.
-    fn enter_modern(&mut self, cx: &mut Cx<'_, H>) {
+    /// Show the modern interface's windows again, floating or as fixed panels as `want` says: they
+    /// come up on the screen the game is at, with the options and the chat drafts as they are now
+    /// and the lines they missed.
+    ///
+    /// A change between floating and fixed builds the screen again, so its chat is given the
+    /// whole history, and floating windows go back where the player keeps them.
+    fn enter_modern(
+        &mut self,
+        cx: &mut Cx<'_, H>,
+        want: dereth_client_contract::options::interface::Interface,
+    ) {
         if let Some(input) = self.shared.input.as_mut() {
             if let Some(ui) = self.modern.ui.as_mut() {
                 ui.resume_input(input);
@@ -1868,8 +1912,18 @@ impl<H: Host> ClientShell<H> {
         }
         // This interface was not framed while another was shown: it comes up on the screen the
         // game is at, whatever it last showed.
+        let fixed = want == dereth_client_contract::options::interface::Interface::Fixed;
+        let mut rebuilt = false;
         if let Some(shell) = self.modern.ui.as_mut() {
             shell.catch_up(cx.pregame());
+            if shell.fixed_panels() != fixed {
+                shell.arrange_as_fixed_panels(fixed);
+                rebuilt = shell.build_game_screen_again();
+                self.modern.retail_ui_before.clear();
+                if !fixed {
+                    cx.load_screen_layout_again();
+                }
+            }
         }
         // Another interface may have dressed the shared preview spaces with its own models: this
         // one builds its own again.
@@ -1902,8 +1956,13 @@ impl<H: Host> ClientShell<H> {
         }
         // This interface's chat takes the lines it missed.
         let missed = self.classic.take_missed();
-        cx.hud_mut().replayed_chat.extend(missed);
-        tracing::info!("the modern interface is shown");
+        if rebuilt {
+            let history: Vec<_> = self.classic.history().cloned().collect();
+            cx.hud_mut().replayed_chat.extend(history);
+        } else {
+            cx.hud_mut().replayed_chat.extend(missed);
+        }
+        tracing::info!("the {} interface is shown", want.label());
     }
 
     /// Put the classic interface away, and the two shared preferences it set live for itself
@@ -2014,6 +2073,9 @@ impl<H: Host> ClientShell<H> {
         event: &dereth_input::host::HostEvent,
         time_ms: u32,
     ) {
+        if let dereth_input::host::HostEvent::Focused(false) = event {
+            self.let_go_of_keys(cx);
+        }
         if cx.exploring() {
             self.route_explore_event(cx, event, time_ms);
         } else if self.horizon.active {
@@ -2022,6 +2084,28 @@ impl<H: Host> ClientShell<H> {
             self.route_classic_event(cx, event, time_ms);
         } else {
             route_host_event(cx, self, event, time_ms);
+        }
+        if let dereth_input::host::HostEvent::Focused(false)
+        | dereth_input::host::HostEvent::MouseInput {
+            button: dereth_input::keys::MouseButton::Left,
+            pressed: false,
+        } = event
+        {
+            self.let_go_of_map();
+        }
+    }
+
+    /// The window lost the focus: Shift, Control and Alt are let go everywhere they are followed,
+    /// and a plugin's own window lets go of what it held. Not every platform sends the release of
+    /// a key let go in another window.
+    fn let_go_of_keys(&mut self, cx: &mut Cx<'_, H>) {
+        self.plugins.modifiers = (false, false, false);
+        self.plugins.layer.input.let_go_of_modifiers();
+        if let Some(ui) = self.horizon.ui.as_mut() {
+            ui.frame_input.let_go_of_modifiers();
+        }
+        if let Some(host) = plugins::host_mut(cx) {
+            host.immediate_unfocused();
         }
     }
 
@@ -2057,6 +2141,22 @@ impl<H: Host> ClientShell<H> {
         if plugins::route_to_layer(cx, self, event, time_ms) {
             return;
         }
+        match self.drawn_map_input(cx, event) {
+            drawn_map::MapInput::Pass => {}
+            drawn_map::MapInput::Kept => return,
+            drawn_map::MapInput::Click => self.classic_input(cx, &LEFT_PRESS, time_ms),
+        }
+        self.classic_input(cx, event, time_ms);
+    }
+
+    /// One of the window's events that is the classic interface's own.
+    fn classic_input(
+        &mut self,
+        cx: &mut Cx<'_, H>,
+        event: &dereth_input::host::HostEvent,
+        time_ms: u32,
+    ) {
+        use dereth_input::host::HostEvent;
         let key = match event {
             HostEvent::KeyboardInput { key, .. } => u16::try_from(key.virtual_key).ok(),
             _ => None,
@@ -2329,6 +2429,10 @@ impl<H: Host> Shell for ClientShell<H> {
         self.front().game_viewport()
     }
 
+    fn camera_distance(&self) -> f32 {
+        self.front().camera_distance()
+    }
+
     /// Is the pointer over the 3-D view, rather than over a HUD window drawn on
     /// top of it? Retail asks with a rectangle that degenerates to the whole window in the
     /// shipped layout, so this build asks the hit test instead -- the same machinery the click
@@ -2473,6 +2577,7 @@ impl<H: Host> Shell for ClientShell<H> {
         let own = cx.hud().era.draws_own_map();
         let frame = self.map_frame.keep(cx.store(), own);
         cx.hud_mut().era.map_frame = frame;
+        self.follow_drawn_map(cx);
         if self.classic.active {
             self.sync_classic_input(cx, false, None, false);
             if let Some(input) = self.shared.input.as_mut() {
@@ -2704,8 +2809,9 @@ impl<H: Host> Shell for ClientShell<H> {
         // The player's picks for the plugins, and their keys, whatever the interface.
         plugins::tell_world_picks(cx);
         self.serve_plugin_keys(cx);
+        self.tell_of_unsaved_keys(cx);
         match self.shown_interface() {
-            Interface::Modern => self.compose_plugins_modern(cx),
+            Interface::Modern | Interface::Fixed => self.compose_plugins_modern(cx),
             Interface::Classic => self.compose_plugins_classic(cx),
             Interface::Horizon | Interface::Phosphor => {}
         }
@@ -2729,7 +2835,7 @@ impl<H: Host> Shell for ClientShell<H> {
             // interface's windows and under its modal box; the host's dialog for a file stands over
             // everything of the classic interface's but its pointer.
             match self.shown_interface() {
-                Interface::Modern if self.modern.ui.is_some() => {
+                Interface::Modern | Interface::Fixed if self.modern.ui.is_some() => {
                     let layer = &self.plugins.layer;
                     let cmds = &self.shared.ui_draw_list;
                     // The plugins' own drawing stands over the interface's windows and the layer's.
@@ -2979,6 +3085,28 @@ pub(crate) fn route_host_event<H: Host>(
     if plugins::route_to_layer(cx, shell, event, time_ms) {
         return;
     }
+    match shell.drawn_map_input(cx, event) {
+        drawn_map::MapInput::Pass => {}
+        drawn_map::MapInput::Kept => return,
+        drawn_map::MapInput::Click => modern_input(cx, shell, &LEFT_PRESS, time_ms),
+    }
+    modern_input(cx, shell, event, time_ms);
+}
+
+/// The press of a click on the drawn map, which the interface is told as the button is let go.
+const LEFT_PRESS: dereth_input::host::HostEvent = dereth_input::host::HostEvent::MouseInput {
+    button: dereth_input::keys::MouseButton::Left,
+    pressed: true,
+};
+
+/// One of the window's events that is the modern interface's own.
+fn modern_input<H: Host>(
+    cx: &mut Cx<'_, H>,
+    shell: &mut ClientShell<H>,
+    event: &dereth_input::host::HostEvent,
+    time_ms: u32,
+) {
+    use dereth_input::host::HostEvent;
     // A press on the map page's picture is told to the plugins, and goes on to the interface.
     if let HostEvent::MouseInput {
         button,
@@ -3101,9 +3229,13 @@ fn route_horizon_event<H: Host>(
 }
 
 /// The game's own panel a plugin names, as an element of the gameplay screen.
-fn retail_panel(name: &str) -> Option<dereth_ui::ElementId> {
+///
+/// The fixed panels have one frame for the vitals and one on top of the chat for combat and the rest.
+fn retail_panel(name: &str, fixed: bool) -> Option<dereth_ui::ElementId> {
     use dereth_ui_screens::screens::gameplay::window as w;
     Some(match name {
+        "vitals" if fixed => w::SIDE_VITALS,
+        "combat" if fixed => w::ENV_PANEL,
         "chat" => w::MAIN_CHAT,
         "vitals" => w::STACKED_VITALS,
         "side_vitals" => w::SIDE_VITALS,
@@ -3119,7 +3251,8 @@ fn retail_panel(name: &str) -> Option<dereth_ui::ElementId> {
 }
 
 /// Bring the game's panels in line with what plugins asked: a panel a plugin hides or moves is
-/// remembered as it was, and given back so when no plugin asks any more.
+/// remembered as it was, and given back so when no plugin asks any more. A fixed panel can be
+/// hidden but not moved.
 fn apply_retail_ui(
     shell: &mut crate::ui::UiShell,
     before: &mut std::collections::BTreeMap<String, (bool, (i32, i32))>,
@@ -3132,6 +3265,7 @@ fn apply_retail_ui(
     else {
         return;
     };
+    let fixed = shell.fixed_panels();
     let gone: Vec<String> = before
         .keys()
         .filter(|k| !asked.iter().any(|a| &a.0 == *k))
@@ -3141,13 +3275,18 @@ fn apply_retail_ui(
         let Some((visible, (x, y))) = before.remove(&name) else {
             continue;
         };
-        if let Some(h) = retail_panel(&name).and_then(|id| shell.ui.get_child_recursive(root, id)) {
+        if let Some(h) =
+            retail_panel(&name, fixed).and_then(|id| shell.ui.get_child_recursive(root, id))
+        {
             shell.ui.set_visible(h, visible);
-            shell.ui.move_to(h, x, y);
+            if !fixed {
+                shell.ui.move_to(h, x, y);
+            }
         }
     }
     for (name, _, hidden, at) in asked {
-        let Some(h) = retail_panel(name).and_then(|id| shell.ui.get_child_recursive(root, id))
+        let Some(h) =
+            retail_panel(name, fixed).and_then(|id| shell.ui.get_child_recursive(root, id))
         else {
             continue;
         };
@@ -3159,11 +3298,8 @@ fn apply_retail_ui(
                 shell.ui.set_visible(h, !hide);
             }
         }
-        if let Some((x, y)) = at {
-            let (x, y) = (
-                i32::try_from(*x).unwrap_or(0),
-                i32::try_from(*y).unwrap_or(0),
-            );
+        if let Some((x, y)) = at.filter(|_| !fixed) {
+            let (x, y) = (i32::try_from(x).unwrap_or(0), i32::try_from(y).unwrap_or(0));
             if (b.x0, b.y0) != (x, y) {
                 shell.ui.move_to(h, x, y);
             }
@@ -3367,6 +3503,10 @@ mod message_tests;
 #[cfg(test)]
 #[path = "../tests/interface_switch_tests.rs"]
 mod interface_switch_tests;
+
+#[cfg(test)]
+#[path = "../tests/fixed_switch_tests.rs"]
+mod fixed_switch_tests;
 
 #[cfg(test)]
 #[path = "../tests/patch_reread_tests.rs"]
