@@ -200,7 +200,7 @@ function B.narrow(list, show, filter, set_name, stale)
 					work = work + 4
 				end
 				for _, w in ipairs(words) do
-					if not string.find(e.text, w, 1, true) then
+					if not L.holds(e.item, e.text, w) then
 						holds = false
 						break
 					end

@@ -28,6 +28,8 @@ dereth_testkit::scenarios! {
 
 mod browse;
 mod looks;
+mod send;
+mod tags;
 
 pub(crate) const INVENTORY: &str = "network.dereth.inventory";
 

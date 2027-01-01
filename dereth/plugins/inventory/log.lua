@@ -15,6 +15,7 @@
 
 local R = require("record")
 local K = require("look")
+local Tg = require("tags")
 
 local L = {}
 
@@ -333,9 +334,12 @@ end
 -- `cancelled` says so.
 function L.take(cancelled)
 	local where = places()
-	local items = {}
+	local items, stacking = {}, {}
 	for i, it in ipairs(game.inventory.items()) do
 		table.insert(items, L.entry(it, where(it)))
+		if (it.max_stack or 1) > 1 and it.name then
+			table.insert(stacking, it.name)
+		end
 		if i % 5 == 0 then
 			task.sleep(0)
 			if cancelled() then
@@ -344,7 +348,7 @@ function L.take(cancelled)
 		end
 	end
 	return { name = game.player.name, world = world, at = os.time(), level = game.player_int(P.LEVEL),
-		items = items }
+		items = items, stacking = stacking }
 end
 
 -- Write this character's list (inside a task). `asked` is a scan the player asked for: written
@@ -468,6 +472,16 @@ function L.next_unappraised(given_up)
 	return nil
 end
 
+-- Whether the record `r`, found by `text` (L.text_of), holds the word: a tag word ("tag:hub")
+-- by its tags, any other in the text.
+function L.holds(r, text, word)
+	local tagged = Tg.word(r.id, word)
+	if tagged ~= nil then
+		return tagged
+	end
+	return string.find(text, word, 1, true) ~= nil
+end
+
 -- What a record is found by: its name, its spells and its set's name, lower case.
 function L.text_of(r, set_name)
 	local parts = { r.n }
@@ -484,6 +498,8 @@ end
 -- { character, item } each, by character and then name. Inside a task: a few hundred items a
 -- frame.
 function L.find(text, set_name)
+	-- A client without peer messages may have changed a tag since the last read.
+	Tg.sync()
 	local words = {}
 	for w in string.gmatch(string.lower(text or ""), "%S+") do
 		table.insert(words, w)
@@ -500,7 +516,7 @@ function L.find(text, set_name)
 			local t = L.text_of(r, set_name)
 			local all = true
 			for _, w in ipairs(words) do
-				if not string.find(t, w, 1, true) then
+				if not L.holds(r, t, w) then
 					all = false
 					break
 				end

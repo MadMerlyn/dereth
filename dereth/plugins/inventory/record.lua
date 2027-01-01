@@ -54,6 +54,8 @@ local function safe(prefix, s)
 	end)
 end
 
+R.safe = safe
+
 -- The folder of a world's files. Worlds that differ only in capitals stay apart.
 function R.folder(world)
 	return "characters/" .. safe("w-", world) .. "/"

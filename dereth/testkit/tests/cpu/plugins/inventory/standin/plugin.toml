@@ -1,0 +1,14 @@
+id = "test.inventory.standin"
+name = "Stand-in"
+version = "1.0.0"
+api = "0.7"
+entry = "main.lua"
+contexts = ["world"]
+description = "Runs the Inventory's send.lua against a stand-in world."
+authors = ["Dereth"]
+license = "MIT"
+
+[permissions]
+
+[capabilities]
+required = []

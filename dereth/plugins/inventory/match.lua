@@ -112,9 +112,9 @@ function M.only(text, name)
 end
 
 -- The words of a box, and whether a text holds them all.
-local function holds(words, text)
+local function holds(words, r, text)
 	for w in string.gmatch(string.lower(words or ""), "%S+") do
-		if not string.find(text, w, 1, true) then
+		if not L.holds(r, text, w) then
 			return false
 		end
 	end
@@ -143,7 +143,7 @@ function M.search(how_far, opt)
 			local except = opt.except
 			local itself = except ~= nil and except.id == r.id and except.character == rec.name
 			if M.wearable(r) and not itself and (opt.place == nil or bit32.band(r.loc or 0, opt.place) ~= 0)
-				and holds(opt.words, L.text_of(r, opt.set_name)) then
+				and holds(opt.words, r, L.text_of(r, opt.set_name)) then
 				local dyes = r.lk and K.dyes(r.lk)
 				if dyes == nil then
 					unknown = unknown + 1

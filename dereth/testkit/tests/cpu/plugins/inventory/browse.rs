@@ -484,7 +484,7 @@ fn the_window_fits_at_every_size_and_keeps_it() {
     run.advance(8.0);
     open(&mut run, "/inv");
     let first = layout(&run);
-    assert_eq!((first.w, first.h), (462.0, 640.0));
+    assert_eq!((first.w, first.h), (602.0, 640.0));
 
     // Fill what each page shows.
     choose_row(&mut run, "people", "Mule");
