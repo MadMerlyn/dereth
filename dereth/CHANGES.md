@@ -74,6 +74,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: an option makes one narrow window of your gear and packs, attributes and skills, on tabs.
 - Phosphor's chat window drops the same glyphs as the rest of the code rain.
 - Horizon can wear a skin: put its folder in `skins` beside your settings and name it in `horizon.txt`.
+- Navigator: `/corpses` lists where your characters left their corpses and takes you there.
+
 ## 0.5.11 (2026-12-30)
 
 - New interface, Fixed: the fixed panels the game had from 2005 to 2013.

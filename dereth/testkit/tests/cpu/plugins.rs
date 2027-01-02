@@ -29,6 +29,9 @@ pub(crate) mod inventory;
 
 pub(crate) mod navigator;
 
+/// The Navigator sample's corpse list.
+pub(crate) mod corpses;
+
 /// Routes run smoothly, and what a movement leaves held for the next.
 pub(crate) mod routes;
 

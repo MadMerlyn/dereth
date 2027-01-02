@@ -5443,6 +5443,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-navigator-lists-where-the-character-left-its-corpses",
+        says: "The Navigator sample lists where the character left its corpses, indoors or out, by the \
+               place before the trip to the lifestone, with how long ago and how long is left \
+               (5 minutes a level, an hour at least, as the reference server keeps them), the \
+               newest five, none for a death that dropped nothing; a number makes one the \
+               destination, and nothing walks unasked.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-CORPSES"),
+        station: "dereth-testkit::cpu::plugins::corpses::scenario_the_navigator_lists_the_corpses_outdoors_and_in_a_dungeon",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-navigator-maps-the-dungeon-floor-around-the-character",
         says: "The Navigator sample, in a dungeon with the game's data, opens its Dungeon Map in a \
                window of its own, reads the dungeon's rooms a few at a time and draws the outline \
@@ -5515,6 +5528,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-navigator-takes-a-corpse-off-the-list-once-it-is-done-with",
+        says: "The Navigator sample takes a corpse off its list once one of the characters opens it and \
+               finds it empty, once one stands where it was and it is not there, or an hour past \
+               its time; one partly emptied says so.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-CORPSES-DONE"),
+        station: "dereth-testkit::cpu::plugins::corpses::scenario_an_emptied_corpse_leaves_the_other_listed_and_a_partly_emptied_one_says_so",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-navigator-takes-a-spot-picked-on-the-map-by-a-right-or-double-click",
         says: "A spot on the game's map picked with a right click, or two left clicks there in a \
                row, is the Navigator sample's destination, with its markers there; a single left \
@@ -5544,6 +5568,18 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-BUTTONS"),
         station: "dereth-testkit::cpu::plugins::navigator::scenario_the_navigators_buttons_are_up_only_when_they_can_act",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-navigators-corpses-are-seen-and-recovered-by-every-character-on-the-computer",
+        says: "The Navigator sample lists the corpses of every character on the computer for the same \
+               world, each character writing only its own file in the plugin's data folder, so \
+               several clients at once lose nothing, and any of them can recover or forget \
+               another's.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-CORPSES-SHARED"),
+        station: "dereth-testkit::cpu::plugins::corpses::scenario_characters_see_each_others_corpses_and_recover_them",
         tier: Tier::Cpu,
     },
     behaviour! {

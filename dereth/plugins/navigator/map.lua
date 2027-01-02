@@ -52,6 +52,7 @@ local CREATURE_COLOR = "#FF4040"
 local ME_COLOR = "#40FF40"
 local DROP_COLOR = "#40E0E0"
 local PORTAL_COLOR = "#C080FF"
+local CORPSE_COLOR = "#FFFFFF"
 local BAR_COLOR = "#C8B070"
 
 local dungeon = nil -- { lb, ids, next, cells = { [id] = { floor_z, top_z, floors } }, outlines = {} }
@@ -278,7 +279,8 @@ end
 
 -- The canvas's draw commands for the character's place now, or nil outdoors. `extra` may hold
 -- `target` (a place `{ cell, x, y, z }`), `route` (a list of such places), `creatures`
--- (positions), `marks` (`{ kind = "drop" | "portal", name, at }`, a place each) and `name` (the
+-- (positions), `marks` (`{ kind = "drop" | "portal", name, at }`, a place each), `corpses`
+-- (`{ name, at }`) and `name` (the
 -- dungeon's), each drawn where it is in this dungeon.
 function M.draw(extra)
 	extra = extra or {}
@@ -381,6 +383,17 @@ function M.draw(extra)
 					table.insert(cmds, { op = "circle", x = x, y = y, r = 2, color = color, fill = true })
 				end
 				table.insert(cmds, { op = "text", x = x + 8, y = y - 6, text = m.name, color = color })
+			end
+		end
+	end
+	-- The corpses lying here, a cross each, with its name.
+	for _, c in ipairs(extra.corpses or {}) do
+		if here(c.at) then
+			local x, y = at(c.at.x, c.at.y)
+			if seen(x, y) then
+				table.insert(cmds, { op = "line", x1 = x - 4, y1 = y - 4, x2 = x + 4, y2 = y + 4, color = CORPSE_COLOR, width = 2 })
+				table.insert(cmds, { op = "line", x1 = x - 4, y1 = y + 4, x2 = x + 4, y2 = y - 4, color = CORPSE_COLOR, width = 2 })
+				table.insert(cmds, { op = "text", x = x + 8, y = y - 6, text = c.name, color = CORPSE_COLOR })
 			end
 		end
 	end
