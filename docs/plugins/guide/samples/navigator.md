@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | id | `network.dereth.navigator`, version 0.6.0, API 0.17 |
-| files | `plugin.toml`, `main.lua` (commands and windows), `places.lua` (coordinates and distances), `locations.lua` (the places it knows), `chatcoords.lua` (coordinates seen in chat), `route.lua` (the route finder), `map.lua` (the dungeon map) |
+| files | `plugin.toml`, `main.lua` (commands and windows), `places.lua` (coordinates and distances), `locations.lua` (the places it knows), `chatcoords.lua` (coordinates seen in chat), `route.lua` (the route finder), `map.lua` (the dungeon map), `corpses.lua` (the corpse list) |
 | permissions | `act.interactive` ("Goes to the place you pick when you click Go or type /nav go or /nav travel, through portals and by your recalls where the client makes journeys."), `auto.nav` ("Carries on along a route between points, where the world allows it."), `plugins.call` ("Shows Tank's next patrol waypoints on the dungeon map.") |
 | capabilities | `ui.window` required; `overlay.world`, `overlay.map`, `map.clicks`, `nav.moveto`, `nav.journey`, `nav.path`, `game.data` and `status` optional |
 
@@ -116,12 +116,47 @@ The commands are shortcuts to the window:
 | `/nav plan <where>` | says the journey there, without going |
 | `/nav route <file>` | walks one of the player's VTank routes from the Navigator's data folder, running through its plain waypoints: straight to a waypoint in sight, round the walls to one out of sight |
 | `/nav clear` | lets the destination go, and its markers |
+| `/corpses`, `/nav corpses` | lists the corpses (below) |
+| `/corpses <number>` | makes that corpse the destination |
+| `/corpses go <number>` | goes there, as `/nav go` does |
+| `/corpses forget <number>`, `forget all` | takes it off the list; `all` is this character's own |
+| `/corpses help` | says these |
 
 Everything past the window is optional: in a host with no markers it still names the destination
 (the window, the chat line), in one that cannot move the character Go says so, and with no game data
 the Dungeon Map shows nothing. GoArrow's own map of Dereth has no counterpart: the game's own map
 takes its place, showing the destination's marker and a journey's way and setting the destination
 where it is picked.
+
+**Corpses.** The client's `/corpse` knows one place, the last death's, and only outdoors. Navigator
+records each death itself: where the character was last alive (before the trip to the lifestone),
+when, and at what level. `/corpses` lists them, newest first, this character's and then each
+other's:
+
+```
+Your corpses:
+ 1. Tusker Barracks, 12 min ago, about 3 h 50 min left
+ 2. 42.1N 33.6E, 1 h ago, about 3 h left, partly emptied
+Another:
+ 3. Tusker Barracks, 20 min ago, about 4 h left
+```
+
+A dungeon is named as the portals the client knows into it name it; else by where it was entered,
+else by its cell. Each character has at most five listed, and a death the game says dropped
+nothing is not one of them. The window has a **Corpses** section with the same lines and **Show**,
+**Go** and **Forget**, there only while there is a corpse; corpses are marked on the map and on the
+dungeon map. A death says one line in chat, and nothing walks unless asked.
+
+The time left is what the reference server gives a player's corpse, five minutes for each level and
+an hour at least. A server may differ, so a corpse past it is "probably gone" and listed an hour
+more. A corpse leaves the list sooner when one of the characters opens it and finds it empty, or
+stands by the spot and no such corpse is there. One with something taken and something left says
+"partly emptied". Bodies are told apart by their owner's name and where they lie.
+
+**Characters on one computer** see each other's corpses on the same world, whatever their account,
+since the one who goes back for a corpse is often another. Each writes only its own file in the
+plugin's data folder (`corpses/w-<world>/c-<name>.txt`), so several clients at once lose nothing;
+what one learns of another's corpse it notes in its own file. Nothing leaves the computer.
 
 ## The source
 
@@ -279,6 +314,12 @@ Over a scripted world, in `dereth/testkit/tests/cpu/plugins/navigator.rs`:
   and the marker stays on it as it walks away.
 - `the_navigator_takes_a_spot_picked_on_the_map_by_a_right_or_double_click`: a single left click
   picks nothing; a right click, and then a double click, each make the spot the destination.
+
+The corpse list is tested in `dereth/testkit/tests/cpu/plugins/corpses.rs`: deaths outdoors and
+in a dungeon, one heard of only after the trip to the lifestone, one that drops nothing, six in a
+row, two clients dying at once and one recovering the other's, two bodies in one dungeon with one
+emptied, a partly emptied one, one past its time and one not there, a restart, another world, a
+broken file, and a client with no map and no journeys.
 
 `dereth/testkit/tests/cpu/plugins.rs :: the_navigator_points_at_a_place_and_walks_there` makes
 coordinates the destination, marked without an arrow, and walks there.

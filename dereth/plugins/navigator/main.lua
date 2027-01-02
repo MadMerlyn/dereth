@@ -37,6 +37,7 @@
 -- /nav plan <where>        the journey there, without going
 -- /nav route <file>        walk a VTank route from the plugin's data folder
 -- /nav clear               forget the destination, and take its markers down
+-- /nav corpses, /corpses   the corpses of the characters on this computer (corpses.lua)
 
 local navlib = require("dereth.nav")
 local P = require("places")
@@ -44,6 +45,7 @@ local L = require("locations")
 local C = require("chatcoords")
 local R = require("route")
 local M = require("map")
+local Corpses = require("corpses")
 local board = host.has("status") and status or nil
 
 -- The destination: `{ name, place }` for a place, `{ name, object }` for an object it follows;
@@ -91,37 +93,54 @@ local function me()
 end
 
 -- The main window, about nine tenths the map window's width and under half its height: the list
--- shows seven places.
-local win = ui.window({
-	id = "main",
-	title = "Navigator",
-	width = 72,
-	height = 17,
-	ui.input({ id = "search", text = "Where to?", value = "", placeholder = "a name, a type (dungeon, portal...) or 12.3N 45.6E" }),
-	ui.row({
-		ui.choice({ id = "filter", text = "Filter", options = FILTERS, value = FILTERS[1] }),
-		ui.label({ text = "", grow = 1 }),
-		ui.choice({ id = "falls", text = "Falls", options = FALLS, value = FALLS[1] }),
-	}),
-	ui.list({ id = "results", columns = { { title = "Name", grow = 1 }, { title = "Type", width = 12 },
-		{ title = "Where", width = 11 }, { title = "", width = 2 } }, rows = {}, height = 7, grow = 1 }),
-	-- The destination and status lines ask for a few cells only, so the window keeps its own width
-	-- whatever they say (a longer line runs to its edge).
-	ui.label({ id = "to", text = "Pick a place, then Go.", width = 20 }),
-	ui.row({
-		ui.button({ id = "go", text = "Go" }),
-		ui.button({ id = "stop", text = "Stop", enabled = false }),
-		ui.button({ id = "clear", text = "Clear", enabled = false }),
-		ui.label({ text = "", grow = 1 }),
-		ui.button({ id = "dungeon", text = "Dungeon Map", enabled = false, tooltip = "You're outdoors" }),
-	}),
-	ui.label({ id = "status", text = "", width = 20 }),
-	ui.row({
-		ui.input({ id = "save_name", text = "Name", value = "", grow = 1 }),
-		ui.label({ id = "here", text = "" }),
-		ui.button({ id = "save", text = "Save" }),
-	}),
-})
+-- shows seven places. With a corpse to list it has a
+-- section for them, and is taller.
+local function declare(corpses)
+	local tree = {
+		id = "main",
+		title = "Navigator",
+		width = 72,
+		height = corpses and 24 or 17,
+		auto_open = false,
+		ui.input({ id = "search", text = "Where to?", value = "", placeholder = "a name, a type (dungeon, portal...) or 12.3N 45.6E" }),
+		ui.row({
+			ui.choice({ id = "filter", text = "Filter", options = FILTERS, value = FILTERS[1] }),
+			ui.label({ text = "", grow = 1 }),
+			ui.choice({ id = "falls", text = "Falls", options = FALLS, value = FALLS[1] }),
+		}),
+		ui.list({ id = "results", columns = { { title = "Name", grow = 1 }, { title = "Type", width = 12 },
+			{ title = "Where", width = 11 }, { title = "", width = 2 } }, rows = {}, height = 7, grow = 1 }),
+		-- The destination and status lines ask for a few cells only, so the window keeps its own width
+		-- whatever they say (a longer line runs to its edge).
+		ui.label({ id = "to", text = "Pick a place, then Go.", width = 20 }),
+		ui.row({
+			ui.button({ id = "go", text = "Go" }),
+			ui.button({ id = "stop", text = "Stop", enabled = false }),
+			ui.button({ id = "clear", text = "Clear", enabled = false }),
+			ui.label({ text = "", grow = 1 }),
+			ui.button({ id = "dungeon", text = "Dungeon Map", enabled = false, tooltip = "You're outdoors" }),
+		}),
+		ui.label({ id = "status", text = "", width = 20 }),
+		ui.row({
+			ui.input({ id = "save_name", text = "Name", value = "", grow = 1 }),
+			ui.label({ id = "here", text = "" }),
+			ui.button({ id = "save", text = "Save" }),
+		}),
+	}
+	if corpses then
+		table.insert(tree, ui.label({ text = "Corpses" }))
+		table.insert(tree, ui.list({ id = "corpses", columns = { { title = "", grow = 1 } }, rows = {}, height = 4 }))
+		table.insert(tree, ui.row({
+			ui.button({ id = "corpse_show", text = "Show" }),
+			ui.button({ id = "corpse_go", text = "Go" }),
+			ui.button({ id = "corpse_forget", text = "Forget" }),
+		}))
+	end
+	return ui.window(tree)
+end
+local with_corpses = false
+local corpse_rows, corpse_picked = {}, nil
+local win = declare(with_corpses)
 win:close()
 local shown = false -- whether the window is open
 
@@ -349,7 +368,7 @@ end
 
 -- Put the markers on the destination: one in the world and one on the map, where the host draws
 -- them.
-local function mark()
+local function mark_target()
 	markers.clear()
 	local t = target
 	if t == nil then
@@ -364,6 +383,21 @@ local function mark()
 	end
 	if host.has("overlay.map") and t.place and t.place.ns ~= nil then
 		markers.map:add({ points = { t.place }, label = t.name })
+	end
+end
+
+-- The destination's markers, and a map marker where each corpse is (indoors, at the dungeon's
+-- entrance when it is known).
+local function mark()
+	mark_target()
+	if not host.has("overlay.map") then
+		return
+	end
+	for _, c in ipairs(Corpses.marks()) do
+		local at = c.at.ns ~= nil and c.at or c.door
+		if at ~= nil then
+			markers.map:add({ points = { { ns = at.ns, ew = at.ew } }, label = c.name })
+		end
 	end
 end
 
@@ -389,7 +423,7 @@ local function clear()
 	halt()
 	target = nil
 	way = nil
-	markers.clear()
+	mark()
 	show_target()
 	sync_buttons()
 	remember()
@@ -761,16 +795,20 @@ if map_win ~= nil then
 			end
 		end
 		local read = M.progress()
-		local key = string.format("%s %.1f %.1f %.1f %d %s %d %s %d %s %s %s", tostring(me.cell), me.x or 0, me.y or 0,
+		local corpses, cmarks = {}, Corpses.marks()
+		for _, c in ipairs(cmarks) do
+			table.insert(corpses, c.name)
+		end
+		local key = string.format("%s %.1f %.1f %.1f %d %s %d %s %d %s %s %s %s", tostring(me.cell), me.x or 0, me.y or 0,
 			me.z or 0, math.floor((me.heading or 0) / 5), tostring(done), read, M.view_key(), #marked.marks,
-			tostring(way), tostring(target), table.concat(ckey, ";"))
+			tostring(way), tostring(target), table.concat(ckey, ";"), table.concat(corpses, ";"))
 		if key == drawn_at then
 			return
 		end
 		drawn_at = key
 		local preview = patrol and patrol.block == lb and patrol or nil
 		local cmds = M.draw({ target = target_place(), route = way and way.points, creatures = creatures, patrol = preview,
-			marks = marked.marks, name = marked.name })
+			marks = marked.marks, name = marked.name, corpses = cmarks })
 		if task.checkpoint then task.checkpoint() end
 		if not map_shown or lb ~= M.inside(game.player.position) then return end
 		map_win:get("map").draw = cmds or {}
@@ -794,6 +832,59 @@ local function open()
 	win:show()
 	shown = true
 end
+
+-- The Corpses section's rows, the one picked kept picked.
+local function fill_corpses()
+	corpse_rows = Corpses.rows()
+	if not with_corpses then
+		return
+	end
+	local rows, selected = {}, nil
+	for i, r in ipairs(corpse_rows) do
+		rows[i] = { r.text }
+		if r.id ~= nil and r.id == corpse_picked then
+			selected = i
+		end
+	end
+	win:get("corpses").rows = rows
+	win:get("corpses").selected = selected
+end
+
+-- What is listed changed: the section, there only while there is a corpse (the window declared
+-- again keeps what was typed and chosen), and the markers.
+local function corpses_changed()
+	local any = Corpses.any()
+	if any ~= with_corpses then
+		local search, filter = win:get("search").value, win:get("filter").value
+		local falls, name = win:get("falls").value, win:get("save_name").value
+		with_corpses = any
+		win = declare(any)
+		win:get("search").value = search
+		win:get("filter").value = filter
+		win:get("falls").value = falls
+		win:get("save_name").value = name
+		win:get("status").text = status
+		refresh_results()
+		show_target()
+		sync_buttons()
+	end
+	fill_corpses()
+	mark()
+end
+
+Corpses.start({
+	say = say,
+	destine = function(name, place)
+		destine(name, place)
+	end,
+	go = function()
+		go()
+	end,
+	changed = corpses_changed,
+})
+commands.add("corpses", "your corpses and the way to them: /corpses [<number> | go <number> | forget <number|all> | help]", function(_, words)
+	Corpses.command(words)
+end)
 
 -- Coordinates anyone writes in chat land in the list.
 on("chat.line", function(e)
@@ -886,6 +977,11 @@ local function delete(l)
 end
 
 on("ui.selected", function(e)
+	if e.window == "main" and e.id == "corpses" then
+		local row = e.rows and corpse_rows[e.rows[1]]
+		corpse_picked = row and row.id
+		return
+	end
 	if e.window ~= "main" or e.id ~= "results" then
 		return
 	end
@@ -925,7 +1021,10 @@ on("ui.clicked", function(e)
 	if e.window ~= "main" then
 		return
 	end
-	if e.id == "go" then
+	local corpse = string.match(e.id, "^corpse_(%a+)$")
+	if corpse then
+		Corpses.act(corpse, corpse_picked)
+	elseif e.id == "go" then
 		-- The row selected is where Go goes, whatever was the destination before.
 		local sel = win:get("results").selected
 		local l = type(sel) == "table" and found[sel[1]] or found[sel]
@@ -953,11 +1052,14 @@ on("ui.clicked", function(e)
 	end
 end)
 
-commands.add("nav", "get from point A to point B: /nav <place | coordinates | find <text> [type] | nearest <type> | here | known | save <name> | forget <name> | sel | obj <name> | last | routes | go | stop | travel <where> | plan <where> | route <file> | clear>", function(args, words)
+commands.add("nav", "get from point A to point B: /nav <place | coordinates | find <text> [type] | nearest <type> | here | known | save <name> | forget <name> | sel | obj <name> | last | routes | go | stop | travel <where> | plan <where> | route <file> | clear | corpses>", function(args, words)
 	local verb = words[1] and string.lower(words[1])
 	local rest = string.match(args, "^%s*%S+%s+(.-)%s*$") or ""
 	if verb == nil then
 		open()
+	elseif verb == "corpses" then
+		table.remove(words, 1)
+		Corpses.command(words)
 	elseif verb == "go" then
 		go()
 	elseif verb == "stop" then

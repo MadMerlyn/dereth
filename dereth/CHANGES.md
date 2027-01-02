@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Navigator: `/corpses` lists where your characters left their corpses and takes you there.
+
 ## 0.5.11 (2026-12-30)
 
 - New interface, Fixed: the fixed panels the game had from 2005 to 2013.
